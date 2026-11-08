@@ -853,7 +853,7 @@ func buildConfigModels[T modelEntry](models []T, ownedBy, modelType, metadataCha
 			if len(info.SupportedGenerationMethods) == 0 && len(staticInfo.SupportedGenerationMethods) > 0 {
 				info.SupportedGenerationMethods = append([]string(nil), staticInfo.SupportedGenerationMethods...)
 			}
-			inheritStaticModelLimits(info, staticInfo, name)
+			inheritStaticModelLimits(info, staticInfo, lookupName)
 		}
 		out = append(out, info)
 	}
