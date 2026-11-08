@@ -731,7 +731,7 @@ func buildConfigModels[T modelEntry](models []T, ownedBy, modelType, metadataCha
 		}
 		modelmetadata.ApplyConfiguredCapabilities(info, name, metadataChannel, func(lookupName, channel string) *ModelInfo {
 			staticInfo := registry.LookupStaticModelInfoByChannel(lookupName, channel)
-			inheritStaticModelLimits(info, staticInfo, name)
+			inheritStaticModelLimits(info, staticInfo, lookupName)
 			return staticInfo
 		})
 		out = append(out, info)
