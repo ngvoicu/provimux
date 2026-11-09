@@ -635,7 +635,10 @@ func aggregateModels(raw []rawDevinModel) []devinModelJSON {
 		entry.Multimodal = entry.Multimodal || r.Multimodal
 		entry.OneMillionContext = entry.OneMillionContext || r.OneMillionContext
 		entry.ContextLength = max(entry.ContextLength, r.ContextLength)
-		entry.MaxCompletionTokens = max(entry.MaxCompletionTokens, r.MaxCompletionTokens)
+		// Keep the smallest reported output limit so every variant accepts it.
+		if r.MaxCompletionTokens > 0 && (entry.MaxCompletionTokens == 0 || r.MaxCompletionTokens < entry.MaxCompletionTokens) {
+			entry.MaxCompletionTokens = r.MaxCompletionTokens
+		}
 		if level != "" && level != "priority" {
 			entry.levels[level] = struct{}{}
 		}
