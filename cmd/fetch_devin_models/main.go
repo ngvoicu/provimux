@@ -449,6 +449,11 @@ func vendorName(id uint64, uid string) string {
 	}
 }
 
+// outputLimit returns the model's reported output limit, or the fallback without one.
+func (r rawDevinModel) outputLimit() int {
+	return withDefault(r.MaxCompletionTokens, 64_000)
+}
+
 func formatRawModels(raw []rawDevinModel) []devinModelJSON {
 	res := make([]devinModelJSON, 0, len(raw))
 	for _, r := range raw {
@@ -471,7 +476,7 @@ func (r rawDevinModel) catalogModel() devinModelJSON {
 		OwnedBy:                   vendorName(r.VendorID, r.UID),
 		DisplayName:               r.Label,
 		ContextLength:             withDefault(r.ContextLength, 200_000),
-		MaxCompletionTokens:       withDefault(r.MaxCompletionTokens, 64_000),
+		MaxCompletionTokens:       r.outputLimit(),
 		SupportedInputModalities:  modalities,
 		SupportedOutputModalities: []string{"text"},
 	}
@@ -619,7 +624,7 @@ func aggregateModels(raw []rawDevinModel) []devinModelJSON {
 				}
 			}
 			entry = &aggEntry{
-				rawDevinModel: rawDevinModel{UID: base, Label: r.Label, VendorID: r.VendorID},
+				rawDevinModel: rawDevinModel{UID: base, Label: r.Label, VendorID: r.VendorID, MaxCompletionTokens: r.outputLimit()},
 				levels:        initialLevels,
 			}
 			grouped[base] = entry
@@ -635,10 +640,9 @@ func aggregateModels(raw []rawDevinModel) []devinModelJSON {
 		entry.Multimodal = entry.Multimodal || r.Multimodal
 		entry.OneMillionContext = entry.OneMillionContext || r.OneMillionContext
 		entry.ContextLength = max(entry.ContextLength, r.ContextLength)
-		// Keep the smallest reported output limit so every variant accepts it.
-		if r.MaxCompletionTokens > 0 && (entry.MaxCompletionTokens == 0 || r.MaxCompletionTokens < entry.MaxCompletionTokens) {
-			entry.MaxCompletionTokens = r.MaxCompletionTokens
-		}
+		// Keep the smallest output limit so every variant accepts it. A variant without a reported
+		// limit counts as the fallback, since the executor applies the one aggregate limit to all.
+		entry.MaxCompletionTokens = min(entry.MaxCompletionTokens, r.outputLimit())
 		if level != "" && level != "priority" {
 			entry.levels[level] = struct{}{}
 		}

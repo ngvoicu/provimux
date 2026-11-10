@@ -280,6 +280,8 @@ func TestAggregateModels_KeepsSmallestOutputLimit(t *testing.T) {
 		{UID: "grok-4-7-low", Label: "Grok 4.7 Low", ContextLength: 500000, MaxCompletionTokens: 128000, VendorID: 5},
 		{UID: "grok-4-7-high", Label: "Grok 4.7 High", ContextLength: 500000, MaxCompletionTokens: 100000, VendorID: 5},
 		{UID: "old-model", Label: "Old Model", ContextLength: 200000},
+		{UID: "mixed-model-low", Label: "Mixed Low", ContextLength: 200000, MaxCompletionTokens: 128000},
+		{UID: "mixed-model-high", Label: "Mixed High", ContextLength: 200000},
 	}
 	got := map[string]int{}
 	for _, m := range aggregateModels(raw) {
@@ -290,5 +292,9 @@ func TestAggregateModels_KeepsSmallestOutputLimit(t *testing.T) {
 	}
 	if got["old-model"] != 64000 {
 		t.Fatalf("old-model max_completion_tokens = %d, want the 64000 fallback", got["old-model"])
+	}
+	// A variant without a reported limit counts as the fallback, so the aggregate never exceeds it.
+	if got["mixed-model"] != 64000 {
+		t.Fatalf("mixed-model max_completion_tokens = %d, want the 64000 fallback", got["mixed-model"])
 	}
 }
