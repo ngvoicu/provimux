@@ -157,6 +157,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				excluded = entry.ExcludedModels
 			}
 		}
+		models = applyLiveModelList(cfg, a, models)
 	case "codex":
 		if authKind == "apikey" {
 			if !isNonConfigCatalogAuth(a) {
@@ -172,6 +173,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 
 		models = coreauth.CodexModelsForPlan(a.Attributes["plan_type"],
 			registry.GetCodexProModels, registry.GetCodexPlusModels, registry.GetCodexTeamModels, registry.GetCodexFreeModels)
+		models = applyLiveModelList(cfg, a, models)
 	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
 		models = registry.GetKimiModels()
 	case "xai":
@@ -217,6 +219,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				excluded = entry.ExcludedModels
 			}
 		}
+		models = applyLiveModelList(cfg, a, models)
 	default:
 		// Handle OpenAI-compatibility providers by name using config
 		if cfg != nil {
