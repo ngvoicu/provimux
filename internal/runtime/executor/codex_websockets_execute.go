@@ -71,6 +71,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		return resp, err
 	}
 	originalTranslated = helps.SetStringIfDifferent(originalTranslated, "model", baseModel)
+	originalTranslated = syncCodexAPIKeyPromptCacheTTL(originalTranslated, auth, from, originalPayload)
 	doc := ojson.NewDoc(body)
 	if shouldPreserveFullCodexOpenAIInclude(ctx, auth, baseURL, opts.Headers) {
 		originalTranslated = helps.PreserveCodexOpenAIResponsesInclude(originalTranslated, originalPayload, from)
@@ -80,6 +81,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		originalTranslated = helps.NormalizeCodexInputAudio(originalTranslated)
 		helps.NormalizeCodexInputAudioDoc(doc)
 	}
+	syncCodexAPIKeyPromptCacheTTLDoc(doc, auth, from, req.Payload)
 	normalizeCodexOutputBudgetDoc(doc)
 	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
 
