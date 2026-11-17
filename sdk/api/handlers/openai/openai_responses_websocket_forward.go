@@ -39,7 +39,14 @@ type responsesWebsocketForwardOptions struct {
 	canComplete func() bool
 	// clientDisconnected reports whether the downstream WebSocket reader closed.
 	clientDisconnected func() bool
+	// authKind returns the kind of the credential selected for this turn ("oauth" or "apikey"), named on
+	// response.created as cpa_auth_kind: a websocket has no per-turn response headers for X-CPA-AUTH-KIND.
+	authKind func() string
 }
+
+// responsesWebsocketAuthKindField names, on a websocket turn's response.created event, the kind of credential serving
+// the turn: the websocket counterpart of the X-CPA-AUTH-KIND response header.
+const responsesWebsocketAuthKindField = "cpa_auth_kind"
 
 func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 	c *gin.Context,
@@ -310,6 +317,13 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 				}
 				if eventType == "response.created" {
 					droppedSeq = 0
+					if opts.authKind != nil {
+						if kind := opts.authKind(); kind != "" {
+							if named, errSet := ojson.SetBytes(payloads[i], responsesWebsocketAuthKindField, kind); errSet == nil {
+								payloads[i] = named
+							}
+						}
+					}
 					responseStarted = true
 					markDownstreamCommitted()
 					completed = false
