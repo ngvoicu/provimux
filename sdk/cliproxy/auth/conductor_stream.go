@@ -1462,6 +1462,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 
 		syncActiveAuth()
 		attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, execModel, aliasResult)
+		publishAnsweredAuthMetadata(execOpts.Metadata, auth)
 		handoffCancel := cancelAttempt
 		cancelAttempt = nil
 		handoffAuth := auth.Clone()
