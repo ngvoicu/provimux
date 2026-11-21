@@ -1204,6 +1204,9 @@ func (a *executorAdapter) executeWithAttribution(ctx context.Context, auth *core
 			return coreexecutor.Response{}, nil, errGrant
 		}
 	}
+	if auth != nil { // an attempt of the conductor; a routed executor runs without a credential and without an attempt
+		coreexecutor.MarkPluginBytes(ctx)
+	}
 	if opts.Alt == "responses/compact" || helps.HasResponsesCompactionTriggerRequest(req, opts) {
 		useHostCompaction, errCompactionMode := a.usesHostResponsesCompaction(req, opts)
 		if errCompactionMode != nil {
@@ -1322,6 +1325,9 @@ func (a *executorAdapter) executeStreamWithAttribution(ctx context.Context, auth
 		if errGrant := a.validateHomeLocalExecutorGrant(ctx); errGrant != nil {
 			return nil, nil, errGrant
 		}
+	}
+	if auth != nil { // an attempt of the conductor; a routed executor runs without a credential and without an attempt
+		coreexecutor.MarkPluginBytes(ctx)
 	}
 	if opts.Alt == "responses/compact" || helps.HasResponsesCompactionTriggerRequest(req, opts) {
 		useHostCompaction, errCompactionMode := a.usesHostResponsesCompaction(req, opts)
@@ -1751,6 +1757,9 @@ func (a *executorAdapter) CountTokens(ctx context.Context, auth *coreauth.Auth, 
 		if errGrant := a.validateHomeLocalExecutorGrant(ctx); errGrant != nil {
 			return coreexecutor.Response{}, errGrant
 		}
+	}
+	if auth != nil { // an attempt of the conductor; a routed executor runs without a credential and without an attempt
+		coreexecutor.MarkPluginBytes(ctx)
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
