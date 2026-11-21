@@ -173,7 +173,8 @@ type Capabilities struct {
 	// RequestBody in ResponseInterceptor.InterceptResponse. It is honored only on
 	// schema version 13+; RequestID, Kind, headers, and metadata remain populated.
 	ResponseInterceptorOmitRequestBodies bool
-	// StreamChunkInterceptor rewrites successful HTTP stream chunks before downstream delivery.
+	// StreamChunkInterceptor rewrites successful HTTP stream chunks before downstream delivery. A stream that passes
+	// through it carries no X-CPA-AUTH-* fields, also when it returns every chunk unchanged.
 	StreamChunkInterceptor StreamChunkInterceptor
 	// StreamChunkOmitRequestBodiesOnHeaderInit opts out of receiving OriginalRequest and
 	// RequestBody on StreamChunkHeaderInitIndex calls in StreamChunkInterceptor.InterceptStreamChunk.
@@ -1822,8 +1823,7 @@ type StreamChunkInterceptRequest struct {
 type StreamChunkInterceptResponse struct {
 	// Headers replaces matching current stream headers and preserves headers not mentioned here.
 	Headers http.Header
-	// Body replaces the current stream chunk body only when non-empty. A stream in which this changes a chunk up to
-	// and including its first delivered payload, or drops one (DropChunk), carries no X-CPA-AUTH-* fields.
+	// Body replaces the current stream chunk body only when non-empty.
 	Body []byte
 	// ClearHeaders explicitly removes current stream headers before Headers is applied.
 	ClearHeaders []string
