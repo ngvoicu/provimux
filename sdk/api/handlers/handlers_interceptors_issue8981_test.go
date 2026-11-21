@@ -58,7 +58,7 @@ func TestIssue8981_ApplyResponseInterceptorsSkipsWhenDisabled(t *testing.T) {
 
 	respBody := []byte(`{"id":"resp-ok"}`)
 	origReq := bytes.Repeat([]byte("a"), 512<<10)
-	gotBody, _ := handler.applyResponseInterceptors(
+	gotBody, _, _ := handler.applyResponseInterceptors(
 		context.Background(),
 		pluginapi.ResponseInterceptKindExecution,
 		"req-disabled",
@@ -86,7 +86,7 @@ func TestIssue8981_ApplyResponseInterceptorsSkipsWhenDisabled(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	for i := 0; i < iterations; i++ {
-		_, _ = handler.applyResponseInterceptors(
+		_, _, _ = handler.applyResponseInterceptors(
 			context.Background(),
 			pluginapi.ResponseInterceptKindExecution,
 			"req-disabled",
@@ -133,7 +133,7 @@ func TestIssue8981_ApplyResponseInterceptorsOmitsRequestBodiesWhenAllOptOut(t *t
 		Metadata: map[string]any{"k": "v"},
 	}
 	rawRespHeaders := http.Header{"X-Resp": []string{"2"}}
-	_, _ = handler.applyResponseInterceptors(
+	_, _, _ = handler.applyResponseInterceptors(
 		context.Background(),
 		pluginapi.ResponseInterceptKindExecution,
 		"req-omit",
@@ -164,7 +164,7 @@ func TestIssue8981_ApplyResponseInterceptorsOmitsRequestBodiesWhenAllOptOut(t *t
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	for i := 0; i < iterations; i++ {
-		_, _ = handler.applyResponseInterceptors(
+		_, _, _ = handler.applyResponseInterceptors(
 			context.Background(),
 			pluginapi.ResponseInterceptKindExecution,
 			"req-omit",
