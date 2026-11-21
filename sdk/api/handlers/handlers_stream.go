@@ -753,11 +753,7 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 	// Header initialization and retries are synchronous. Do not capture the full
 	// request and options in the long-lived chunk transformer.
 	streamMetadata := opts.Metadata
-	// pluginBytes: the interceptor chain changed or dropped a chunk of the stream being read. It is read once, when
-	// the first deliverable payload is settled.
-	pluginBytes := false
 	transformStreamPayload := func(payload []byte, chunkIndex *int, historyChunks [][]byte) ([]byte, bool, *interfaces.ErrorMessage) {
-		given := payload // the chunk as the executor produced it; the chain is handed a copy
 		payload = cloneBytes(payload)
 		if streamInterceptorsActive {
 			chunkReq := pluginapi.StreamChunkInterceptRequest{
@@ -788,9 +784,6 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 			}
 			intercepted := interceptStreamChunk(streamPayloadCtx, interceptorHost, chunkReq, execOptions.SkipInterceptorPluginID)
 			applyStreamHeaders(intercepted.Headers)
-			if intercepted.DropChunk || (len(intercepted.Body) > 0 && !bytes.Equal(intercepted.Body, given)) {
-				pluginBytes = true
-			}
 			if len(intercepted.Body) > 0 {
 				payload = cloneBytes(intercepted.Body)
 			}
@@ -926,7 +919,6 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 		streamRequestBodiesSnapshotted = false
 		streamPayloadCtx = ctx
 		streamClosedBeforeRead = false
-		pluginBytes = false
 		bootstrapStreamErr = nil
 		bootstrapPayload = nil
 		bootstrapPairedTerminalError = false
@@ -943,9 +935,12 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 		}
 	}
 
-	// The bootstrap retry reuses opts, so the capture holds the statement of the stream that is returned. A stream
-	// whose chunks the interceptor chain changed or dropped, up to its first deliverable payload, names nobody.
-	if !streamCanceledBeforeRead && bootstrapErr == nil && bootstrapPayload != nil && !pluginBytes {
+	// The bootstrap retry reuses opts, so the capture holds the statement of the stream that is returned. A stream that
+	// passes through the stream-chunk interceptor chain names nobody, whatever the chain does with its chunks: what the
+	// client receives first is settled only later, by the route's framing and filtering, and the chain can have put
+	// another answer there. streamInterceptorsActive is decided once, above, and gates every call of the chain on this
+	// stream, so the statement is withdrawn before any header or byte is sent.
+	if !streamCanceledBeforeRead && bootstrapErr == nil && bootstrapPayload != nil && !streamInterceptorsActive {
 		offer = answered.get()
 	}
 	upstreamHeaders := downstreamHeadersAfterInterceptors(baseStreamHeaders, rawStreamHeaders, passthroughHeadersEnabled)
