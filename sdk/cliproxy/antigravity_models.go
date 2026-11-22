@@ -3006,7 +3006,7 @@ func (s *Service) antigravityModelsAndCandidatesForHintsWithConfig(auth *coreaut
 		cfg = &config.Config{}
 	}
 	staticModels := registry.GetAntigravityModels()
-	baseModels := filterAntigravityModels(staticModels, hints)
+	baseModels := provimuxAntigravityModels(cfg, auth, staticModels, hints)
 	excluded := coreauth.AntigravityExcludedModels(auth, cfg)
 	mode := helps.AntigravityAuthMode(auth)
 	business := mode == helps.AntigravityAuthModeBusinessAgentPlatformPaygo || mode == helps.AntigravityAuthModeBusinessLicensedEnterprise
