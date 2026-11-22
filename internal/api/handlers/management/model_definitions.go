@@ -34,7 +34,7 @@ func (h *Handler) RefreshModelDefinitions(c *gin.Context) {
 	}
 
 	result, errRefresh := registry.RefreshModelCatalogsWithPolicyAndProxy(c.Request.Context(), sources, home, proxyURL)
-	if sources.LiveLists && !home {
+	if sources.LiveListsOn() && !home {
 		registry.RequestLiveModelListRefresh()
 	}
 	if errRefresh != nil {
