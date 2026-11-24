@@ -378,6 +378,7 @@ func (cfg *Config) SanitizeOpenAICompatibility() {
 		for j := range e.APIKeyEntries {
 			e.APIKeyEntries[j].AccountID = strings.TrimSpace(e.APIKeyEntries[j].AccountID)
 		}
+		e.ExcludedModels = NormalizeExcludedModels(e.ExcludedModels) // Provimux
 		if e.BaseURL == "" {
 			// Skip providers with no base-url; treated as removed
 			continue
