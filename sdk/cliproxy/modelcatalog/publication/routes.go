@@ -99,6 +99,7 @@ func ApplyModelPrefixes(models []*ModelInfo, prefix string, forceModelPrefix boo
 		}
 		clone := registry.CloneModelInfo(model)
 		clone.ID = prefixedID
+		clone.PrefixedFrom = baseID // Provimux: only-my-names
 		if clone.MetadataModelID == "" {
 			clone.MetadataModelID = baseID
 		}
