@@ -597,6 +597,7 @@ func (s *Service) registerResolvedModelsWithCandidatesForAuthFenced(a *coreauth.
 		return s.unregisterModelsForAuthFenced(a, fence)
 	}
 	normalizedModels := normalizeModelsForRegistration(models)
+	normalizedModels = provimuxOnlyMyNames(a, normalizedModels) // Provimux: only-my-names
 	normalizedCandidates := normalizeModelsForRegistration(candidates)
 	if len(normalizedModels) == 0 && len(normalizedCandidates) == 0 {
 		return s.unregisterModelsForAuthFenced(a, fence)
