@@ -717,6 +717,11 @@ type RoutingConfig struct {
 	// Matching ignores case and thinking suffixes (e.g. "claude-fable-5-2(high)" matches
 	// "claude-fable-5-2"). Empty by default. Ignored when SessionAffinity is false.
 	SessionAffinityRebindOnModels []string `yaml:"session-affinity-rebind-on-models,omitempty" json:"session-affinity-rebind-on-models,omitempty"`
+	// SessionAffinityPersist (Provimux) keeps session affinity's bindings across a restart: they
+	// are written beside the KV store when the process stops (and every few minutes), and put back
+	// once at the next start. Default: true. Ignored when SessionAffinity is false, in Home mode and
+	// with the KV store disabled.
+	SessionAffinityPersist *bool `yaml:"session-affinity-persist,omitempty" json:"session-affinity-persist,omitempty"`
 }
 
 // OAuthModelAlias defines a model ID alias for a specific channel.
