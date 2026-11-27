@@ -174,7 +174,7 @@ func TestProvimuxFinding14APluginsCredentialHasNoEntry(t *testing.T) {
 	if before, after := changed.ProvimuxAccountMarker(), reloaded.ProvimuxAccountMarker(); !strings.HasPrefix(after, "s.") || (reloaded.ID == changed.ID && after != before) {
 		t.Fatalf("the marker after a restart is %q (before %q, ids %s and %s)", after, before, changed.ID, reloaded.ID)
 	}
-	if entry := provimuxEntryOfAnswer(reloaded, cliproxyexecutor.ProvimuxObservedSentRequest{Scheme: "https", Host: "api.meta.ai", Model: model, Signer: "authorization", Status: 200}); entry != "" {
+	if entry := provimuxEntryOfAnswer(reloaded, cliproxyexecutor.ProvimuxSentRequest{Scheme: "https", Host: "api.meta.ai", Model: model, Signer: "authorization", Status: 200}); entry != "" {
 		t.Fatalf("after a restart the plugin's change has the entry %s", entry)
 	}
 
