@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"unicode/utf8"
 	"unsafe"
 
 	"github.com/MoeForge/moego/ojson"
@@ -264,7 +263,7 @@ func provimuxSentObserveRequest(req *http.Request) ProvimuxObservedSentRequest {
 		observed.untrusted = true
 	}
 	var pathUnread bool
-	observed.pathModel, pathUnread = provimuxSentPathModel(req.URL)
+	observed.pathModel, pathUnread = provimuxPathModel(req.URL)
 	observed.unread = pathUnread
 	observed.encodings = provimuxEncodings(req.Header)
 	return observed
@@ -297,39 +296,6 @@ func provimuxSentModelOf(request ProvimuxObservedSentRequest) (model string, unr
 		return request.pathModel, false
 	}
 	return bodyModel, false
-}
-
-// provimuxSentPathModel reads the <id> of a path .../models/<id>:<method> (Gemini, Vertex's native route). A path whose
-// models are a publisher's other than Google's (.../publishers/<p>/models/<id>:<method>) is not read: the id alone
-// would not name the model.
-func provimuxSentPathModel(u *url.URL) (model string, unread bool) {
-	if u == nil {
-		return "", false
-	}
-	path := u.Path
-	i := strings.LastIndex(path, "/models/")
-	if i < 0 {
-		return "", false
-	}
-	rest := path[i+len("/models/"):]
-	colon := strings.IndexByte(rest, ':')
-	if colon < 0 {
-		return "", false
-	}
-	id, method := rest[:colon], rest[colon+1:]
-	if method == "" || strings.Contains(method, "/") {
-		return "", false
-	}
-	if id == "" || strings.Contains(id, "/") || !utf8.ValidString(id) {
-		return "", true
-	}
-	if before := path[:i]; strings.Contains(before, "/publishers/") {
-		publisher := before[strings.LastIndex(before, "/publishers/")+len("/publishers/"):]
-		if publisher != "google" {
-			return "", true
-		}
-	}
-	return id, false
 }
 
 // provimuxSentBodyModel reads the model of a body sent to path with mediaType.
@@ -380,8 +346,9 @@ type provimuxBodyCapture struct {
 // provimuxBodyStream is what the transport read from one body.
 type provimuxBodyStream struct {
 	data   bytes.Buffer
-	whole  bool // read to its end without an error
-	failed bool // a read failed, or it outgrew the limit
+	length int64 // the length the request declares, -1 or 0 where it declares none
+	whole  bool  // read to its end without an error: to EOF, or to exactly the length it declares
+	failed bool  // a read failed, it outgrew the limit, or it outgrew the length it declares
 }
 
 // provimuxCaptureBody returns req, as its transport is to be handed it, with a body (and a GetBody) that copy what the
@@ -410,7 +377,7 @@ func provimuxCaptureBody(req *http.Request) (*http.Request, *provimuxBodyCapture
 
 // tee returns body copying what is read from it into a stream of c, sized for length where it is known.
 func (c *provimuxBodyCapture) tee(body io.ReadCloser, length int64) io.ReadCloser {
-	stream := &provimuxBodyStream{}
+	stream := &provimuxBodyStream{length: length}
 	switch {
 	case length > provimuxSentBodyLimit:
 		stream.failed = true // larger than the reader reads: nothing is copied, and the model is not read
@@ -478,8 +445,8 @@ func (t *provimuxTeeBody) Read(p []byte) (int, error) {
 	n, err := t.body.Read(p)
 	t.capture.mu.Lock()
 	if n > 0 && !t.stream.failed {
-		if t.stream.data.Len()+n > provimuxSentBodyLimit {
-			t.stream.failed = true
+		if t.stream.data.Len()+n > provimuxSentBodyLimit || (t.stream.length > 0 && int64(t.stream.data.Len()+n) > t.stream.length) {
+			t.stream.failed, t.stream.whole = true, false
 			t.stream.data = bytes.Buffer{}
 		} else {
 			t.stream.data.Write(p[:n])
@@ -489,7 +456,12 @@ func (t *provimuxTeeBody) Read(p []byte) (int, error) {
 	case err == io.EOF:
 		t.stream.whole = !t.stream.failed
 	case err != nil:
-		t.stream.failed = true
+		t.stream.failed, t.stream.whole = true, false
+	case t.stream.length > 0 && int64(t.stream.data.Len()) == t.stream.length && !t.stream.failed:
+		// Every byte the request declares: what a transport sends of it (Go's sends no more than the declared length
+		// and fails a request whose body holds more). Its last read, the one that meets the end, may come after the
+		// answer is back (finding 55): the body is whole without waiting for it.
+		t.stream.whole = true
 	}
 	t.capture.mu.Unlock()
 	return n, err
@@ -542,7 +514,9 @@ func provimuxSentFormModel(body []byte) (model string, unread bool) {
 			return "", true
 		}
 	}
-	return models[0], false
+	// A copy of its own: the parsed value may be a part of the string the whole form was read into, which it would keep
+	// alive after the copy of the body is let go (answered-by.md, part (5)).
+	return strings.Clone(models[0]), false
 }
 
 // provimuxHousekeeping reports whether request is on the closed list of requests of executor (a kind of the closed
