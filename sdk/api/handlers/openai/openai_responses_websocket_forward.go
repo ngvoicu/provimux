@@ -433,7 +433,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					cancel(errWrite)
 					return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
 				}
-				provimuxNoteResponsesWebsocketTurn(eventType, payloads[i], opts.authStatement) // Provimux: written; the record
+				provimuxNoteResponsesWebsocketTurn(c, eventType, payloads[i], opts.authStatement) // Provimux: written; the record
 			}
 			if sawCompletionEvent && (opts.duplexStream == nil || !opts.duplexStream()) && opts.canComplete != nil && opts.canComplete() {
 				if pendingErrMsg, hasPending := handlers.PendingStreamError(errs); hasPending {
