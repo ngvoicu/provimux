@@ -75,6 +75,7 @@ func (s *Server) setupRoutes() {
 			s.unifiedModelsHandler(openaiHandlers, claudeCodeHandlers)(c)
 		})
 		v1.POST("/decisions", openaiHandlers.Decisions)
+		s.registerProvimuxClientRoutes(v1) // Provimux: session-route.md 7.1
 		v1.POST("/chat/completions", openaiHandlers.ChatCompletions)
 		v1.POST("/completions", openaiHandlers.Completions)
 		v1.POST("/images/generations", openaiHandlers.ImagesGenerations)
