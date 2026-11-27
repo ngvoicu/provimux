@@ -89,7 +89,7 @@ func TestProvimuxOwnExecutors(t *testing.T) {
 // The entry's hooks are set once, by this package, while the program initialises: a later call changes nothing.
 func TestProvimuxAnswerEntryHooksAreSetOnce(t *testing.T) {
 	coreauth.SetProvimuxAnswerEntry(func(coreauth.ProviderExecutor) string { return "claude" }, func(coreauth.ProviderExecutor) bool { return true }, func(*coreauth.Auth) bool { return true },
-		func(*coreauth.Auth, cliproxyexecutor.ProvimuxObservedSentRequest) string { return "provimux-test/replaced" })
+		func(*coreauth.Auth, cliproxyexecutor.ProvimuxSentRequest) string { return "provimux-test/replaced" })
 	h := newSentHarness(t, reviewRouter)
 	useAnsweredBook(t, newSentClock())
 	ans := h.post("/v1/chat/completions", chatBody("review-public", false, ""), nil)
