@@ -2122,7 +2122,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			var resp cliproxyexecutor.Response
 			errExec := errIntercept
 			if errExec == nil {
-				resp, errExec = provimuxSameAccountOnce(m, execCtx, auth, execOpts, syncActiveAuth, func() (cliproxyexecutor.Response, error) { return executor.Execute(execCtx, auth, execReq, execOpts) }, nil) // Provimux: once more after a passing fault
+				resp, errExec = provimuxSameAccountOnce(m, execCtx, &auth, execReq, execOpts, syncActiveAuth, executor.Execute) // Provimux: one second try after an overload refusal
 			}
 			syncActiveAuth()
 			errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
