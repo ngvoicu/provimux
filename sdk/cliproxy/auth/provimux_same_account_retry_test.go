@@ -129,15 +129,15 @@ func TestProvimuxDecodeKeptBody(t *testing.T) {
 		"identity": {body, ""}, "gzip": {gz.Bytes(), "gzip"}, "gzip without the header": {gz.Bytes(), ""},
 		"br": {br.Bytes(), "br"}, "zstd": {zs.Bytes(), "zstd"}, "zstd without the header": {zs.Bytes(), ""},
 	} {
-		got, ok := provimuxDecode(c.data, c.encoding)
+		got, ok := provimuxSentDecode(c.data, c.encoding)
 		if !ok || !bytes.Equal(got, body) {
 			t.Errorf("%s: %q %v", name, got, ok)
 		}
 	}
-	if _, ok := provimuxDecode(gz.Bytes()[:10], "gzip"); ok {
+	if _, ok := provimuxSentDecode(gz.Bytes()[:10], "gzip"); ok {
 		t.Error("a cut gzip body decoded")
 	}
-	if _, ok := provimuxDecode(body, "compress"); ok {
+	if _, ok := provimuxSentDecode(body, "compress"); ok {
 		t.Error("an unknown encoding decoded")
 	}
 }
