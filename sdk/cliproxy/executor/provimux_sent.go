@@ -1,62 +1,27 @@
 package executor
 
 import (
-	"bytes"
 	"context"
-	"io"
-	"mime"
 	"net/http"
 	"net/http/httptrace"
-	"net/url"
-	"strings"
 	"sync"
 	"sync/atomic"
-	"unicode/utf8"
-	"unsafe"
 
-	"github.com/MoeForge/moego/ojson"
-	"github.com/klauspost/compress/zstd"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/httptransport"
 )
 
-// Provimux: what an attempt sent (.github/provimux/design/answered-by.md 4.2 and 4.3, step W6a, and the lead's
-// amendments of 2026-11-27: the entry only where Provimux made every part). Every HTTP client a built-in executor sends
-// a model request with is built by a helper that applies upstream's observation seam (sdk/httptransport) after the
-// proxy, the pool and the TLS profile are chosen. Provimux puts one decorator on that seam, in one place: the context an
-// attempt gets its tracker on (WithUpstreamAttemptTracker), together with a log of the attempt's own and a connection
-// trace. The decorator notes each request a client built for the attempt hands its transport: the scheme, host and
-// port of the URL, the bytes of the body exactly as the transport reads them (a copy taken while it reads; nothing is
-// read ahead or twice), the names of its credential headers, and whether anything makes the request not wholly the
-// gateway's own (a Host other than the URL's, a request on another context than the attempt's)
-// and, when the response's headers arrive, the status. The model is read from those bytes when the answer is stated
-// (ProvimuxSent), and housekeeping is matched then, against the executor that answered. The trace counts every
-// connection the attempt's context asks for, so one the decorator did not see (an upstream WebSocket, a client no
-// helper built) is known. It delegates and changes no byte. With models.answered-by off nothing is attached.
-
-// ProvimuxObservedSentRequest is one request an attempt handed to its transport, as Provimux's decorator saw it.
-type ProvimuxObservedSentRequest struct {
-	Scheme string // of the request's URL, lower case
-	Host   string // its host, lower case, without the port
-	Port   string // its port; "" = the scheme's default
-	Model  string // the model id read from the bytes the transport was handed (answered-by.md 4.2); "" = none
-	Signer string // which credential headers the request carries, by name only: "x-api-key", "authorization", "both", ""
-	Status int    // the status of its response; 0 = no response arrived
-
-	// unread: the request has a body, or a model in its URL, in a form the reader does not know, two models that
-	// differ, or bytes the transport did not read whole.
-	unread bool
-	// untrusted: the request is sent with a Host other than its URL's.
-	untrusted bool
-	// detached: the request was made on another context than the attempt's own. It is not known to be the attempt's:
-	// it never names an entry, though it can still be the answering executor's housekeeping.
-	detached bool
-
-	method, path, mediaType string   // for the reader and the closed housekeeping list
-	encodings               []string // its Content-Encoding, in order, without identity
-	pathModel               string   // the model of its URL's path, "" for none
-	body                    *provimuxBodyCapture
-}
+// Provimux: what an attempt sent (.github/provimux/design/answered-by.md, "What was sent"). Every HTTP client a
+// built-in executor sends a model request with is built by a helper that applies upstream's observation seam
+// (sdk/httptransport) after the proxy, the pool and the TLS profile are chosen. Provimux puts one decorator on that
+// seam, in one place: the context an attempt gets its tracker on (WithUpstreamAttemptTracker), together with a log of
+// the attempt's own and a connection trace. The decorator notes each request a client built for the attempt hands its
+// transport: the scheme, host and port of the URL, the names of its credential headers, whether it is sent with a Host
+// other than the URL's or on another context than the attempt's, and, when the response's headers arrive, the status.
+// For a 2xx it then reads the model from the request's body as GetBody gives it again, and keeps only the model: no
+// copy of a body outlives its RoundTrip. The trace counts every connection the attempt's context asks for, so one the
+// decorator did not see (an upstream WebSocket, a client no helper built) is known. It delegates and changes no byte.
+// With models.answered-by off nothing is attached.
 
 // provimuxSentKept is how many requests an attempt's log keeps. An attempt that makes more names no model.
 const provimuxSentKept = 16
@@ -66,16 +31,14 @@ type provimuxSentLog struct {
 	parent *provimuxSentLog // the log of the attempt this one runs inside, if any
 
 	mu       sync.Mutex
-	requests []ProvimuxObservedSentRequest
+	requests []ProvimuxSentRequest
 	overflow bool
-	// asked: the attempt's caller asked for the statement; only then are request bodies copied.
-	asked bool
 
 	conns    atomic.Int64 // connections the attempt's context asked for (the trace)
 	observed atomic.Int64 // of those, the ones asked for by a request the decorator saw
 }
 
-func (l *provimuxSentLog) add(request ProvimuxObservedSentRequest) {
+func (l *provimuxSentLog) add(request ProvimuxSentRequest) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.requests) >= provimuxSentKept {
@@ -95,42 +58,33 @@ func provimuxSentLogOf(ctx context.Context) *provimuxSentLog {
 	return log
 }
 
-// ProvimuxSent returns what the attempt of ctx sent, when the answer's entry can be certain (the lead's amendments of
-// 2026-11-27): among its requests answered with a 2xx, other than the closed housekeeping list of the executor that
-// answered (executor, a kind of the closed executor list), there is exactly one; it is wholly the gateway's own; its
-// model was read from the bytes its transport read, whole; and no connection was made in the attempt that the
-// decorator did not see (an upstream WebSocket among them). ok is false in every other case.
-func ProvimuxSent(ctx context.Context, executor string) (sent ProvimuxObservedSentRequest, ok bool) {
+// ProvimuxSent returns what the attempt of ctx sent, when the answer's entry can be certain: among its requests
+// answered with a 2xx, other than the closed housekeeping list of the executor that answered (executor, a kind of the
+// closed executor list), there is exactly one; it was sent to its URL's own authority on the attempt's context; its
+// model was read; and no connection was made in the attempt that the decorator did not see (an upstream WebSocket
+// among them). ok is false in every other case.
+func ProvimuxSent(ctx context.Context, executor string) (sent ProvimuxSentRequest, ok bool) {
 	log := provimuxSentLogOf(ctx)
 	if log == nil || executor == "" || log.conns.Load() > log.observed.Load() {
-		return ProvimuxObservedSentRequest{}, false
+		return ProvimuxSentRequest{}, false
 	}
 	log.mu.Lock()
-	requests := append([]ProvimuxObservedSentRequest(nil), log.requests...)
+	requests := append([]ProvimuxSentRequest(nil), log.requests...)
 	overflow := log.overflow
 	log.mu.Unlock()
 	if overflow {
-		return ProvimuxObservedSentRequest{}, false
+		return ProvimuxSentRequest{}, false
 	}
-	defer func() { // the copies go as soon as the models are read
-		for _, request := range requests {
-			request.body.release()
-		}
-	}()
 	candidates := 0
 	for _, request := range requests {
-		if request.Status < 200 || request.Status > 299 {
-			continue
-		}
-		request.Model, request.unread = provimuxSentModelOf(request)
-		if provimuxHousekeeping(executor, request) {
+		if request.Status < 200 || request.Status > 299 || provimuxHousekeeping(executor, request) {
 			continue
 		}
 		candidates++
 		sent = request
 	}
 	if candidates != 1 || sent.unread || sent.untrusted || sent.detached || sent.Model == "" {
-		return ProvimuxObservedSentRequest{}, false
+		return ProvimuxSentRequest{}, false
 	}
 	return sent, true
 }
@@ -141,7 +95,7 @@ func provimuxObserveSent(ctx context.Context) context.Context {
 	if ctx == nil || !logging.ProvimuxAnsweredBy() {
 		return ctx
 	}
-	log := &provimuxSentLog{parent: provimuxSentLogOf(ctx), asked: ProvimuxStatementAsked(ctx)}
+	log := &provimuxSentLog{parent: provimuxSentLogOf(ctx)}
 	ctx = context.WithValue(ctx, provimuxSentLogKey{}, log)
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GetConn: func(string) { log.conns.Add(1) }})
 	return httptransport.WithDecorator(ctx, func(next http.RoundTripper) http.RoundTripper {
@@ -158,7 +112,7 @@ type provimuxSentObserver struct {
 
 func (o *provimuxSentObserver) RoundTrip(req *http.Request) (*http.Response, error) {
 	own := provimuxSentLogOf(req.Context())
-	observed := provimuxSentObserveRequest(req)
+	observed := provimuxObserveRequest(req)
 	if own != o.log {
 		// A request on another context than the attempt's (a detached one): it is not known to be the attempt's
 		// own, and no entry is named for it.
@@ -173,14 +127,12 @@ func (o *provimuxSentObserver) RoundTrip(req *http.Request) (*http.Response, err
 			}
 		}}))
 	}
-	if o.log.asked {
-		// The body is copied only for a call whose caller asked for the statement: no other call's answer names an
-		// entry or is recorded (the amendment of 2026-11-27 (2), part 3).
-		sent, observed.body = provimuxCaptureBody(sent)
-	}
 	resp, err := o.next.RoundTrip(sent)
 	if err == nil && resp != nil {
 		observed.Status = resp.StatusCode
+		if observed.Status >= 200 && observed.Status <= 299 && !observed.unread {
+			observed.Model, observed.unread = provimuxModelOf(req, observed.mediaType)
+		}
 	}
 	o.log.add(observed)
 	if own != nil && own != o.log {
@@ -196,303 +148,16 @@ func (o *provimuxSentObserver) CloseIdleConnections() {
 	}
 }
 
-// provimuxSentObserveRequest notes what req sends, without the body and the status.
-func provimuxSentObserveRequest(req *http.Request) ProvimuxObservedSentRequest {
-	var observed ProvimuxObservedSentRequest
-	if req == nil || req.URL == nil {
-		observed.unread = true
-		return observed
-	}
-	observed.Scheme = strings.ToLower(req.URL.Scheme)
-	observed.Host = strings.ToLower(req.URL.Hostname())
-	observed.Port = req.URL.Port()
-	if (observed.Scheme == "https" && observed.Port == "443") || (observed.Scheme == "http" && observed.Port == "80") {
-		observed.Port = ""
-	}
-	observed.Signer = provimuxSigner(req.Header)
-	observed.method, observed.path = req.Method, req.URL.Path
-	observed.mediaType, _, _ = mime.ParseMediaType(req.Header.Get("Content-Type"))
-	observed.mediaType = strings.ToLower(observed.mediaType)
-	if host := strings.TrimSpace(req.Host); host != "" && !provimuxSameAuthority(host, ProvimuxSentRequest{Scheme: observed.Scheme, Host: observed.Host, Port: observed.Port}) {
-		observed.untrusted = true
-	}
-	var pathUnread bool
-	observed.pathModel, pathUnread = provimuxPathModel(req.URL)
-	observed.unread = pathUnread
-	observed.encodings = provimuxEncodings(req.Header)
-	return observed
-}
-
-// provimuxSentModelOf reads the model of an observed request from what its transport was handed: the <id> of a URL path
-// .../models/<id>:<method>; from the body's bytes as the transport read them (zstd decoded where Content-Encoding says
-// so): the top-level "model" of a JSON body (or of a form), field 21 of a Connect message to Devin's chat method.
-// unread is true where the request carries a body the transport did not read whole, a body or a model in a form the
-// reader does not know, or two models that differ.
-func provimuxSentModelOf(request ProvimuxObservedSentRequest) (model string, unread bool) {
-	if request.unread {
-		return "", true
-	}
-	body, readable := request.body.bytes()
-	if !readable {
-		return "", true
-	}
-	body, readable = provimuxSentDecode(body, request.encodings)
-	if !readable {
-		return "", true
-	}
-	bodyModel, bodyUnread := provimuxSentBodyModel(request.path, request.mediaType, body)
-	switch {
-	case bodyUnread, !utf8.ValidString(bodyModel):
-		return "", true
-	case request.pathModel != "" && bodyModel != "" && request.pathModel != bodyModel:
-		return "", true
-	case request.pathModel != "":
-		return request.pathModel, false
-	}
-	return bodyModel, false
-}
-
-// provimuxSentBodyModel reads the model of a body sent to path with mediaType.
-func provimuxSentBodyModel(path, mediaType string, body []byte) (model string, unread bool) {
-	if len(bytes.TrimSpace(body)) == 0 {
-		return "", false
-	}
-	switch {
-	case mediaType == "application/connect+proto":
-		return provimuxConnectModel(path, body)
-	case mediaType == "application/x-www-form-urlencoded":
-		return provimuxSentFormModel(body)
-	case strings.Contains(mediaType, "json") || (mediaType == "" && bytes.HasPrefix(bytes.TrimSpace(body), []byte("{"))):
-		return provimuxSentJSONModel(body)
-	}
-	return "", true
-}
-
-// provimuxSentDecode decodes body for its encodings: none, or zstd alone. Any other is not read.
-func provimuxSentDecode(body []byte, encodings []string) ([]byte, bool) {
-	switch {
-	case len(encodings) == 0:
-		return body, true
-	case len(encodings) == 1 && encodings[0] == "zstd":
-		decoder, errDecoder := zstd.NewReader(nil, zstd.WithDecoderMaxMemory(provimuxSentBodyLimit))
-		if errDecoder != nil {
-			return nil, false
-		}
-		defer decoder.Close()
-		decoded, errDecode := decoder.DecodeAll(body, nil)
-		if errDecode != nil {
-			return nil, false
-		}
-		return decoded, true
-	}
-	return nil, false
-}
-
-// provimuxBodyCapture is a copy of the bytes a request's transport read from its body, taken while it read them: from
-// the body itself and from each body a retry asked GetBody for. Nothing is read that the transport did not read.
-type provimuxBodyCapture struct {
-	mu       sync.Mutex
-	none     bool // the request had no body
-	released bool // the copies were let go
-	streams  []*provimuxBodyStream
-}
-
-// provimuxBodyStream is what the transport read from one body.
-type provimuxBodyStream struct {
-	data   bytes.Buffer
-	length int64 // the length the request declares, -1 or 0 where it declares none
-	whole  bool  // read whole: exactly the length it declares, or without one to its end
-	failed bool  // a read failed, it outgrew the limit, or it outgrew the length it declares
-}
-
-// provimuxCaptureBody returns req, as its transport is to be handed it, with a body (and a GetBody) that copy what the
-// transport reads, and the capture. The bytes, the length and the headers are those of req: nothing else changes.
-func provimuxCaptureBody(req *http.Request) (*http.Request, *provimuxBodyCapture) {
-	capture := &provimuxBodyCapture{}
-	if req.Body == nil || req.Body == http.NoBody {
-		capture.none = true
-		return req, capture
-	}
-	sent := new(http.Request)
-	*sent = *req
-	size := req.ContentLength
-	sent.Body = capture.tee(req.Body, size)
-	if getBody := req.GetBody; getBody != nil {
-		sent.GetBody = func() (io.ReadCloser, error) {
-			body, err := getBody()
-			if err != nil || body == nil || body == http.NoBody {
-				return body, err
-			}
-			return capture.tee(body, size), nil
-		}
-	}
-	return sent, capture
-}
-
-// tee returns body copying what is read from it into a stream of c, sized for length where it is known.
-func (c *provimuxBodyCapture) tee(body io.ReadCloser, length int64) io.ReadCloser {
-	stream := &provimuxBodyStream{length: length}
-	switch {
-	case length > provimuxSentBodyLimit:
-		stream.failed = true // larger than the reader reads: nothing is copied, and the model is not read
-	case length > 0:
-		stream.data.Grow(int(length))
-	}
-	c.mu.Lock()
-	if c.released {
-		// A body asked for again after the copies were let go is not copied.
-		stream.failed, stream.data = true, bytes.Buffer{}
-	}
-	c.streams = append(c.streams, stream)
-	c.mu.Unlock()
-	return &provimuxTeeBody{body: body, stream: stream, capture: c}
-}
-
-// release lets the copies go: nothing is read from them after.
-func (c *provimuxBodyCapture) release() {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, stream := range c.streams {
-		stream.data = bytes.Buffer{}
-		stream.whole, stream.failed = false, true
-	}
-	c.released = true
-}
-
-// bytes returns what the transport read, when it read one body whole, or every body it read whole the same; ok is
-// false where it read none whole, or two that differ.
-func (c *provimuxBodyCapture) bytes() (body []byte, ok bool) {
-	if c == nil {
-		return nil, false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.released {
-		return nil, false
-	}
-	if c.none {
-		return nil, true
-	}
-	seen := false
-	for _, stream := range c.streams {
-		if stream.failed {
-			return nil, false
-		}
-		if !stream.whole {
-			continue
-		}
-		if seen && !bytes.Equal(body, stream.data.Bytes()) {
-			return nil, false
-		}
-		body, seen = stream.data.Bytes(), true
-	}
-	return body, seen
-}
-
-// provimuxTeeBody hands the transport the body's bytes and keeps a copy of each.
-type provimuxTeeBody struct {
-	body    io.ReadCloser
-	stream  *provimuxBodyStream
-	capture *provimuxBodyCapture
-}
-
-func (t *provimuxTeeBody) Read(p []byte) (int, error) {
-	n, err := t.body.Read(p)
-	t.capture.mu.Lock()
-	if n > 0 && !t.stream.failed {
-		if t.stream.data.Len()+n > provimuxSentBodyLimit || (t.stream.length > 0 && int64(t.stream.data.Len()+n) > t.stream.length) {
-			t.stream.failed, t.stream.whole = true, false
-			t.stream.data = bytes.Buffer{}
-		} else {
-			t.stream.data.Write(p[:n])
-		}
-	}
-	// With a declared length the body is whole only when exactly that many bytes were read: at that moment (the read
-	// that meets the end may come after the answer is back, finding 55), and not at an end that comes sooner; more
-	// bytes than declared fail above. Without a declared length, at the end of the body.
-	exact := t.stream.length > 0 && int64(t.stream.data.Len()) == t.stream.length
-	switch {
-	case t.stream.failed:
-		t.stream.whole = false
-	case err == io.EOF && t.stream.length > 0 && !exact:
-		t.stream.failed, t.stream.whole = true, false // fewer bytes than declared
-	case err == io.EOF:
-		t.stream.whole = true
-	case err != nil:
-		t.stream.failed, t.stream.whole = true, false
-	case exact:
-		t.stream.whole = true
-	}
-	t.capture.mu.Unlock()
-	return n, err
-}
-
-func (t *provimuxTeeBody) Close() error { return t.body.Close() }
-
-// provimuxSentJSONModel reads the top-level "model" of a JSON object: a string, once. A body that is not an object, a
-// "model" that is not a non-empty string, and two "model" keys are not read.
-func provimuxSentJSONModel(body []byte) (model string, unread bool) {
-	if !ojson.ValidBytes(body) {
-		return "", true
-	}
-	// A view of the bytes, not a copy of them (ParseBytes copies the whole body): the bytes do not change while it is
-	// read, and the model is copied out of it below, before the copy of the body is let go.
-	root := ojson.Parse(unsafe.String(unsafe.SliceData(body), len(body)))
-	if !root.IsObject() {
-		return "", true
-	}
-	seen := false
-	root.ForEach(func(key, value ojson.Result) bool {
-		if key.String() != "model" {
-			return true
-		}
-		if seen || value.Type != ojson.String || value.String() == "" {
-			unread = true
-			return false
-		}
-		seen, model = true, strings.Clone(value.String())
-		return true
-	})
-	if unread {
-		return "", true
-	}
-	return model, false
-}
-
-// provimuxSentFormModel reads the "model" of a form: once, or the same each time.
-func provimuxSentFormModel(body []byte) (model string, unread bool) {
-	values, errParse := url.ParseQuery(string(body))
-	if errParse != nil {
-		return "", true
-	}
-	models := values["model"]
-	if len(models) == 0 {
-		return "", false
-	}
-	for _, value := range models {
-		if value == "" || value != models[0] {
-			return "", true
-		}
-	}
-	// A copy of its own: the parsed value may be a part of the string the whole form was read into, which it would keep
-	// alive after the copy of the body is let go (answered-by.md, part (5)).
-	return strings.Clone(models[0]), false
-}
-
 // provimuxHousekeeping reports whether request is on the closed list of requests of executor (a kind of the closed
 // executor list) that cannot produce an answer (the lead's amendments of 2026-11-27): a token exchange or refresh, a
 // model catalog, a project discovery. A request is housekeeping only when the executor that answered is the one that
 // sends it, and its method, exact authority (https on the default port, the Host its URL's), exact path and shape are
 // those of the list; it carries no model and nothing else makes it doubtful. Every other request counts as one that
 // could have produced the answer. The list is closed: a request upstream adds is a candidate until it is named here.
-func provimuxHousekeeping(executor string, request ProvimuxObservedSentRequest) bool {
+func provimuxHousekeeping(executor string, request ProvimuxSentRequest) bool {
 	if request.Model != "" || request.unread || request.untrusted || request.Scheme != "https" || request.Port != "" {
 		return false
 	}
-	body, _ := request.body.bytes()
 	for _, known := range provimuxHousekeepingList {
 		if known.executor != executor || known.method != request.method || known.host != request.Host || known.path != request.path {
 			continue
@@ -507,7 +172,7 @@ func provimuxHousekeeping(executor string, request ProvimuxObservedSentRequest) 
 				return true
 			}
 		case provimuxShapeEmpty:
-			if len(body) == 0 {
+			if request.empty {
 				return true
 			}
 		}
@@ -558,22 +223,4 @@ func provimuxHousekeepingEntries() []provimuxHousekeepingRequest {
 		list = append(list, provimuxHousekeepingRequest{executor: "copilot", method: http.MethodGet, host: host, path: "/models", shape: provimuxShapeEmpty})
 	}
 	return list
-}
-
-type provimuxStatementAskedKey struct{}
-
-// WithProvimuxStatementAsked says, on a call's context, that its caller asked for the statement of who answered (the
-// handlers do, where they install the statement's callback). Only such a call's request bodies are copied to read the
-// model: no other call's answer names an entry or is recorded.
-func WithProvimuxStatementAsked(ctx context.Context) context.Context {
-	if ctx == nil || !logging.ProvimuxAnsweredBy() {
-		return ctx
-	}
-	return context.WithValue(ctx, provimuxStatementAskedKey{}, true)
-}
-
-// ProvimuxStatementAsked reports whether the caller of ctx's call asked for the statement.
-func ProvimuxStatementAsked(ctx context.Context) bool {
-	asked, _ := ctx.Value(provimuxStatementAskedKey{}).(bool)
-	return asked
 }
