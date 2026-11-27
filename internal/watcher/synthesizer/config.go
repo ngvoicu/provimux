@@ -114,7 +114,6 @@ func (s *ConfigSynthesizer) ConfigCredentials(ctx *SynthesisContext) ([]ConfigCr
 	// Vertex-compat
 	out = append(out, s.synthesizeVertexCompat(ctx)...)
 
-	provimuxMarkLoaded(out...) // Provimux: the gateway's own loader made it (answered-by.md, rule A.3)
 	return out, nil
 }
 
