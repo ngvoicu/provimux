@@ -171,7 +171,7 @@ type Auth struct {
 	nonAuthCredentialRebindUntil time.Time `json:"-"`
 	nonQuotaCooldownUntil        time.Time `json:"-"`
 	forceCooldownSeeded          bool      `json:"-"`
-	provimuxLoaded               bool      `json:"-"` // Provimux: the gateway's own loader made it (provimux_loaded.go)
+	provimuxLoaded               string    `json:"-"` // Provimux: the id the gateway's own loader made it for (provimux_loaded.go)
 
 	recentRequests recentRequestRing `json:"-"`
 	indexAssigned  bool              `json:"-"`
