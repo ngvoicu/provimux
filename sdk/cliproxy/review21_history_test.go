@@ -322,7 +322,7 @@ func TestReview21PluginOriginsAndNativeReplacement(t *testing.T) {
 				if reloaded == nil {
 					t.Fatal("missing native replacement")
 				}
-				sent := ex.ProvimuxObservedSentRequest{Scheme: "https", Host: "chatgpt.com", Model: "fixture-native-codex"}
+				sent := ex.ProvimuxSentRequest{Scheme: "https", Host: "chatgpt.com", Model: "fixture-native-codex"}
 				price := provimuxEntryOfAnswer(reloaded, sent)
 				clean := reloaded.Clone()
 				delete(clean.Metadata, ca.ProvimuxPluginCredentialMark)

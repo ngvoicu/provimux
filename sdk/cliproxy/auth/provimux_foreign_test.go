@@ -43,7 +43,7 @@ func provimuxForeignHooks(t *testing.T) {
 	}, func(exec ProviderExecutor) bool {
 		_, ok := exec.(*provimuxOwnTestExecutor)
 		return ok
-	}, func(*Auth) bool { return true }, func(*Auth, cliproxyexecutor.ProvimuxObservedSentRequest) string { return "" })
+	}, func(*Auth) bool { return true }, func(*Auth, cliproxyexecutor.ProvimuxSentRequest) string { return "" })
 	t.Cleanup(origin.ShippedGatewayForTests(true))
 }
 

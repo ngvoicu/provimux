@@ -25,7 +25,7 @@ func provimuxVouches(auth *coreauth.Auth) bool {
 // provimuxEntryOfAnswer returns the entry of an answer of auth whose attempt sent sent, or "": "" for a credential a
 // plugin made or changed, for a URL that is not https on its default port, where the map has no row, and for an xAI
 // credential anything marks as not the paid API. The executor and the request were settled before.
-func provimuxEntryOfAnswer(auth *coreauth.Auth, sent cliproxyexecutor.ProvimuxObservedSentRequest) string {
+func provimuxEntryOfAnswer(auth *coreauth.Auth, sent cliproxyexecutor.ProvimuxSentRequest) string {
 	if auth == nil || sent.Model == "" || !provimuxVouches(auth) {
 		return ""
 	}

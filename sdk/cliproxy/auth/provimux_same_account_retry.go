@@ -454,7 +454,7 @@ func (o *provimuxObservation) refusal() (provimuxResponse, bool) {
 	last := exchanges[len(exchanges)-1]
 	last.mu.Lock()
 	defer last.mu.Unlock()
-	body, ok := provimuxSentDecode(last.body.Bytes(), last.encoding)
+	body, ok := provimuxDecode(last.body.Bytes(), last.encoding)
 	if !ok {
 		return provimuxResponse{}, false
 	}
@@ -533,10 +533,10 @@ func (t *provimuxBodyTap) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// provimuxSentDecode undoes the Content-Encoding of a kept error body (gzip, deflate, br, zstd, in the header's order), or
+// provimuxDecode undoes the Content-Encoding of a kept error body (gzip, deflate, br, zstd, in the header's order), or
 // a gzip or zstd body sent without the header (as upstream's executors detect it). The result is at most four times
 // provimuxObservedBodyMax.
-func provimuxSentDecode(body []byte, encoding string) ([]byte, bool) {
+func provimuxDecode(body []byte, encoding string) ([]byte, bool) {
 	encodings := strings.Split(strings.ToLower(encoding), ",")
 	if strings.TrimSpace(encoding) == "" {
 		switch {
