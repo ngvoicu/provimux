@@ -431,6 +431,7 @@ func (s *FileTokenStore) readAuthFiles(path, baseDir string) ([]*cliproxyauth.Au
 	}
 	cliproxyauth.ApplyCustomHeadersFromMetadata(auth)
 	auth.RecordCodexOuterBaseline()
+	provimuxMarkLoaded(auth) // Provimux: the gateway's own loader made it (answered-by.md, rule A.3)
 	return []*cliproxyauth.Auth{auth}, nil
 }
 

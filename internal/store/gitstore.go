@@ -672,6 +672,7 @@ func (s *GitTokenStore) readAuthFile(path, baseDir string) (*cliproxyauth.Auth, 
 		auth.Status = cliproxyauth.StatusDisabled
 	}
 	auth.RecordCodexOuterBaseline()
+	provimuxMarkLoaded(auth) // Provimux: the gateway's own loader made it (answered-by.md, rule A.3)
 	return auth, nil
 }
 
