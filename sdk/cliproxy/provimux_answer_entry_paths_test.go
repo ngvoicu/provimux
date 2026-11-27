@@ -342,7 +342,7 @@ func TestProvimuxAnswerEntryUpstreamWebsocketHasNone(t *testing.T) {
 // The entry of one sent request, by the credential: made or changed by a plugin, an xAI key marked as not the paid
 // API, a URL that is not https on its default port.
 func TestProvimuxEntryOfAnswerVouchesForTheCredential(t *testing.T) {
-	sent := cliproxyexecutor.ProvimuxObservedSentRequest{Scheme: "https", Host: "api.x.ai", Model: "provimux-test-grok", Signer: "authorization", Status: 200}
+	sent := cliproxyexecutor.ProvimuxSentRequest{Scheme: "https", Host: "api.x.ai", Model: "provimux-test-grok", Signer: "authorization", Status: 200}
 	key := func(attributes map[string]string, metadata map[string]any) *coreauth.Auth {
 		attrs := map[string]string{"auth_kind": "apikey", "api_key": "provimux-test-key", "source": "config:xai[provimux-test]"}
 		for k, v := range attributes {
@@ -353,7 +353,7 @@ func TestProvimuxEntryOfAnswerVouchesForTheCredential(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		auth *coreauth.Auth
-		sent cliproxyexecutor.ProvimuxObservedSentRequest
+		sent cliproxyexecutor.ProvimuxSentRequest
 		want string
 	}{
 		{"a key the gateway holds", key(nil, nil), sent, "xai/provimux-test-grok"},
@@ -363,9 +363,9 @@ func TestProvimuxEntryOfAnswerVouchesForTheCredential(t *testing.T) {
 		{"using_api not a boolean", key(nil, map[string]any{"using_api": "provimux-test"}), sent, ""},
 		{"a plugin's virtual credential", key(map[string]string{coreauth.AttributePluginVirtual: "true"}, nil), sent, ""},
 		{"marked as a plugin's change", key(nil, map[string]any{"provimux_plugin_credential": true}), sent, ""},
-		{"http", key(nil, nil), cliproxyexecutor.ProvimuxObservedSentRequest{Scheme: "http", Host: "api.x.ai", Model: "provimux-test-grok", Status: 200}, ""},
-		{"another port", key(nil, nil), cliproxyexecutor.ProvimuxObservedSentRequest{Scheme: "https", Host: "api.x.ai", Port: "8443", Model: "provimux-test-grok", Status: 200}, ""},
-		{"no model", key(nil, nil), cliproxyexecutor.ProvimuxObservedSentRequest{Scheme: "https", Host: "api.x.ai", Status: 200}, ""},
+		{"http", key(nil, nil), cliproxyexecutor.ProvimuxSentRequest{Scheme: "http", Host: "api.x.ai", Model: "provimux-test-grok", Status: 200}, ""},
+		{"another port", key(nil, nil), cliproxyexecutor.ProvimuxSentRequest{Scheme: "https", Host: "api.x.ai", Port: "8443", Model: "provimux-test-grok", Status: 200}, ""},
+		{"no model", key(nil, nil), cliproxyexecutor.ProvimuxSentRequest{Scheme: "https", Host: "api.x.ai", Status: 200}, ""},
 		{"no credential", nil, sent, ""},
 	} {
 		if got := provimuxEntryOfAnswer(tc.auth, tc.sent); got != tc.want {
