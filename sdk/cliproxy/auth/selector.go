@@ -1426,6 +1426,7 @@ func availabilityBlock(unavailable, quotaExceeded bool, nextRetryAfter, nextReco
 // It extracts session ID from multiple sources and maintains session-to-auth
 // mappings with automatic failover when the bound auth becomes unavailable.
 type SessionAffinitySelector struct {
+	provimux            provimuxSessionReturn // Provimux: session-route (design section 15)
 	fallback            Selector
 	cache               *SessionCache
 	matcher             *cliproxysession.MerklePrefixMatcher
@@ -1973,6 +1974,7 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 		return s.pickAntigravityKeepaliveReadOnly(ctx, provider, model, opts, availabilityCandidates, available, err, primaryID, fallbackID, aliasIDs, cacheKey, fallbackKey, aliasKeys, isSubagent, now, entry)
 	}
 
+	s.provimuxReturn(explicitID != "" && !isSubagent && !isFork, cacheKey, fallbackKey, available, now) // Provimux: session-route (design section 15)
 	agProviders, isAG := antigravityAffinityProviders(provider, availabilityCandidates)
 	preferExactModel := s.hasPerModelRebindNever()
 	matchedSessionID, matchedAliases, cachedAuthID, cachedProvider, cachedCrossAccount, cacheHit := s.explicitAffinityBinding(primaryID, cacheKey, callerScope, agProviders, true, preferExactModel)
