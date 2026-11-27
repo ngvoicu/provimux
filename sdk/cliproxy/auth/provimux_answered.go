@@ -59,7 +59,7 @@ type provimuxEntryHooks struct {
 	kind  func(exec ProviderExecutor) string
 	own   func(exec ProviderExecutor) bool
 	vouch func(auth *Auth) bool
-	entry func(auth *Auth, sent cliproxyexecutor.ProvimuxObservedSentRequest) string
+	entry func(auth *Auth, sent cliproxyexecutor.ProvimuxSentRequest) string
 }
 
 var provimuxAnswerEntry atomic.Pointer[provimuxEntryHooks]
@@ -67,7 +67,7 @@ var provimuxAnswerEntry atomic.Pointer[provimuxEntryHooks]
 // SetProvimuxAnswerEntry sets the functions that decide an answer's entry. The first call holds and later calls do
 // nothing: sdk/cliproxy makes it while the program initialises, before any code that imports the gateway runs, so no
 // embedding can replace them.
-func SetProvimuxAnswerEntry(kind func(exec ProviderExecutor) string, own func(exec ProviderExecutor) bool, vouch func(auth *Auth) bool, entry func(auth *Auth, sent cliproxyexecutor.ProvimuxObservedSentRequest) string) {
+func SetProvimuxAnswerEntry(kind func(exec ProviderExecutor) string, own func(exec ProviderExecutor) bool, vouch func(auth *Auth) bool, entry func(auth *Auth, sent cliproxyexecutor.ProvimuxSentRequest) string) {
 	if kind == nil || own == nil || vouch == nil || entry == nil {
 		return
 	}
@@ -263,22 +263,22 @@ func publishProvimuxAnswer(attemptCtx context.Context, meta map[string]any, auth
 // one Provimux's own main started (part 3), the executor the attempt was handed to for auth is one of the built-in
 // executors and no executor that is not the gateway's own was ever put in place for its provider in this process (rule
 // A.1, as decided in parts (5) and (6)), the gateway's loader made the credential (A.3), and the attempt's one candidate request is certain.
-func provimuxSentByBuiltin(attemptCtx context.Context, auth *Auth) (cliproxyexecutor.ProvimuxObservedSentRequest, bool) {
+func provimuxSentByBuiltin(attemptCtx context.Context, auth *Auth) (cliproxyexecutor.ProvimuxSentRequest, bool) {
 	hooks := provimuxAnswerEntry.Load()
 	if hooks == nil || attemptCtx == nil || !origin.ShippedGateway() || !hooks.vouch(auth) {
-		return cliproxyexecutor.ProvimuxObservedSentRequest{}, false
+		return cliproxyexecutor.ProvimuxSentRequest{}, false
 	}
 	m, ok := attemptCtx.Value(provimuxAttemptKey{}).(*Manager)
 	if !ok {
-		return cliproxyexecutor.ProvimuxObservedSentRequest{}, false
+		return cliproxyexecutor.ProvimuxSentRequest{}, false
 	}
 	exec := m.provimuxServingExecutor(auth)
 	if exec == nil || m.provimuxForeignTookPart(auth, exec) {
-		return cliproxyexecutor.ProvimuxObservedSentRequest{}, false
+		return cliproxyexecutor.ProvimuxSentRequest{}, false
 	}
 	kind := hooks.kind(exec)
 	if kind == "" {
-		return cliproxyexecutor.ProvimuxObservedSentRequest{}, false
+		return cliproxyexecutor.ProvimuxSentRequest{}, false
 	}
 	return cliproxyexecutor.ProvimuxSent(attemptCtx, kind)
 }
