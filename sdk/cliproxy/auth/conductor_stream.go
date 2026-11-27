@@ -1146,7 +1146,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 		var streamResult *cliproxyexecutor.StreamResult
 		errStream := errIntercept
 		if errStream == nil {
-			streamResult, errStream = executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)
+			streamResult, errStream = provimuxSameAccountOnce(m, attemptCtx, auth, execOpts, syncActiveAuth, func() (provimuxStream, error) { return executor.ExecuteStream(attemptCtx, auth, execReq, execOpts) }, provimuxDiscardStream) // Provimux: once more after a passing fault
 		}
 		syncActiveAuth()
 		errStream = markUpstreamExecutionAttemptFromContext(attemptCtx, errStream)
