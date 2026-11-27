@@ -77,6 +77,7 @@ func (s *Server) setupRoutes() {
 		v1.POST("/decisions", openaiHandlers.Decisions)
 		v1.POST("/files", openaiResponsesHandlers.UploadVideo)
 		v1.DELETE("/files/:file_id", openaiResponsesHandlers.DeleteVideo)
+		s.registerProvimuxClientRoutes(v1) // Provimux: session-route.md 7.1
 		v1.POST("/chat/completions", openaiHandlers.ChatCompletions)
 		v1.POST("/completions", openaiHandlers.Completions)
 		v1.POST("/images/generations", openaiHandlers.ImagesGenerations)
