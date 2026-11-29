@@ -95,3 +95,10 @@ oauth:
 It is off by default. One known limit: with the option on, Provimux may not learn the quota's reset time, so a metered
 model retries with a growing backoff (1 second up to 30 minutes, one quick refused request each time) instead of
 waiting for the reset.
+
+## Conversations kept across a restart
+
+[Conversations keep their account across a restart](../README.md#conversations-keep-their-account-across-a-restart)
+for the logins that hold their provider's own id for the account. A Claude login whose file does not hold its ids
+yet gets them at its first request, and CLIProxyAPI saves them to the login file: its conversations are kept from
+the next start.
