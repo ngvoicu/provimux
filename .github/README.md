@@ -60,11 +60,11 @@ server's address, see [For a team](#for-a-team)). Docker, release archives and b
    [longer cache lifetime your client asks of OpenAI](#the-longer-prompt-cache-on-openai-api-keys) (for example 12
    hours) passed through, and, with session affinity on, each conversation kept on the same key,
    [also across a restart or an upgrade](#conversations-keep-their-account-across-a-restart).
-4. **Know what answered, and an estimate of what it cost.** Provimux identifies
+4. **Know what answered, with cost estimates by model and client key.** Provimux identifies
    [the answering account](#which-account-answered) and, when it can map the upstream request,
    [the model it sent](#which-model-entry-answered); your tools can then get
    [that model's published prices and cache lifetimes](#prices-and-cache-lifetimes-for-your-tools) from
-   providers.dev; [Savings](#savings-what-prompt-caching-was-worth-and-what-each-key-cost) gives cost estimates by
+   providers.dev; [Savings](#savings-cost-estimates-by-model-and-client-key-and-what-prompt-caching-was-worth) gives cost estimates by
    provider, host, model and client key (a model without a price is counted but left out of the amounts), with
    OpenRouter's own reported cost where it gives one, and what prompt caching was worth.
 5. **New models without editing the config, and only the ones you want.** OpenRouter and other OpenAI-compatible
@@ -97,7 +97,7 @@ server's address, see [For a team](#for-a-team)). Docker, release archives and b
 - **[A Codex WebSocket replay that stays a replay](#codex-websocket-a-full-replay-stays-a-replay)**: a re-sent
   conversation is no longer merged into a double transcript billed at about twice the input.
 
-**Clarity: you see which key serves which models, which one answered, and what it cost.**
+**Clarity: you see which key serves which models, which account answered, and cost estimates by model and client key.**
 
 - **[Which account serves each model, and which one answered](#which-account-serves-each-model-and-which-one-answered).**
   The model list names, per model, the API keys (`apikey`) and any logins (`oauth`) behind it, by priority, and every
@@ -108,7 +108,7 @@ server's address, see [For a team](#for-a-team)). Docker, release archives and b
 - **[Prices and cache lifetimes for your tools](#prices-and-cache-lifetimes-for-your-tools).**
   `GET /v1/models?include=figures` adds providers.dev's published prices and cache lifetimes for the entries your
   own answers named; a client that does not ask gets the list as before.
-- **[Savings](#savings-what-prompt-caching-was-worth-and-what-each-key-cost)**: daily usage totals kept across
+- **[Savings](#savings-cost-estimates-by-model-and-client-key-and-what-prompt-caching-was-worth)**: daily usage totals kept across
   restarts, valued at OpenRouter's list prices: cost estimates by provider, host, model and client key (and the cost
   OpenRouter reported), and what prompt caching was worth.
 - **[Model lists for API keys that keep themselves up to date](#model-lists-for-api-keys).** A key with its own
@@ -124,7 +124,6 @@ server's address, see [For a team](#for-a-team)). Docker, release archives and b
   [Provimux's own endpoints](#model-routes-and-live-list-status-for-the-console).
 - **[Works with Pi](#works-with-pi)**, through two extensions that show which key answered.
 
-What Provimux does only for subscription logins is in [Subscription logins](#subscription-logins).
 
 ![A diagram headed "Your subscriptions and API keys behind one endpoint, open to everyone you choose". On the left, "Your tools, and your team's": Pi, Codex CLI, Claude Code, and any OpenAI-, Claude- or Gemini-format client. They point at the middle box, Provimux at http://&lt;your-server&gt;:8317, which lists: which account serves each model, and which one answered; each login's own model list; OpenRouter caching, sessions and limits; the right context and output limits. Provimux points at "Your accounts" on the right: Claude subscription (oauth), Claude API key (apikey), Codex subscription (oauth), and OpenRouter key (apikey, openrouter.ai).](provimux/media/overview.png)
 
@@ -171,7 +170,7 @@ The image is built as CLIProxyAPI's is and uses its paths: the config at `/CLIPr
 at `/root/.cli-proxy-api`, logs in `/CLIProxyAPI/logs` and plugins in `/CLIProxyAPI/plugins`. Each release is also
 tagged with its version (`ghcr.io/ngvoicu/provimux:8.0.79-pmx.1`).
 
-The image's default `TZ` is upstream's `Asia/Shanghai`, and [Savings](#savings-what-prompt-caching-was-worth-and-what-each-key-cost)
+The image's default `TZ` is upstream's `Asia/Shanghai`, and [Savings](#savings-cost-estimates-by-model-and-client-key-and-what-prompt-caching-was-worth)
 keeps its totals per day of that zone: set `TZ` (e.g. `-e TZ=Europe/Bucharest`) before the first run, since days
 cannot be re-cut later.
 
@@ -258,7 +257,7 @@ interface by default (`server.host: ""`); `server.host: "127.0.0.1"` keeps it to
 
 - **One client key per person**, under `access.api-keys`. Each person's tools send their key as
   `Authorization: Bearer <key>`, and removing it from the list shuts out only that person.
-  [Savings](#savings-what-prompt-caching-was-worth-and-what-each-key-cost) shows each key by its last 4 characters
+  [Savings](#savings-cost-estimates-by-model-and-client-key-and-what-prompt-caching-was-worth) shows each key by its last 4 characters
   (for keys of 16 characters or more), so give every key a different ending.
 
   ```yaml
@@ -529,7 +528,9 @@ models:
   published-lists: false
 ```
 
-### Savings: what prompt caching was worth, and what each key cost
+<a id="savings-what-prompt-caching-was-worth-and-what-each-key-cost"></a>
+
+### Savings: cost estimates by model and client key, and what prompt caching was worth
 
 **What you get.** Provimux adds up every request into daily totals, kept in the local store across restarts, and
 values them at public list prices. `GET /v8/management/provimux/savings` answers, for a range of days: tokens by
@@ -592,12 +593,14 @@ An `openai-compatibility` entry with no rows offers its service's whole list. Be
 when you pressed "Get the list from …" in the console and saved; that button stays, and is how a model gets an
 alias or its own settings.
 
-**Why it matters.** Services such as OpenRouter add models every week. A key now offers them the day its service
-lists them, and a model the service retires goes with its next list, unless a row of yours names it: rows are
+**Why it matters.** Services such as OpenRouter add models every week. An eligible key discovers them after a
+successful refresh of its list (a failed refresh keeps the last good list), and a model the service retires goes
+with its next successful list, unless a row of yours names it: rows are
 never dropped, and the console marks a row the service no longer lists.
 
-**Upgrading: what changes.** It is on by default, so on the day you upgrade every key with rows starts offering its
-service's other models too. When one of them is a model another of your accounts also serves (an OpenAI key listing
+**Upgrading: what changes.** It is on by default, so after you upgrade, each eligible key with rows (Claude, OpenAI,
+xAI, Meta and Gemini keys; Vertex and Interactions keys are never asked) starts offering its service's other models
+after its first successful refresh. When one of them is a model another of your accounts also serves (an OpenAI key listing
 a model another key or a login already serves), requests for it are shared between them at equal `priority`, and
 the key's share is paid per token. The controls:
 
@@ -630,8 +633,7 @@ account serving a model, and marks a model a key learned.
   `anthropic-version`), Codex, xAI and Meta keys, every page of `/v1beta/models` for a Gemini key on its own host.
   A Gemini key on Google's own host already had its list read: it is now added to the rows instead of ignored.
   Vertex and Interactions keys are not asked.
-- Fetching, failures and the disk cache work as for logins ([Live model lists for each
-  login](provimux/logins.md#live-model-lists-for-each-login)): at startup, every 3 hours, on
+- Eligible keys discover models only after a successful refresh. A refresh runs at startup, every 3 hours, on
   `POST /v8/management/models/refresh` and when a key is added or changed; 30 seconds per fetch; a failure keeps the
   last good list (or the rows) and is retried after 10 minutes; a list not refreshed for 7 days gives way to the rows.
   Each key holds its own list, so two keys of one entry can see different models. The disk cache holds a hash of the
@@ -843,9 +845,9 @@ rule is the same). That is every API key, and the logins that hold their provide
 (an organisation id and an account id), Codex (a workspace and a user), Copilot, Devin, xAI, a Vertex service account,
 Meta and Antigravity. An account whose marker begins with `s.` starts afresh after a restart: a Kimi login, an AI
 Studio connection, a login or key a plugin made, a Claude login without an organisation id or whose profile Anthropic
-refused, and any login that lacks the ids its provider's rule reads. A Claude login whose file does not hold its ids
-yet gets them at its first request, and CLIProxyAPI saves them to the login file: its conversations are kept from
-the next start. The state counts the bindings left out for want of an identity (`left_out_no_account_identity`). Two
+refused, and any login that lacks the ids its provider's rule reads (more in the
+[logins reference](https://github.com/ngvoicu/provimux/blob/main/.github/provimux/logins.md#conversations-kept-across-a-restart)).
+The state counts the bindings left out for want of an identity (`left_out_no_account_identity`). Two
 credentials Provimux takes for the same account (the same base URL and key under two entries, one Vertex service
 account used for two projects, one Antigravity account with two projects) both start afresh after a restart.
 
@@ -1145,7 +1147,7 @@ Provimux works with any client CLIProxyAPI works with. For [Pi](https://pi.dev),
 - [pi-provimux](https://github.com/ngvoicu/pi-provimux) adds Provimux (or CLIProxyAPI) as a Pi provider, `provimux`.
   Each model's name ends with the keys that serve it, then what it falls back to: `Anthropic api, fallback
   OpenRouter api` (`api` is an API key). Pi 1.6.0 or newer shows the name on every line of
-  `/model`, after the id. After each answer, its footer names the key that answered (`answered: OpenRouter api`),
+  `/model`, after the id. After each answer, its footer names the service that answered (`answered: OpenRouter api`),
   and it hands that model's price and cache lifetimes on to pi-cache-keeper.
 - [pi-cache-keeper](https://github.com/ngvoicu/pi-cache-keeper) keeps the prompt cache warm and compacts from it. Its
   footer shows the kind of account that answered last.
@@ -1165,7 +1167,7 @@ Provimux can also use a subscription login you own; whether a provider allows th
 responsible for following them.
 
 <a id="live-model-lists-for-each-login"></a><a id="devin-real-output-limits-and-a-quota-pause-per-model"></a>
-Reference: [Logins](provimux/logins.md).
+Reference: [Logins](https://github.com/ngvoicu/provimux/blob/main/.github/provimux/logins.md).
 
 ## Requests to providers
 
