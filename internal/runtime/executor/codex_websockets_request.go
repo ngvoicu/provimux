@@ -8,6 +8,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/buildinfo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
@@ -145,7 +146,7 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 		misc.EnsureHeader(headers, ginHeaders, codexResponsesLiteHeader, "")
 	}
 	if isAPIKey {
-		ensureHeaderWithPriority(headers, ginHeaders, "User-Agent", "", "")
+		ensureHeaderWithPriority(headers, ginHeaders, "User-Agent", "", codexAPIKeyUserAgent())
 	} else {
 		ensureHeaderWithConfigPrecedence(headers, ginHeaders, "User-Agent", cfgUserAgent, codexUserAgent)
 	}
@@ -224,6 +225,13 @@ func codexSessionHeaderValue(headers http.Header) string {
 		}
 	}
 	return ""
+}
+
+// codexAPIKeyUserAgent is the User-Agent of an API-key request whose caller sent
+// none: CPA's own, never Codex's (an API key is never cloaked), and not Go's
+// default, which upstreams read as a bot signature.
+func codexAPIKeyUserAgent() string {
+	return "CLIProxyAPI/" + buildinfo.Version
 }
 
 func codexAuthUsesAPIKey(auth *cliproxyauth.Auth) bool {

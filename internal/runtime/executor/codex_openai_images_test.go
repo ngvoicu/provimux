@@ -261,8 +261,9 @@ func TestCodexExecutorDirectOpenAIImageGenerationUsesImagesEndpoint(t *testing.T
 	if gotAccept != "application/json" {
 		t.Fatalf("Accept = %q, want application/json", gotAccept)
 	}
-	if gotUA != codexUserAgent {
-		t.Fatalf("User-Agent = %q, want codex default %q", gotUA, codexUserAgent)
+	// An API key is never cloaked; a direct image call drops the caller's User-Agent, so CPA's own is sent.
+	if gotUA != codexAPIKeyUserAgent() {
+		t.Fatalf("User-Agent = %q, want %q", gotUA, codexAPIKeyUserAgent())
 	}
 	if gotVersion != "0.135.0" {
 		t.Fatalf("Version = %q, want %q", gotVersion, "0.135.0")
@@ -273,8 +274,8 @@ func TestCodexExecutorDirectOpenAIImageGenerationUsesImagesEndpoint(t *testing.T
 	if gotClientRequestID != "client-request-1" {
 		t.Fatalf("X-Client-Request-Id = %q, want %q", gotClientRequestID, "client-request-1")
 	}
-	if gotOriginator != codexOriginator {
-		t.Fatalf("Originator = %q, want %q", gotOriginator, codexOriginator)
+	if gotOriginator != "Codex Desktop" {
+		t.Fatalf("Originator = %q, want the caller's %q", gotOriginator, "Codex Desktop")
 	}
 	if got := ojson.GetBytes(gotBody, "model").String(); got != "gpt-image-1.5" {
 		t.Fatalf("model = %q, want gpt-image-1.5; body=%s", got, string(gotBody))
