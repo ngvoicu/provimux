@@ -1171,10 +1171,13 @@ func TestApplyCodexWebsocketHeadersDefaultsToCurrentResponsesBeta(t *testing.T) 
 }
 
 func TestApplyCodexWebsocketHeadersDefaultsToCodexCloaking(t *testing.T) {
+	// An API key is never cloaked: it keeps the identity its headers resolve to.
 	tests := []struct {
-		name  string
-		auth  *cliproxyauth.Auth
-		token string
+		name           string
+		auth           *cliproxyauth.Auth
+		token          string
+		wantUserAgent  string
+		wantOriginator string
 	}{
 		{
 			name: "OAuth",
@@ -1185,6 +1188,8 @@ func TestApplyCodexWebsocketHeadersDefaultsToCodexCloaking(t *testing.T) {
 					"header:Originator": "custom-origin",
 				},
 			},
+			wantUserAgent:  codexUserAgent,
+			wantOriginator: codexOriginator,
 		},
 		{
 			name: "API key",
@@ -1196,7 +1201,9 @@ func TestApplyCodexWebsocketHeadersDefaultsToCodexCloaking(t *testing.T) {
 					"header:Originator": "custom-origin",
 				},
 			},
-			token: "sk-test",
+			token:          "sk-test",
+			wantUserAgent:  "custom-ua",
+			wantOriginator: "custom-origin",
 		},
 	}
 
@@ -1215,11 +1222,11 @@ func TestApplyCodexWebsocketHeadersDefaultsToCodexCloaking(t *testing.T) {
 
 			headers = applyCodexWebsocketHeaders(ctx, headers, tt.auth, tt.token, cfg, false)
 
-			if got := headers.Get("User-Agent"); got != codexUserAgent {
-				t.Fatalf("User-Agent = %q, want %q", got, codexUserAgent)
+			if got := headers.Get("User-Agent"); got != tt.wantUserAgent {
+				t.Fatalf("User-Agent = %q, want %q", got, tt.wantUserAgent)
 			}
-			if got := headers.Get("Originator"); got != codexOriginator {
-				t.Fatalf("Originator = %q, want %q", got, codexOriginator)
+			if got := headers.Get("Originator"); got != tt.wantOriginator {
+				t.Fatalf("Originator = %q, want %q", got, tt.wantOriginator)
 			}
 		})
 	}
@@ -1477,8 +1484,9 @@ func TestApplyCodexWebsocketHeadersIgnoresConfigForAPIKeyAuth(t *testing.T) {
 
 	headers := applyCodexWebsocketHeaders(context.Background(), http.Header{}, auth, "sk-test", cfg, false)
 
-	if got := headers.Get("User-Agent"); got != "" {
-		t.Fatalf("User-Agent = %s, want empty", got)
+	// No caller User-Agent: CPA's own, not the configured Codex one.
+	if got := headers.Get("User-Agent"); got != codexAPIKeyUserAgent() {
+		t.Fatalf("User-Agent = %s, want %s", got, codexAPIKeyUserAgent())
 	}
 	if got := headers.Get("x-codex-beta-features"); got != "" {
 		t.Fatalf("x-codex-beta-features = %q, want empty", got)
@@ -1746,7 +1754,8 @@ func TestApplyCodexHeadersUsesConfigUserAgentForOAuth(t *testing.T) {
 	}
 }
 
-func TestApplyCodexHeadersDefaultsToCodexCloaking(t *testing.T) {
+// An API key is never cloaked: it keeps the identity its headers resolve to.
+func TestApplyCodexHeadersDoesNotCloakAPIKey(t *testing.T) {
 	req, err := http.NewRequest(http.MethodPost, "https://example.com/responses", nil)
 	if err != nil {
 		t.Fatalf("NewRequest() error = %v", err)
@@ -1773,11 +1782,11 @@ func TestApplyCodexHeadersDefaultsToCodexCloaking(t *testing.T) {
 
 	applyCodexHeadersFromSources(req, auth, "api-key", false, cfg, ginHeaders)
 
-	if got := req.Header.Get("User-Agent"); got != codexUserAgent {
-		t.Fatalf("User-Agent = %q, want %q", got, codexUserAgent)
+	if got := req.Header.Get("User-Agent"); got != "custom-ua" {
+		t.Fatalf("User-Agent = %q, want %q", got, "custom-ua")
 	}
-	if got := req.Header.Get("Originator"); got != codexOriginator {
-		t.Fatalf("Originator = %q, want %q", got, codexOriginator)
+	if got := req.Header.Get("Originator"); got != "custom-origin" {
+		t.Fatalf("Originator = %q, want %q", got, "custom-origin")
 	}
 }
 
@@ -1875,7 +1884,7 @@ func TestApplyModelHeaderOverridesFromModelConfig(t *testing.T) {
 	}
 
 	applyCodexHeaders(req, auth, "oauth-token", true, cfg)
-	applyModelHeaderOverrides(req.Header, "gpt-5.6-luna")
+	applyModelHeaderOverrides(req.Header, "gpt-5.6-luna", cfg, auth)
 
 	if got := req.Header.Get("User-Agent"); got != wantUA {
 		t.Fatalf("User-Agent = %q, want %q", got, wantUA)
@@ -1884,7 +1893,7 @@ func TestApplyModelHeaderOverridesFromModelConfig(t *testing.T) {
 		t.Fatal("expected Session_id to be set for Mac OS User-Agent override")
 	}
 
-	applyModelHeaderOverrides(req.Header, "gpt-5.4")
+	applyModelHeaderOverrides(req.Header, "gpt-5.4", cfg, auth)
 	if got := req.Header.Get("User-Agent"); got != wantUA {
 		t.Fatalf("User-Agent after no-op override = %q, want %q", got, wantUA)
 	}
@@ -1910,7 +1919,8 @@ func TestApplyModelHeaderOverridesMultipleHeaders(t *testing.T) {
 	headers.Set("Originator", "old-origin")
 	headers.Set("X-Test-Header", "old-value")
 
-	applyModelHeaderOverrides(headers, "test-override-headers-model")
+	login := &cliproxyauth.Auth{Provider: "codex", Metadata: map[string]any{"email": "user@example.com"}}
+	applyModelHeaderOverrides(headers, "test-override-headers-model", &config.Config{}, login)
 
 	if got := headers.Get("User-Agent"); got != "custom-ua/1.0" {
 		t.Fatalf("User-Agent = %q, want custom-ua/1.0", got)
@@ -1920,6 +1930,31 @@ func TestApplyModelHeaderOverridesMultipleHeaders(t *testing.T) {
 	}
 	if got := headers.Get("X-Test-Header"); got != "forced-value" {
 		t.Fatalf("X-Test-Header = %q, want forced-value", got)
+	}
+
+	// Not cloaked (an API key that did not opt in, a login with cloaking off): the model's
+	// identity headers are skipped, the others still apply.
+	apiKey := &cliproxyauth.Auth{Provider: "codex", Attributes: map[string]string{"api_key": "sk-test"}}
+	for name, tc := range map[string]struct {
+		cfg  *config.Config
+		auth *cliproxyauth.Auth
+	}{
+		"API key":          {&config.Config{}, apiKey},
+		"login, cloak off": {&config.Config{Codex: config.CodexConfig{DisableCodexCloaking: true}}, login},
+	} {
+		uncloaked := http.Header{}
+		uncloaked.Set("User-Agent", "old-ua")
+		uncloaked.Set("Originator", "old-origin")
+		applyModelHeaderOverrides(uncloaked, "test-override-headers-model", tc.cfg, tc.auth)
+		if got := uncloaked.Get("User-Agent"); got != "old-ua" {
+			t.Fatalf("%s: User-Agent = %q, want old-ua", name, got)
+		}
+		if got := uncloaked.Get("Originator"); got != "old-origin" {
+			t.Fatalf("%s: Originator = %q, want old-origin", name, got)
+		}
+		if got := uncloaked.Get("X-Test-Header"); got != "forced-value" {
+			t.Fatalf("%s: X-Test-Header = %q, want forced-value", name, got)
+		}
 	}
 }
 
