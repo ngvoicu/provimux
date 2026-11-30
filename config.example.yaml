@@ -490,6 +490,7 @@ upstream:
     # (upstream and downstream) after negotiation. Default: true.
     websocket-compression: true
     # Disable forcing the official Codex User-Agent and Originator headers on HTTP/SSE and WebSocket requests.
+    # Applies to Codex logins only: an API key is cloaked only when its own entry sets disable-codex-cloaking: false.
     disable-codex-cloaking: false
     # Hold back the frames that carry nothing the client has seen - the handshake (response.created,
     # response.in_progress, the websocket metadata frames), keepalive heartbeats, and the *.added
@@ -882,7 +883,7 @@ upstream:
 #           weight: 5 # optional: weighted-round-robin share; omitted defaults to 1; maximum 1,000,000
 #           # connection-pool:                # optional: per-key override of the group pool setting
 #           #   enabled: false                # opt this key out while the group stays pooled
-#           disable-codex-cloaking: false # optional: true disables cloaking; OAuth provider settings do not apply here
+#           disable-codex-cloaking: false # optional: false opts this key in to Codex cloaking (e.g. a Codex relay); omitted or true: not cloaked
 #           alpha-search: false # optional: allow this key to serve /v1/alpha/search via base-url + /alpha/search
 #           websockets: false # optional: use the Codex upstream WebSocket transport
 #
