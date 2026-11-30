@@ -380,7 +380,10 @@ func applyCodexHeaders(r *http.Request, auth *cliproxyauth.Auth, token string, s
 }
 
 // applyModelHeaderOverrides forces models.json config.override_header onto upstream headers.
-func applyModelHeaderOverrides(headers http.Header, modelName string) {
+// A model's User-Agent and Originator are Codex's identity: they are applied only when the
+// request is cloaked (the decision applyCodexCloakingHeaders makes), so an API key that did not opt in, or a login
+// with cloaking turned off, keeps the caller's or CPA's own. Other override headers always apply.
+func applyModelHeaderOverrides(headers http.Header, modelName string, cfg *config.Config, auth *cliproxyauth.Auth) {
 	if headers == nil {
 		return
 	}
@@ -388,7 +391,11 @@ func applyModelHeaderOverrides(headers http.Header, modelName string) {
 	if len(overrides) == 0 {
 		return
 	}
+	uncloaked := cfg == nil || isCodexCloakingDisabled(cfg, auth)
 	for key, value := range overrides {
+		if uncloaked && (strings.EqualFold(key, "User-Agent") || strings.EqualFold(key, "Originator")) {
+			continue
+		}
 		headers.Set(key, value)
 	}
 	if strings.Contains(headers.Get("User-Agent"), "Mac OS") && codexSessionHeaderValue(headers) == "" {
@@ -611,8 +618,14 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	misc.EnsureHeader(r.Header, ginHeaders, "Session-Id", "")
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Openai-Internal-Codex-Responses-Lite", "")
 
-	cfgUserAgent, _ := codexHeaderDefaults(cfg, auth)
-	ensureHeaderWithConfigPrecedence(r.Header, ginHeaders, "User-Agent", cfgUserAgent, codexUserAgent)
+	isAPIKey := codexAuthUsesAPIKey(auth)
+	if isAPIKey {
+		// An API key carries the caller's User-Agent, never Codex's (see isCodexCloakingDisabled).
+		ensureHeaderWithPriority(r.Header, ginHeaders, "User-Agent", "", codexAPIKeyUserAgent())
+	} else {
+		cfgUserAgent, _ := codexHeaderDefaults(cfg, auth)
+		ensureHeaderWithConfigPrecedence(r.Header, ginHeaders, "User-Agent", cfgUserAgent, codexUserAgent)
+	}
 
 	if stream {
 		r.Header.Set("Accept", "text/event-stream")
@@ -621,7 +634,6 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	}
 	r.Header.Set("Connection", "Keep-Alive")
 
-	isAPIKey := codexAuthUsesAPIKey(auth)
 	if originator := strings.TrimSpace(ginHeaders.Get("Originator")); originator != "" {
 		r.Header.Set("Originator", originator)
 	} else if !isAPIKey {
@@ -694,9 +706,16 @@ func codexOperatorHeaderValue(ctx context.Context, auth *cliproxyauth.Auth, clie
 	return strings.TrimSpace(resolved.Header.Get(name))
 }
 
+// isCodexCloakingDisabled reports whether the Codex identity (User-Agent and
+// Originator) is left alone. Cloaking is for the ChatGPT/Codex login: OpenAI
+// treats an API-key request that names itself Codex as Codex usage on that key
+// and can refuse it (400 codex_byok_restricted_by_api_credit_promo). So an API
+// key is not cloaked, whatever the global setting says, unless its own entry
+// opts in with disable-codex-cloaking: false (a third-party Codex relay, for
+// example). For a login, codex.disable-codex-cloaking turns cloaking off.
 func isCodexCloakingDisabled(cfg *config.Config, auth *cliproxyauth.Auth) bool {
-	if auth != nil && auth.AuthKind() == cliproxyauth.AuthKindAPIKey {
-		cfg = cfg.ForAPIKey()
+	if codexAuthUsesAPIKey(auth) {
+		return !codexAPIKeyOptsIntoCloaking(cfg, auth)
 	}
 	if auth != nil && len(auth.Attributes) > 0 {
 		if val, ok := auth.Attributes[cliproxyauth.AttributeCodexDisableCloaking]; ok {
@@ -705,11 +724,26 @@ func isCodexCloakingDisabled(cfg *config.Config, auth *cliproxyauth.Auth) bool {
 			}
 		}
 	}
-	if entry := resolveCodexKeyConfig(cfg, auth); entry != nil && entry.DisableCodexCloaking != nil {
-		return *entry.DisableCodexCloaking
-	}
 	if cfg != nil && cfg.Codex.DisableCodexCloaking {
 		return true
+	}
+	return false
+}
+
+// codexAPIKeyOptsIntoCloaking reports whether an API key's own entry says
+// disable-codex-cloaking: false, read from the attribute the synthesizer sets
+// or, without it, from the matching codex-api-key entry. An omitted value does
+// not opt in, and the global setting is not consulted.
+func codexAPIKeyOptsIntoCloaking(cfg *config.Config, auth *cliproxyauth.Auth) bool {
+	if auth != nil && len(auth.Attributes) > 0 {
+		if val, ok := auth.Attributes[cliproxyauth.AttributeCodexDisableCloaking]; ok {
+			if parsed, errParse := strconv.ParseBool(strings.TrimSpace(val)); errParse == nil {
+				return !parsed
+			}
+		}
+	}
+	if entry := resolveCodexKeyConfig(cfg, auth); entry != nil && entry.DisableCodexCloaking != nil {
+		return !*entry.DisableCodexCloaking
 	}
 	return false
 }
