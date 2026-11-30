@@ -1176,6 +1176,10 @@ The requests Provimux sends to providers are the same as CLIProxyAPI's, except w
 - for OpenRouter entries: the cache markers, the cache lifetime in explicit mode, and the `X-Session-Id` header;
   Provimux also reads OpenRouter's public model list;
 - on OpenAI API keys: a client's `prompt_cache_options.ttl`;
+- on Codex API keys: the client's own `User-Agent` and `Originator`, not Codex's (CLIProxyAPI sends Codex's unless
+  `disable-codex-cloaking` is set, and OpenAI refuses that on some organizations); a key whose own entry says
+  `disable-codex-cloaking: false` is still cloaked, and so are Codex logins. Known limit: `/v1/alpha/search` on a Codex
+  API key (`alpha-search: true`) still sends Codex's `Originator: codex_cli_rs`;
 - on the Codex WebSocket: the transcript of a full replay;
 - for Devin: the output limit of each model, when the real limits are in use;
 - unless `models.live-lists: false`: each Claude, Codex, Meta and Devin login, and each Gemini API key on Google's own
