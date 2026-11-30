@@ -1233,6 +1233,7 @@ router-for-me. Provimux adds the features above on top of each CLIProxyAPI relea
 
 This repository's GitHub **Sponsor** button goes to [the owner's GitHub Sponsors](https://github.com/sponsors/ngvoicu).
 Sponsorships support Provimux and the owner's other open-source tools.
+Want a smaller LLM bill, with or without Provimux? The owner does [LLM cost audits](https://ngvoicu.dev/consulting/#llm-cost-audit).
 
 ## License
 
