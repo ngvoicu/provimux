@@ -122,8 +122,8 @@ func TestCodexCloakingRespectsConfiguredOAuthUserAgent(t *testing.T) {
 				},
 			},
 			token:    "sk-test",
-			wantUA:   codexUserAgent,
-			wantOrig: codexOriginator,
+			wantUA:   "custom-ua",
+			wantOrig: "custom-origin",
 		},
 		{
 			name: "nil_auth_ignores_oauth_default",
