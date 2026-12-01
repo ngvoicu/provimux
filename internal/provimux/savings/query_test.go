@@ -107,6 +107,7 @@ func TestTheExamples(t *testing.T) {
 	store := openTestStore(t, "")
 	putExampleDays(t, store)
 	env := newTestEnv(t, store)
+	env.prices.set(map[string]modellists.PublishedPrice{}, testNow) // a dataset is held; devin/swe-2 has no price in it
 	answer := env.query(t, "period=month&group=kind&group=key&group=kind,provider,host")
 	diffJSON(t, generic(t, answer, exampleExceptions...), generic(t, readDesign(t, "examples/savings-month.json"), exampleExceptions...))
 
