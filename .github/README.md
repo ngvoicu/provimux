@@ -110,10 +110,11 @@ from source: [Install](#install).
   model the key received when Provimux can map the request it sent, so a tool can know the price and the cache
   lifetime of what really answered.
 - **[Prices and cache lifetimes for your tools](#prices-and-cache-lifetimes-for-your-tools).**
-  `GET /v1/models?include=figures` adds providers.dev's published prices and cache lifetimes for the entries your
-  own answers named; a client that does not ask gets the list as before.
+  `GET /v1/models?include=entries` names, per model and account, the providers.dev entries your answers were and the
+  one Provimux expects, so a tool reads prices and cache lifetimes from providers.dev itself; a client that does not
+  ask gets the list as before.
 - **[Savings](#savings-cost-estimates-by-model-and-client-key-and-what-prompt-caching-was-worth)**: daily usage totals kept across
-  restarts, valued at OpenRouter's list prices: cost estimates by provider, host, model and client key (and the cost
+  restarts, valued at the list price providers.dev publishes for the entry each answer named: cost estimates by provider, host, model and client key (and the cost
   OpenRouter reported), and what prompt caching was worth.
 - **[Model lists for API keys that keep themselves up to date](#model-lists-for-api-keys).** A key with its own
   models (every OpenAI-compatible entry, such as OpenRouter) also offers the models its service lists, without a
@@ -682,38 +683,36 @@ Home mode nothing is sent.
 ### Prices and cache lifetimes for your tools
 
 A tool behind Provimux can know what the account that answered costs and how long its prompt cache lives, without
-knowing any provider. A cost meter shows the price of what answered; a cache keeper knows when that cache goes cold.
-Provimux keeps providers.dev's published figures and hands them to any tool that asks the model list:
+knowing any provider. Provimux tells it **which providers.dev entry** a model is on each account; the tool reads that
+entry's price, cache lifetimes and limits from [providers.dev](https://providers.dev/docs/api/#reading) itself, as
+published:
 
 ```bash
-curl -s "$PROVIMUX/v1/models?include=figures" -H "Authorization: Bearer $KEY"
+curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
 ```
 
-- **What comes back.** The list as `include=accounts` gives it, plus `figures`: the figures of every entry your
-  rows' `answered` name, keyed by entry (`anthropic/claude-opus-5-5`). Each has prices in US dollars per million
-  tokens (input, output, cache read, cache write per lifetime, prices above a prompt size; for a subscription the
-  API list prices, marked as a reference), cache lifetimes in seconds (`rely_on_s`, with what it rests on and its
-  date), the input window and the output limit. `figures.state` is `held`, `none` (nothing fetched yet) or `off`.
-- **From an answer to its figures.** Look up the answer's `X-Provimux-Entry` in `figures.entries`. Not there? Read
-  the list once more: the answer has put its entry on the row of the account that answered, under the name you
-  called, also when another account of that name failed first. Still not there means providers.dev has no figures
-  for that entry.
-- **Your answers, your figures.** The list carries the figures of the entries your own key's answers named, and with
-  [Serve only my names](#serve-only-my-names), only your names.
-- **No figures is a normal answer.** providers.dev covers recent models only. Provimux never fills in a figure from
-  the account's kind or the model's name.
-- **Nothing changes for a client that does not ask.** Without `include=figures` the list is byte for byte what it
-  was. `GET /v1/models/<id>?include=figures` gives that model's `accounts` only; the figures are on the list.
-- **The contract** is [`openapi.yaml`](provimux/design/prices-and-cache/openapi.yaml), contract 1, with example
-  answers beside it. Required keys are always there; an unknown value is `null`. A change that would break a tool
-  comes as contract 2 under a new `include` value.
-- **For the console,** `GET /v8/management/provimux/figures` (management key) gives the figures for any key's
-  answers, when they were fetched, whether they come from the disk copy, and the last failed fetch; `?all=true`
-  gives every held entry.
+- **What comes back (contract 2).** The list as `include=accounts` gives it, plus `"contract": 2`, and on each row
+  that carries an account: `answered` (the entries your own key's answers from it named, newest first), `expected`
+  (the entry Provimux expects for that model on that account where its routing leaves no doubt, else `null`), and
+  `adds` (what Provimux adds to the request, e.g. `{"cache.retention": "1h"}` on a Claude login). No price, lifetime
+  or limit is passed.
+- **From an answer to its entry.** Each answer's `X-Provimux-Entry` names it. Before any answer, take the first
+  account's `answered`, else its `expected`.
+- **`expected` is never a guess.** It is `null` wherever the executor still decides the host or the model (Antigravity,
+  Devin, Vertex, Copilot, Meta, Kimi), where a payload rule can rewrite the model, and wherever a plugin took part.
+- **The model lists use the same entries.** The Claude-format, Gemini-format and Codex client lists give a model's
+  window and output limit from the entries its routes name, read by providers.dev's rules, and `null` where none is
+  named: no more 200,000 and 64,000 by default, and no limit from the bundled catalog or a vendor's list.
+- **Nothing changes for a client that does not ask.** Without `include` the OpenAI-format list is byte for byte what
+  it was.
+- **Contract 1, frozen.** `GET /v1/models?include=figures` (and `GET /v8/management/provimux/figures` for the
+  console) still give the figures object as it was, unchanged, for two more releases; then it is removed. Tools
+  should move to `include=entries`.
+- **The contract** is [`openapi.yaml`](provimux/design/prices-and-cache/openapi.yaml), with example answers beside it.
 
 **How to turn it off.** `models.published-lists: false` keeps Provimux from contacting providers.dev at all: no
-figures (`state` is `off`) and no model lists from it. `models.answered-by: false` removes the entries from answers
-and rows, and with them the way from an answer to its figures.
+entries held, no figures (`state` is `off`), and no limits in the model lists. `models.answered-by: false` removes the
+entries from answers and rows.
 
 ```yaml
 models:
@@ -745,16 +744,14 @@ management key later hides the endpoint (404) but recording continues: the total
   today.
 - Everything under `estimate` is an estimate at base list prices (`prices.rates` says `base`): the higher rates some
   models charge above a prompt size (long context) are not applied, so long prompts are valued below what they cost.
-  The prices are OpenRouter's public list (`https://openrouter.ai/api/v1/models`). Provimux also reads a table of
-  its own for models OpenRouter does not list, but the table it ships is empty, so such a model has no price. The saving
-  subtracts the cache-write premium and can be negative; a model without a published cache-read price claims none. A
-  model without a price is counted and named, and left out of the amounts. The worth of caching includes
+  The prices are providers.dev's, for the entry each answer named (`X-Provimux-Entry`): the entry's price in effect,
+  a subscription's at the API list price providers.dev publishes for it. A request whose answer named no entry, or
+  whose entry has no price, is counted and named, and left out of the amounts; so is one with cache reads or writes
+  its entry publishes no rate for. The saving subtracts the cache-write premium and can be negative. The worth of caching includes
   subscription requests at list price: there caching saves quota, not money, so it is a worth, not money saved; and
   the value of subscription requests at API prices is not what the subscription saved.
-- **A new outbound request:** to have prices, every installation downloads OpenRouter's public model list, at most
-  every 3 hours and only while requests are being recorded (after a failed download, no sooner than a minute later),
-  and never under `--local-model`. No key and nothing about the installation is sent. The last list is kept in the
-  local store and used when the download fails.
+- **No extra request:** the prices come from the providers.dev entries Provimux already holds (`models.published-lists`).
+  OpenRouter's list is no longer downloaded.
 - A client key appears as an id only this server can compute (an HMAC with a secret in the local store) and, for a key
   of 16 characters or more, its last 4 characters. No response, log or stored value carries a key, a token, an auth
   ID, an account email or a base URL beyond its host. Stock CLIProxyAPI answers 404 on the path.
