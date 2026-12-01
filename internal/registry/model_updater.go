@@ -209,7 +209,9 @@ func loadModelsFromBytes(data []byte, source string) error {
 }
 
 func getModels() *staticModelsJSON {
-	return provimuxOverlaidModels(provimuxRawModels()) // Provimux: providers.dev on top of the catalog
+	modelsCatalogStore.mu.RLock()
+	defer modelsCatalogStore.mu.RUnlock()
+	return modelsCatalogStore.data
 }
 
 func validateModelsCatalog(data *staticModelsJSON) error {

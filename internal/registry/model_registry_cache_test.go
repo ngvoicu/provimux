@@ -54,11 +54,12 @@ func TestGetAvailableModelsClaudeIncludesTokenLimits(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected claude-no-limits in available models, got %v", byID)
 	}
-	if got := withDefaults["max_input_tokens"]; got != DefaultClaudeMaxInputTokens {
-		t.Fatalf("expected fallback max_input_tokens %d, got %v", DefaultClaudeMaxInputTokens, got)
+	// Provimux: a limit not known is null, never a default.
+	if got, present := withDefaults["max_input_tokens"]; !present || got != nil {
+		t.Fatalf("expected max_input_tokens null, got %v (present %v)", got, present)
 	}
-	if got := withDefaults["max_tokens"]; got != DefaultClaudeMaxOutputTokens {
-		t.Fatalf("expected fallback max_tokens %d, got %v", DefaultClaudeMaxOutputTokens, got)
+	if got, present := withDefaults["max_tokens"]; !present || got != nil {
+		t.Fatalf("expected max_tokens null, got %v (present %v)", got, present)
 	}
 	if got := withDefaults["display_name"]; got != "claude-no-limits" {
 		t.Fatalf("expected display_name to fall back to id, got %v", got)
