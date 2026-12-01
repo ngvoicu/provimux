@@ -92,19 +92,27 @@ func TestEntryProviderEveryRowOfTheMap(t *testing.T) {
 }
 
 // The model of an entry: the id sent, exactly, but OpenRouter's routing suffix and a Devin request id, which is its
-// model in Devin's catalog.
+// model in Devin's listing on providers.dev.
 func TestEntryModelAndRef(t *testing.T) {
+	devin := &Document{Listings: map[string]Listing{"devin": {Provider: "devin", Models: []ListingModel{
+		{ID: "swe-2-1", Entry: &ListingEntry{Provider: "devin", Model: "swe-2-1"}, Variants: []string{"swe-2-1_HIGH"}},
+		{ID: "provimux-test-unpublished"},
+	}}}}
+	SetListingsHeld(func() *Document { return devin })
+	t.Cleanup(func() { SetListingsHeld(nil) })
 	for _, tc := range []struct{ provider, sent, want string }{
 		{"openrouter", "provimux-test-lab/provimux-test-model:nitro", "provimux-test-lab/provimux-test-model"},
 		{"openrouter", "provimux-test-lab/provimux-test-model:floor", "provimux-test-lab/provimux-test-model"},
 		{"openrouter", "provimux-test-lab/provimux-test-model:free", "provimux-test-lab/provimux-test-model:free"},
 		{"openrouter", "provimux-test-lab/provimux-test-model:online", "provimux-test-lab/provimux-test-model:online"},
 		{"openrouter", "provimux-test-lab/provimux-test-model", "provimux-test-lab/provimux-test-model"},
-		// Devin's embedded catalog: a model, its effort variant, its namespaced form; an id it does not know.
+		// Devin's listing (row 3): a model, its effort variant, its namespaced form; an id no row has; a row that
+		// names no entry.
 		{"devin", "swe-2-1", "swe-2-1"},
 		{"devin", "swe-2-1_HIGH", "swe-2-1"},
 		{"devin", "devin/swe-2-1", "swe-2-1"},
 		{"devin", "provimux-test-not-in-the-catalog", ""},
+		{"devin", "provimux-test-unpublished", ""},
 		// The sent id is bare: nothing to strip any more.
 		{"github-copilot", "copilot/provimux-test-model", "copilot/provimux-test-model"},
 		{"github-copilot", "provimux-test-model", "provimux-test-model"},

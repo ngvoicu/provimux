@@ -16,7 +16,6 @@ package modellists
 import (
 	"strings"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 )
 
@@ -42,6 +41,18 @@ var entryHostProviders = map[string]string{
 	// Together's API host as providers.dev itself states it.
 	"api.together.xyz": "togetherai",
 }
+
+// entryProviders is every providers.dev provider EntryProvider can answer, sorted: the logins' and keys' rows of
+// the map and the hosts of entryHostProviders. TestEntryProvidersAreTheMapsRows keeps it in step with the map.
+var entryProviders = []string{
+	"anthropic", "antigravity", "cerebras", "claude-subscription", "deepseek", "devin", "fireworks-ai",
+	"github-copilot", "google", "google-vertex", "groq", "meta-subscription", "mistral", "moonshotai", "openai",
+	"openai-codex", "openrouter", "togetherai", "xai",
+}
+
+// EntryProviders returns every providers.dev provider the map can name, sorted. Provimux asks providers.dev for
+// the entries and the listings of exactly these, whatever accounts a user holds.
+func EntryProviders() []string { return append([]string(nil), entryProviders...) }
 
 // antigravityHosts are the hosts an Antigravity login's own backend answers on.
 var antigravityHosts = map[string]bool{
@@ -142,8 +153,8 @@ func GoogleVertexHost(host string) bool {
 
 // EntryModel is the model id of an entry of provider for the id that was sent, or "" where there is none. Exact,
 // except where the id names the same model another way: OpenRouter's routing suffix is taken off; a Devin request id
-// (an effort variant, with or without devin/) is its model in Devin's catalog, and an id the catalog does not know has
-// none. An id with spaces around it is not an id the vendor was sent as such: none. No dots for dashes, no dates
+// (an effort variant, with or without devin/) is the entry its row of providers.dev's Devin listing names, and an id
+// no row has has none. An id with spaces around it is not an id the vendor was sent as such: none. No dots for dashes, no dates
 // removed.
 func EntryModel(provider, sentModel string) string {
 	id := strings.TrimSpace(sentModel)
@@ -159,14 +170,16 @@ func EntryModel(provider, sentModel string) string {
 			}
 		}
 	case "devin":
-		info := registry.LookupDevinModel(id)
-		if info == nil {
-			return ""
+		// Row 3 of the reading rules: the row of Devin's listing whose id, alias or variant is the id sent, and the
+		// entry it names. Without the listing, or a row, there is none.
+		ref := ListedEntryOf("devin", id)
+		if ref == "" {
+			if bare, ok := strings.CutPrefix(id, "devin/"); ok {
+				ref = ListedEntryOf("devin", bare)
+			}
 		}
-		id = strings.TrimSpace(info.ID)
-		if len(id) > len("devin/") && strings.EqualFold(id[:len("devin/")], "devin/") {
-			id = id[len("devin/"):]
-		}
+		_, model, _ := strings.Cut(ref, "/")
+		return model
 	}
 	return id
 }
