@@ -6,7 +6,7 @@ The SDK service exposes a watcher integration that surfaces granular auth update
 
 - `watcher.AuthUpdate` represents a single credential change. `Action` may be `add`, `modify`, or `delete`, and `ID` carries the credential identifier. For `add`/`modify` the `Auth` payload contains a fully populated clone of the credential; `delete` may omit `Auth`.
 - `WatcherWrapper.SetAuthUpdateQueue(chan<- watcher.AuthUpdate)` wires the queue produced by the SDK service into the watcher. The queue must be created before the watcher starts.
-- The service builds the queue via `ensureAuthUpdateQueue`, using a buffered channel (`capacity=256`) and a dedicated consumer goroutine (`consumeAuthUpdates`). The consumer drains bursts by looping through the backlog before reacquiring the select loop.
+- The service builds the queue itself when it starts the watcher: a buffered channel (`capacity=256`) and a dedicated consumer goroutine. The consumer drains bursts by looping through the backlog before reacquiring the select loop.
 
 ## Watcher Behaviour
 
@@ -24,9 +24,10 @@ The SDK service exposes a watcher integration that surfaces granular auth update
 
 ## Usage Checklist
 
-1. Instantiate the SDK service (builder or manual construction).
-2. Call `ensureAuthUpdateQueue` before starting the watcher to allocate the shared channel.
-3. When the `WatcherWrapper` is created, call `SetAuthUpdateQueue` with the service queue, then start the watcher.
-4. Provide a reload callback that handles configuration updates; auth deltas will arrive via the queue and are applied by the service automatically through `handleAuthUpdate`.
+With `Service.Run` there is nothing to wire: it creates the watcher, builds the queue, calls `SetAuthUpdateQueue` on the `WatcherWrapper`, and starts the watcher. Auth deltas then arrive through the queue and the service applies them.
+
+1. Build the service with `cliproxy.NewBuilder()`.
+2. Call `Run`. The queue, its consumer and the watcher are internal to the service; an external program does not call them.
+3. Configuration updates reach the reload callback that the service passes to the watcher factory; use `cliproxy.Hooks.OnConfigApplied` to act after each one.
 
 Following this flow keeps auth changes responsive while avoiding full reloads for every edit.

@@ -6,7 +6,7 @@
 
 - `watcher.AuthUpdate`描述单条凭据变更，`Action`可能为`add`、`modify`或`delete`，`ID`是凭据标识。对于`add`/`modify`会携带完整的`Auth`克隆，`delete`可以省略`Auth`。
 - `WatcherWrapper.SetAuthUpdateQueue(chan<- watcher.AuthUpdate)`用于将服务侧创建的队列注入watcher，必须在watcher启动前完成。
-- 服务通过`ensureAuthUpdateQueue`创建容量为256的缓冲通道，并在`consumeAuthUpdates`中使用专职goroutine消费；消费侧会主动“抽干”积压事件，降低切换开销。
+- 服务在启动watcher时自行创建容量为256的缓冲通道，并使用专职goroutine消费；消费侧会主动“抽干”积压事件，降低切换开销。
 
 ## Watcher行为
 
@@ -24,9 +24,10 @@
 
 ## 接入步骤
 
-1. 实例化SDK Service（构建器或手工创建）。
-2. 在启动watcher之前调用`ensureAuthUpdateQueue`创建共享通道。
-3. watcher通过工厂函数创建后立刻调用`SetAuthUpdateQueue`注入通道，然后再启动watcher。
-4. Reload回调专注于配置更新；认证增量会通过队列送达，并由`handleAuthUpdate`自动应用。
+使用`Service.Run`时无需手动接线：它会创建watcher、创建队列、在`WatcherWrapper`上调用`SetAuthUpdateQueue`并启动watcher。认证增量随后经由队列送达，并由服务自动应用。
+
+1. 使用`cliproxy.NewBuilder()`构建服务。
+2. 调用`Run`。队列、其消费者与watcher都是服务的内部实现；外部程序无需也无法调用它们。
+3. 配置更新会送达服务传给watcher工厂的reload回调；如需在每次更新后执行操作，请使用`cliproxy.Hooks.OnConfigApplied`。
 
 遵循上述流程即可在避免全量重载的同时保持凭据变更的实时性。
