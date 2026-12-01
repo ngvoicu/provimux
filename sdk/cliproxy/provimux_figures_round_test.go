@@ -97,9 +97,10 @@ func provimuxFiguresUnreadable(t *testing.T) []moejson.RawMessage {
 	_, _, entries := provimuxFiguresEntries(t, 450)
 	out := make([]moejson.RawMessage, len(entries))
 	for i, raw := range entries {
+		// The field every summary names itself by is renamed: no summary can be held.
 		out[i] = pdentries.Edit(raw, func(entry map[string]any) {
-			entry["cache_lifetimes"] = entry["cache_lifetime"]
-			delete(entry, "cache_lifetime")
+			entry["reference"] = entry["ref"]
+			delete(entry, "ref")
 		})
 	}
 	return out
@@ -138,7 +139,7 @@ func TestProvimuxFiguresNoReadableEntryKeepsTheHeld(t *testing.T) {
 			answer.LastFailure == nil || answer.LastFailure.Category != modellists.FailureResponse {
 			t.Fatalf("%s: %.400s", name, body)
 		}
-		if !provimuxFiguresWarned(hook.AllEntries(), "no entry could be read") {
+		if !provimuxFiguresWarned(hook.AllEntries(), "no entry could be held") {
 			t.Fatalf("%s: the log does not say why: %v", name, hook.AllEntries())
 		}
 		stored, err := modellists.NewStore(dir).ReadFigures(provimuxFiguresSeededAt)

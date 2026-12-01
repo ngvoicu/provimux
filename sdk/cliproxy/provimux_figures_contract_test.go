@@ -717,12 +717,13 @@ func figuresCanonical(t *testing.T, body []byte) string {
 	return string(out)
 }
 
-// 1. A caller who does not ask gets the list as before, byte for byte: include absent, an unknown value, a near miss
-// and the Codex-format list are the same bytes once figures are held and an answer is recorded as before (no reload
-// in between). Across a reload of the switch, they and include=accounts are the same (figuresCanonical).
+// 1. A caller who does not ask gets the list as before, byte for byte: include absent, an unknown value and a near
+// miss are the same bytes once figures are held and an answer is recorded as before (no reload in between). Across a
+// reload of the switch, they and include=accounts are the same (figuresCanonical). The Codex-format list is not
+// among them: its window is the entries' a model's routes name, so an answer that names one changes it.
 func TestProvimuxFiguresNothingForWhoDoesNotAsk(t *testing.T) {
 	g := newFiguresGateway(t)
-	queries := []string{"", "?include=unknown", "?include=figure", "?client_version=0.99.0"}
+	queries := []string{"", "?include=unknown", "?include=figure"}
 	before := map[string][]byte{}
 	for _, query := range queries {
 		before[query] = g.get("/v1/models"+query, sentClientKey)

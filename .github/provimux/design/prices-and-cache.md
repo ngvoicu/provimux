@@ -1,14 +1,35 @@
-# Prices and cache lifetimes from providers.dev, given to tools
+# Entries from providers.dev, named to tools
 
-What the code does. Provimux holds providers.dev's published figures for the entries of a fixed set of providers: prices, cache prices, the cache lifetime to rely on, the input window and the output limit, each with its date and source. It fetches them in the background, in the round that fetches providers.dev's model listings, and keeps a disk copy; nothing a client asks for waits for it. Every answer names its own entry (`answered-by.md`), and `GET /v1/models?include=figures` gives the figures of the entries the caller's own answers named, so a tool knows what the account that answered costs and how long its cache lives without knowing any provider. The operator reads the same figures at `GET /v8/management/provimux/figures`. `models.published-lists: false` turns the request and the figures off.
+What the code does. Provimux holds providers.dev's entry summaries, exactly as `GET /api/v1/entries` gives them, for every provider its request-to-provider map can name (6.1), and those providers' listings. It fetches them in the background, in the round that fetches the listings, and keeps a disk copy; nothing a client asks for waits for it. Every answer names its own entry (`answered-by.md`).
 
-The contract is `prices-and-cache/openapi.yaml`, contract 1, with three example files beside it. Section 4 says what is held, section 5 the contract, section 6 how an answer's entry is found and how the figures are fetched and kept, section 7 the known limits.
+Since the owner's rule of 2026-12-01 ("clients read providers.dev as is", providers.dev's `docs/design/clients-read-as-is.md`), Provimux gives tools **identity, not values**:
 
-## 4. The figures
+- **Contract 2**, `GET /v1/models?include=entries` (5.2): per model and account, the entries the caller's answers named, the entry the gateway expects where its routing leaves no doubt, and what the gateway adds to a request. No price, lifetime or limit: a tool reads those from providers.dev by the entries named, by providers.dev's reading rules (<https://providers.dev/docs/api/#reading>).
+- **Contract 1**, `GET /v1/models?include=figures` and `GET /v8/management/provimux/figures` (5.1): the figures record as it was, **frozen**, served for two more releases and then removed.
 
-### 4.1 What is held, and where each comes from
+Provimux's own readers take the summaries as they are, by the same rules (4.0): the window, output limit, levels and kinds of input a model list tells a client, and the prices Savings counts a row at. `models.published-lists: false` turns the requests, the held summaries and listings, and every value read from them off.
 
-All of one entry summary of `GET /api/v1/entries`.
+The contracts are `prices-and-cache/openapi.yaml`, with the example files beside it. Section 4 says what is held and how Provimux reads it, section 5 the contracts, section 6 how an answer's entry is found and how the summaries are fetched and kept, section 7 the known limits.
+
+## 4. What is held, and how it is read
+
+### 4.0 The summaries as received, and Provimux's own readers
+
+Each summary is held byte for byte as `GET /api/v1/entries` gave it, keyed by its `ref`, when it names its own provider and model (`ref` is `provider/model`) and its provider is one the request asks for. Nothing is renamed, dropped or worked out in what is held. The listings of the same providers are held the same way (`model-lists.md` 4.2).
+
+Provimux reads them by providers.dev's reading rules and by nothing else: a value is never taken from another entry, another source or a model's name, and null stays null.
+
+| Reader | What it reads | Rules |
+|---|---|---|
+| The model lists a client gets: the Claude-format list's `max_input_tokens` and `max_tokens`, the Gemini-format list's `inputTokenLimit`, `outputTokenLimit` and `supportedInputModalities`, the Codex client catalog's `context_window`, `max_context_window` and `max_tokens` | the entries a model's routes name: for each account that serves it, in the order they are tried, the entries the caller's own answers from it named, else the one the gateway expects (5.2); `safe.input_window.value`, `safe.max_output.value`; where one is null, the listing row of the entry (`max_input`, else `context_window`; `max_output`); `reasoning`, `input_modalities` of the row | R2, R7, R8 (the smallest limit; unknown where one states none; levels and kinds of input only where all agree). No entry: null, or the field left out where the format has no null. Never the catalog's value, the vendor's list's or a default (the 200,000 and 64,000 of the Claude format are gone). |
+| Savings (`savings/02-prices.md`) | the entry each row's answers named: `price_at_publication.rates` (`text.input`, `text.output`, `text.cache_read`, `text.cache_write` by lifetime), `next_change` at its instant, `pricing.billing` | rows 6, 7 and 10; R4, R5. No entry or no price: the row is unpriced. |
+| An answer's entry from a Devin request id (6.1) | the Devin listing's row whose `id`, `aliases` or `variants` is the id sent, and its `entry` | row 3 |
+
+The catalog and the vendor's live list still decide which models a login offers, and still shape the requests the gateway sends (the thinking pipeline's levels, an executor's default output limit). They are no longer told to a client as the model's values, and no listing value is registered as a model's (`model-lists.md` 13.6).
+
+### 4.1 Contract 1's record (frozen): what is held, and where each comes from
+
+Worked out from one entry summary of `GET /api/v1/entries`, for contract 1 alone (5.1). No reader of Provimux's own uses it.
 
 | Figure | From the summary | Unit |
 |---|---|---|
@@ -27,9 +48,9 @@ All of one entry summary of `GET /api/v1/entries`.
 
 The two profiles are providers.dev's: **short** is what a request gets without asking, **long** what it gets when it asks for the longer cache.
 
-### 4.2 The lifetime to rely on
+### 4.2 The lifetime to rely on (contract 1 only, frozen)
 
-Per entry and profile, Provimux gives one value, `rely_on_s`, and says what it rests on:
+Contract 1 gives, per entry and profile, one value, `rely_on_s`, and says what it rests on. It is contract 1's rule, kept frozen with it; providers.dev's R6 is the reader's rule now, and nothing else in Provimux applies this one:
 
 | Order | Taken when | `basis` |
 |---|---|---|
@@ -67,13 +88,17 @@ Provimux keeps the client ids that count as a constant with one member, `agent+c
 | A reference price as what a subscription account costs | the entry is not paid per token |
 | A lifetime of 0 as "does not cache" | 4.2 |
 | A plain probe's lifetime as what a client gets | it is not a client (4.2) |
-| One price or lifetime for a name several accounts serve | each account has its own; the name has none |
+| One price or lifetime for a name several accounts serve | each account has its own; a reader combines them by providers.dev's R8 |
 | A figure without its date and source | a price can be stale |
 | A figure for a model matched by rewriting its id | Savings does that for an estimate and says so; here an entry is matched exactly or not at all |
-| An entry worked out before a request is sent | upstream decides the host and the model inside the executor, per request (6.1) |
+| An entry worked out before a request is sent, where the routing leaves a choice | upstream decides the host and the model inside the executor, per request (6.1). Contract 2's `expected` is stated only where nothing is left to decide (5.2), and an answer still names its own |
 | What an account last answered as, as what it will answer as | `answered` is a record with a day; the console and Pi say "last answered as" |
 
-## 5. The contract for tools
+## 5. The contracts for tools
+
+### 5.1 Contract 1, frozen
+
+**Frozen on 2026-12-01 (decision D8 of providers.dev's "Clients read providers.dev as is").** Contract 1 is served exactly as below, for the two Provimux releases that follow the first release with contract 2, and those releases' notes say so; the release after them removes it (`include=figures` and the management path's `figures` object, `figures_contract1.go`). Nothing is added to it or fixed in it: its billing kinds made two, its cache prices worked out from rules, its `other_rates` flag and its `rely_on_s` stay what they were. It now holds the entries of every provider 6.2 asks for (keys may be added, section "What we promise"). No client of ours reads it: pi-provimux and pi-cache-keeper read providers.dev by the entries contract 2 names.
 
 `prices-and-cache/openapi.yaml`, with `examples/models-figures.json`. In short:
 
@@ -139,7 +164,7 @@ GET /v1/models?include=figures          (a client key, as for every /v1 request)
 | Unknown | a value not known is `null`, never 0 and never left out |
 | Units | prices in US dollars per million tokens; lifetimes in seconds; windows in tokens; dates as `YYYY-MM-DD`, times as RFC 3339 in UTC |
 | The join | an answer's `X-Provimux-Entry` is the key of `figures.entries`, and its `X-Provimux-Account` is the `account` of the row that answered |
-| The record | once an answer is written to its caller, the newest item of `answered` on that caller's row of its account under the name asked for is that answer's entry, or `null` where it named none. An item is never an entry no answer of that account for that name carried. Nothing in a row says what the next answer will be |
+| The record | once an answer is written to its caller, the newest item of `answered` on that caller's row of its account under the name asked for is that answer's entry, or `null` where it named none. An item is never an entry no answer of that account for that name carried. Nothing in `answered` says what the next answer will be; contract 2's `expected` is a separate statement, `null` wherever the gateway cannot be sure (5.2) |
 | The marker | the same on every answer of one account and in every list while the gateway keeps its key; never another account's; compared, not parsed, except for its first character (`answered-by.md` 2.3) |
 | The rule of `rely_on_s` | section 4.2 |
 | Growth | keys and enum values may be added; a tool ignores what it does not know and treats an unknown enum value as unknown |
@@ -151,7 +176,42 @@ With `models.answered-by: false` there is no statement on an answer, so nothing 
 
 A client that sends no `include` gets nothing new, and no client breaks: pi-provimux keeps only the account fields it knows.
 
-## 6. Holding the figures
+### 5.2 Contract 2: the entries, and no values
+
+```
+GET /v1/models?include=entries          (a client key, as for every /v1 request)
+```
+
+```json
+{
+  "object": "list",
+  "contract": 2,
+  "data": [
+    { "id": "opus", "object": "model", "owned_by": "anthropic",
+      "accounts": [
+        { "provider": "claude", "kind": "oauth", "priority": 5, "account": "a.jvwtubr4vdp5dfnhj7jm",
+          "answered": [ { "entry": "claude-subscription/claude-opus-5-5", "on": "2026-11-26" } ],
+          "expected": "claude-subscription/claude-opus-5-5",
+          "adds": { "cache.retention": "1h" } },
+        { "provider": "devin", "kind": "oauth", "priority": 1, "account": "a.vymubsbmffkad6cmardq",
+          "answered": [], "expected": null, "adds": {} }
+      ] }
+  ]
+}
+```
+
+- **The rows** are those of `include=accounts`, in the order they are tried, with `answered` as there (5.1). Each row that carries an `account` gains two keys; a row without one (`models.answered-by: false`) gains none.
+- **`expected`**: the entry the gateway expects for this model on this account, where its routing leaves no doubt; `null` otherwise. It is stated only where none of the decisions of `answered-by.md` 4.1 is left to the executor: the gateway names entries at all (Provimux's own main, `models.answered-by` on, no plugin for the credential or its provider); no payload rule of the configuration sets, removes or replaces the path `model`; the name resolves to exactly one upstream model (no pool, no mapping Home forces); the host is fixed (the executor's default host or the account's base URL, `https` on the default port); and the executor sends that model to that host as it is: the Claude, Codex (not a login with the second sign-in), Gemini key, xAI key and OpenAI-compatible executors. Antigravity (a variant chosen per request), Devin (an effort variant), Vertex (a route chosen by the alias), Copilot (the route's id), Meta (a base URL it may mint), Kimi and AI Studio: `null`. The entry is then the map's (6.1) for that host, kind and signer, and the model as an answer's would be read. `TestProvimuxExpectedEntryIsWhatTheAnswerNames` sends every route of the executor matrix and fails where an expected entry is not the one the answer then names.
+- **`adds`**: what the gateway adds to a request on this account that selects a value providers.dev publishes, by the control it selects (the `id` of the entry's `request_controls` item). Today one: `"cache.retention": "1h"` on a Claude login, on a login's token configured as a Claude key, and on a Claude key whose fingerprint profile is Claude Code's: the Claude executor gives each cache breakpoint that carries no ttl the 1-hour cache when it places the request's breakpoints (a client other than Claude Code itself) and the request is no subagent's or probe's. A ttl the client wrote stays the client's. `{}` where it adds nothing.
+- **`contract`: 2.** No `figures`, no price, no lifetime, no limit. `include=accounts,figures,entries` gives both contracts in one answer.
+
+**How a tool uses it.** For a model, take the entries the first account's answers named, else its `expected`, and read them from providers.dev (R2; several accounts or entries: R8). `adds` gives the lifetime a request asks for before the first answer (R5). After an answer, its `X-Provimux-Entry` names the entry, and the answer's own write split the lifetime. A tool never works out an entry from a model's name, owner or host.
+
+**What we promise for contract 2.** The keys above, their types and meanings; `expected` is `null`, never a guess, wherever the routing leaves a choice; `adds` names only what the gateway itself adds; no value of providers.dev is ever passed. Growth and breaking changes as for contract 1.
+
+`GET /v8/management/provimux/model-routes` gives the same `expected` and `adds` on each route that carries an `account`.
+
+## 6. Holding the summaries
 
 ### 6.1 Which entry an answer is
 
@@ -161,7 +221,7 @@ An entry is a fact of one answer, never of an account.
 
 - **It is worked out in one place, when an answer is stated** (`answered-by.md`, "Where an entry is named"), from the request the gateway sent for that answer. Two facts are read from that request as the transport was handed it (`answered-by.md` 4.2): the **host it was sent to** and the **model id in it**. Two are the credential's: the gateway's provider of it (which executor sent) and its kind. The account's configured base URL, the registry, the model the usage reporter was told and anything providers.dev sent are not read.
 - The provider comes from the map below. A host matches when the request went to exactly that host over `https` on the default port.
-- The model is the id in the request, unchanged, with three exceptions that name the same model: OpenRouter's routing suffix (`:nitro`, `:floor`) is taken off; a Devin effort variant is its base model in Devin's catalog (`registry.LookupDevinModel`); on Vertex's native route the id is the one in the URL, without Google's publisher. Vertex's OpenAPI route sends `<publisher>/<model>`, and that is the id.
+- The model is the id in the request, unchanged, with three exceptions that name the same model: OpenRouter's routing suffix (`:nitro`, `:floor`) is taken off; a Devin request id (an effort variant, with or without `devin/`) is the entry its row of providers.dev's Devin listing names, by the row's `id`, `aliases` or `variants` (row 3 of the reading rules), and none without the listing or a row; on Vertex's native route the id is the one in the URL, without Google's publisher. Vertex's OpenAPI route sends `<publisher>/<model>`, and that is the id.
 - Exact or nothing: no dots for dashes, no dates removed.
 - It says where the model would be, not that an entry exists.
 - Where any of the facts is missing there is no entry. There are three such kinds, below the table.
@@ -180,7 +240,7 @@ An entry is a fact of one answer, never of an account.
 | the Gemini executor | `generativelanguage.googleapis.com` | a key | `google` |
 | the Vertex executor | a host the executor treats as Google's (`helps.IsGoogleVertexHost`: `aiplatform.googleapis.com`, `<region>-aiplatform…`, `<region>.aiplatform…`, `aiplatform.<us\|eu>.rep.googleapis.com`) | a service account or a key | `google-vertex` |
 | any executor | `openrouter.ai` | a key | `openrouter` |
-| any executor | `api.deepseek.com`, `api.moonshot.ai`, `api.mistral.ai`, `api.groq.com`, `api.cerebras.ai`, `api.fireworks.ai`, `api.together.ai`, `api.together.xyz` (the exact host, no subdomain) | a key | `deepseek`, `moonshotai`, `mistral`, `groq`, `cerebras`, `fireworks-ai`, `togetherai`: a reference; no figures until the provider joins the request of 6.2 |
+| any executor | `api.deepseek.com`, `api.moonshot.ai`, `api.mistral.ai`, `api.groq.com`, `api.cerebras.ai`, `api.fireworks.ai`, `api.together.ai`, `api.together.xyz` (the exact host, no subdomain) | a key | `deepseek`, `moonshotai`, `mistral`, `groq`, `cerebras`, `fireworks-ai`, `togetherai` |
 
 Rows the table does not have, on purpose, each **none**:
 
@@ -206,7 +266,7 @@ A second sign-in, a thinking group and a pool need no rule of their own: the tab
 
 ### 6.2 The request
 
-`GET /api/v1/entries` returns entry summaries, filtered by `provider`, at most 200 a page; a summary carries everything 4.1 reads. **The site's API needs no addition.**
+`GET /api/v1/entries` returns entry summaries, filtered by `provider`, at most 200 a page. **The site's API needs no addition.**
 
 ```
 GET https://providers.dev/api/v1/entries?provider=<the fixed set>&limit=200&offset=<0, 200, …>
@@ -214,11 +274,11 @@ User-Agent: provimux/<version>
 If-None-Match: <the page's ETag, when one is held>
 ```
 
-- **The fixed set** is a constant: `anthropic`, `antigravity`, `claude-subscription`, `devin`, `github-copilot`, `google`, `google-vertex`, `meta-subscription`, `openai`, `openai-codex`, `openrouter`, `xai`. It does not depend on the accounts a user has, so the request is the same for every user and tells the server nothing about him (the rule of `model-lists.md` section 7).
-- **Size**: the set without `openrouter` and with one Kimi provider is 190 entries in one page, 51 KB gzip, 1.53 MB decoded; `openrouter` is 400 entries in two pages, 68 KB gzip. So about 580 entries, three pages, about 120 KB on a day the dataset changed; with `If-None-Match` a `304` with no body. What Provimux keeps of 190 entries is about 150 KB as JSON.
+- **The fixed set** is every provider the map of 6.1 can name (`modellists.EntryProviders`; `TestEntryProvidersAreTheMapsRows` keeps the two in step): `anthropic`, `antigravity`, `cerebras`, `claude-subscription`, `deepseek`, `devin`, `fireworks-ai`, `github-copilot`, `google`, `google-vertex`, `groq`, `meta-subscription`, `mistral`, `moonshotai`, `openai`, `openai-codex`, `openrouter`, `togetherai`, `xai`. The listings' request asks for the same set. It does not depend on the accounts a user has, so the request is the same for every user and tells the server nothing about him (the rule of `model-lists.md` section 7). An answer can name no entry of a provider outside it.
+- **Size** (dataset of 2026-12-01): 701 entries in four pages, 1.8, 1.4, 1.2 and 0.7 MB decoded; with `If-None-Match` a `304` with no body. The disk copy holds every summary as received, about 5 MB; it is bounded at ten pages of 8 MB.
 - **When:** in the round that fetches the listings (`sdk/cliproxy/provimux_published_lists.go:37-44`): at start in the background, every 6 hours, on `POST /v8/management/models/refresh`; after a failure 10 minutes, then 1 hour, each counted from the start of the failed fetch. Pages one after another until `next_offset` is null, at most 10. A redirect is followed only to the same host over `https`.
 - **A fetched document replaces the held one only if** every page is a `200` or a `304`, well-formed, at most 8 MB, all pages name one `dataset_version`, together they hold `total` entries, at least one of them can be read, and `generated_at` is not before the held document's and not more than 24 hours ahead of the gateway's clock. Anything else is a failed fetch: the held document stays, and the failure is recorded as a code. An entry Provimux cannot read is left out alone, and so is a value only a broken summary carries.
-- **Disk:** `model-lists/figures.json` beside `published.json`: the kept records, the dataset version, the dates and each page's `ETag`. Mode `0600`, temporary file and rename (`internal/provimux/modellists/published.go:387`). A file that does not parse, is of another schema, whose pages and entries disagree, or that was generated more than 24 hours ahead of the gateway's clock is ignored with one warning and replaced by the next accepted document. The file is the gateway's own: its entries are not read again one by one. Leftovers of an interrupted write are removed when the copy is read.
+- **Disk:** `model-lists/figures.json` beside `published.json`: the summaries as received (schema 2; a schema-1 file of contract-1 records is ignored and replaced by the next fetch), the dataset version, the dates and each page's `ETag`. Mode `0600`, temporary file and rename (`internal/provimux/modellists/published.go:387`). A file that does not parse, is of another schema, whose pages and entries disagree, or that was generated more than 24 hours ahead of the gateway's clock is ignored with one warning and replaced by the next accepted document. The file is the gateway's own: its entries are not read again one by one. Leftovers of an interrupted write are removed when the copy is read.
 - **Never blocking:** no request is awaited at start or on any path that serves a client. The disk copy is read at the start of the first round with the switch on, before any request of that round, the listings' included; a start without network gives the figures of the last run, with their dates.
 - **Unreachable:** the held document stays, however old; its dates say so. With nothing held, `state` is `none` and there are no figures.
 - **The switch:** `models.published-lists: false` already means "Provimux never contacts providers.dev" (`internal/registry/catalog_config.go:21-24`). It turns this request off too: `state` is `off`, no figure is given, the disk copy is not read. A fetch under way when it is turned off asks its remaining pages and is not applied. Off in a test binary and in Home mode, as the listings are.

@@ -81,7 +81,7 @@ func provimuxAntigravityModels(cfg *config.Config, auth *coreauth.Auth, catalog 
 	}
 	provimuxNoteAntigravityList(auth, hints, learned)
 	for _, model := range learned {
-		models = append(models, provimuxComposeLearned("antigravity", model))
+		models = append(models, provimuxLearnedModel(model))
 	}
 	return models
 }
@@ -117,7 +117,7 @@ func provimuxAntigravityLearned() []*ModelInfo {
 		for _, model := range provimuxAntigravityLists.byAuth[id].learned {
 			if _, dup := seen[model.ID]; !dup {
 				seen[model.ID] = struct{}{}
-				learned = append(learned, provimuxComposeLearned("antigravity", model))
+				learned = append(learned, provimuxLearnedModel(model))
 			}
 		}
 	}
