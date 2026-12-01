@@ -826,10 +826,22 @@ func (s *Server) handleHomeCodexClientModels(c *gin.Context, clientVersion strin
 	if len(decisions) != 0 && home.Current().SupportsDecisions() {
 		s.handlers.ApplyDecisionsModelCapabilities(c, payload, decisions)
 	}
-	// Provimux: no window, output limit, level or kind of input from Home or the templates (prices-and-cache.md 4.0).
+	// Provimux: no window, output limit, level or kind of input from Home or the templates (prices-and-cache.md 4.0);
+	// the window the operator set themselves is told as they set it.
+	operatorWindows := make(map[string]int, len(entries))
+	for _, entry := range entries {
+		if window := provimuxHomeModelOperatorWindow(entry, cfg); window > 0 {
+			operatorWindows[entry.id] = window
+		}
+	}
 	if list, okList := payload["models"].([]map[string]any); okList {
 		for _, model := range list {
-			codexmodels.ProvimuxApplyPublished(model, codexmodels.ProvimuxPublishedLimits{}, clientVersion)
+			var limits codexmodels.ProvimuxPublishedLimits
+			if id, _ := model["slug"].(string); operatorWindows[id] > 0 {
+				window := operatorWindows[id]
+				limits.Window = &window
+			}
+			codexmodels.ProvimuxApplyPublished(model, limits, clientVersion)
 		}
 	}
 	body, errMarshal := codexmodels.MarshalCompact(payload)
@@ -1035,6 +1047,7 @@ func (s *Server) loadMuseCodeHomeModels(c *gin.Context) ([]musecode.ModelInput, 
 				Description:               route.description,
 				ContextLength:             route.contextLength,
 				MaxContextLength:          resolveHomeRouteMaxContextLength(entry.id, route.metadataModelID, route.modelName, route.provider, route.maxContextLength, cfg),
+				ProvimuxOperatorWindow:    provimuxHomeOperatorWindow(entry.id, route.metadataModelID, route.modelName, route.provider, cfg),
 				MaxCompletionTokens:       route.maxCompletionTokens,
 				Thinking:                  route.thinking,
 				ExplicitThinking:          route.hasThinking,
@@ -1062,6 +1075,7 @@ func (s *Server) loadMuseCodeHomeModels(c *gin.Context) ([]musecode.ModelInput, 
 			Description:               entry.description,
 			ContextLength:             entry.contextLength,
 			MaxContextLength:          resolveHomeModelMaxContextLength(entry, cfg),
+			ProvimuxOperatorWindow:    provimuxHomeModelOperatorWindow(entry, cfg),
 			MaxCompletionTokens:       entry.maxCompletionTokens,
 			Thinking:                  entry.thinking,
 			SupportedInputModalities:  append([]string(nil), entry.supportedInputModalities...),
