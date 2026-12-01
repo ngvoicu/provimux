@@ -207,7 +207,7 @@ func TestProvimuxFieldSourcesFollowTheRule(t *testing.T) {
 	catalog := &ModelInfo{ID: "m", DisplayName: "Catalog", MaxCompletionTokens: 8000}
 	vendor := &ModelInfo{ID: "m", DisplayName: "Vendor", ContextLength: 131072, MaxCompletionTokens: 4000,
 		SupportedInputModalities: []string{"text"}, Thinking: &registry.ThinkingSupport{Levels: []string{"low"}}}
-	merged := fillLiveModel(catalog, vendor)
+	merged := fillLiveModelOver(nil, catalog, vendor) // as filterByLiveModelList calls it for a catalog without providers.dev values
 	sources := map[string]string{}
 	provimuxFieldSources(sources, vendor, catalog, false, nil)
 	want := map[string]string{"display_name": "built-in", "output": "built-in", "context": "live", "input_modalities": "live"}
