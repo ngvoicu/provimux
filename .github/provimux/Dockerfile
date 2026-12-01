@@ -1,4 +1,4 @@
-# Provimux image (PMX-10): upstream's Dockerfile with the ProvimuxVersion ldflag and
+# Provimux image: upstream's Dockerfile with the ProvimuxVersion ldflag and
 # the binary named provimux. Paths, port, working directory and config location are
 # CLIProxyAPI's (/CLIProxyAPI/config.yaml, auth in /root/.cli-proxy-api), so a
 # CLIProxyAPI compose file works unchanged; /CLIProxyAPI/CLIProxyAPI is kept as a
@@ -26,7 +26,7 @@ RUN CGO_ENABLED=1 GOOS=linux go build -buildvcs=false -ldflags="-s -w -X 'main.V
 FROM debian:bookworm
 
 LABEL org.opencontainers.image.title="Provimux" \
-      org.opencontainers.image.description="Provimux by providers.dev: one local endpoint for your AI subscriptions and API keys. A distribution of CLIProxyAPI." \
+      org.opencontainers.image.description="Provimux by providers.dev: one self-hosted endpoint for your AI API keys. A distribution of CLIProxyAPI." \
       org.opencontainers.image.vendor="providers.dev" \
       org.opencontainers.image.url="https://providers.dev" \
       org.opencontainers.image.source="https://github.com/ngvoicu/provimux" \
