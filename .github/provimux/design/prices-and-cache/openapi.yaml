@@ -371,17 +371,20 @@ components:
             Contract 2 (`include=entries`), present wherever `account` is. What the gateway adds to
             an ordinary conversation turn on this account that selects a value providers.dev
             publishes, by the `id` of the entry's request control; `{}` where it adds nothing. Today
-            `{"cache.retention": "1h"}` where the account takes Claude Code's fingerprint, by the
-            executors' own decision (a Claude OAuth token, or a claude-code-cli fingerprint profile
-            on the account or on the claude-api-key entry its token matches; on a Kimi account, for
-            a request in Claude's Messages format): each breakpoint without a ttl gets the 1-hour
-            cache, streamed or not. Not added to a probe (max_tokens 1, no tools, one user message `quota`, `test`, `.`,
+            `{"cache.retention": "1h"}` exactly where the account takes Claude Code's fingerprint
+            (a Claude OAuth token, or a claude-code-cli fingerprint profile on the account or on the
+            claude-api-key entry its token matches; on a Kimi account, for a request in Claude's
+            Messages format), Claude Code's disguise (cloaking) is on for it, it is not drawing on
+            usage credits, and no payload rule can reach a cache marker, by the executors' own
+            decision: each breakpoint without a ttl gets the 1-hour cache, streamed or not. `{}`
+            everywhere else; with cloaking off (`cloak` mode `never` or `uncloak`) no hour is added
+            to any request. Not added to a probe (max_tokens 1, no tools, one user message `quota`, `test`, `.`,
             `probe`, or `Hi` with a cache_control), a title helper, a subagent without the 1-hour
             opt-in (a 1h ttl in its body or the extended-cache-ttl beta), or explicit prompt-cache
-            mode: a client can tell each from its own request. It cannot tell two: a client the
-            gateway confirms as Claude Code itself gets nothing added, and with cloaking off for the
-            account a request carrying its own breakpoints gets nothing added. A ttl the client wrote
-            stays the client's. ../prices-and-cache.md 5.2 lists the signals.
+            mode: a client can tell each from its own request. It cannot tell one: a client the
+            gateway confirms as Claude Code itself gets nothing added. A ttl the client wrote is not
+            always sent as written (a known limitation). ../prices-and-cache.md 5.2 lists the
+            signals and the limitation.
     Answered:
       type: object
       required: [entry, "on"]
