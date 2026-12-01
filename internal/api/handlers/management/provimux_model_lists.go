@@ -197,11 +197,18 @@ type provimuxModelListLive struct {
 	LastFailure  *provimuxLiveListFailure `json:"last_failure"`
 }
 
+// provimuxValuesForRequests is a model row's values_for: its limits, kinds of input and output and reasoning levels
+// are the ones the gateway registered (the vendor's list, the built-in catalog, or providers.dev's listing filling a
+// gap), used for the requests it sends upstream. They are not providers.dev's entry values and not the model's limits
+// as a client is told them (prices-and-cache.md 4.0; model-lists.md 13.6).
+const provimuxValuesForRequests = "requests_sent_upstream"
+
 type provimuxModelListModel struct {
 	ID          string                    `json:"id"`
 	DisplayName *string                   `json:"display_name"`
 	Source      string                    `json:"source"`
 	Learned     bool                      `json:"learned"`
+	ValuesFor   string                    `json:"values_for"`
 	Limits      provimuxLimits            `json:"limits"`
 	Modalities  provimuxModelListModality `json:"modalities"`
 	Levels      []string                  `json:"reasoning_levels"`
@@ -349,6 +356,7 @@ func provimuxModelListModelsOf(models []ProvimuxModelListModel) []provimuxModelL
 		field := func(name string) *string { return provimuxString(model.Sources[name]) }
 		out = append(out, provimuxModelListModel{
 			ID: model.ID, DisplayName: provimuxString(model.Name), Source: model.Source, Learned: model.Learned,
+			ValuesFor:  provimuxValuesForRequests,
 			Limits:     provimuxLimits{Context: provimuxOptionalInt(model.Context), Output: provimuxOptionalInt(model.Output)},
 			Modalities: provimuxModelListModality{Input: provimuxStrings(model.Inputs), Output: provimuxStrings(model.Outputs)},
 			Levels:     provimuxStrings(model.Levels),
