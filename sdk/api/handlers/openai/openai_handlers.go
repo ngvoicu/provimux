@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"net/http"
 	"strings"
 	"sync"
@@ -65,7 +66,9 @@ func (h *OpenAIAPIHandler) Models() []map[string]any {
 func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	if _, ok := c.Request.URL.Query()["client_version"]; ok {
 		clientVersion := c.Query("client_version")
-		body, errMarshal := codexmodels.MarshalCompact(h.codexClientModelsResponse(clientVersion))
+		response := h.codexClientModelsResponse(clientVersion)
+		provimuxCodexLimits(response, h.ProvimuxModelValues(c)) // Provimux: the window of the entries a model's routes name
+		body, errMarshal := codexmodels.MarshalCompact(response)
 		if errMarshal != nil {
 			c.JSON(http.StatusInternalServerError, handlers.ErrorResponse{
 				Error: handlers.ErrorDetail{
@@ -92,6 +95,10 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	// Provimux: include=figures also gives the accounts, filled for this caller (prices-and-cache.md 5)
 	figures := wantsFigures(c)
 	accounts = h.provimuxFiguresAccounts(c, figures, accounts)
+	// Provimux: include=entries, contract 2: the accounts with the entry each is expected to answer as, and what the
+	// gateway adds (prices-and-cache.md 5.2)
+	entries := wantsEntries(c)
+	accounts = h.provimuxEntriesAccounts(c, entries, accounts)
 	filteredModels := make([]map[string]any, len(allModels))
 	for i, model := range allModels {
 		filteredModel := map[string]any{
@@ -121,9 +128,17 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 		filteredModels[i] = filteredModel
 	}
 
-	// Provimux: the figures of the entries the listed rows' answered name (prices-and-cache.md 5)
-	if figures {
-		h.WriteModelListResponse(c, h.HandlerType(), gin.H{"object": "list", "data": filteredModels, "figures": provimuxListFigures(filteredModels)})
+	// Provimux: the figures of the entries the listed rows' answered name (prices-and-cache.md 5), and contract 2's
+	// number (5.2)
+	if figures || entries {
+		body := gin.H{"object": "list", "data": filteredModels}
+		if figures {
+			body["figures"] = provimuxListFigures(filteredModels)
+		}
+		if entries {
+			body["contract"] = modellists.EntriesContract
+		}
+		h.WriteModelListResponse(c, h.HandlerType(), body)
 		return
 	}
 
