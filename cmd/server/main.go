@@ -626,6 +626,9 @@ func run() (exitStatus int) {
 
 	// Set the log level based on the configuration.
 	util.SetLogLevel(cfg)
+	if !configLoadedFromHome {
+		config.ProvimuxOwnerOnlyConfigFile(configFilePath) // Provimux: the config is the owner's alone (0600)
+	}
 
 	if resolvedAuthDir, errResolveAuthDir := util.ResolveAuthDir(cfg.AuthDir); errResolveAuthDir != nil {
 		logStartupErrorf("failed to resolve auth directory: %v", errResolveAuthDir)
@@ -666,7 +669,7 @@ func run() (exitStatus int) {
 	}
 
 	// Register built-in access providers before constructing services.
-	configaccess.Register(&cfg.SDKConfig)
+	configaccess.RegisterFor(cfg)
 	pluginHost.ApplyConfig(context.Background(), cfg)
 	if configLoadedFromHome && homePluginStatusReady {
 		errHomePluginLoad := homeplugins.MarkLoadResults(&homePluginSyncReport, pluginHost)
