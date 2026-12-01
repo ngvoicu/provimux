@@ -67,18 +67,20 @@ func TestModelsDispatchByGrokShellUserAgent(t *testing.T) {
 				switch model.ID {
 				case "grok-shell-openai-model":
 					foundOpenAI = true
-					if model.Model != model.ID || model.Name != "Grok Shell Model" || model.ContextWindow != 256000 {
+					// Provimux: the window and levels are the entries' the model's routes name; none is named here, so
+					// neither is told, whatever the registry states.
+					if model.Model != model.ID || model.Name != "Grok Shell Model" || model.ContextWindow != 0 {
 						t.Fatalf("OpenAI model mapping = %#v", model)
 					}
 					if model.APIBackend != "responses" || !model.SupportedInAPI {
 						t.Fatalf("OpenAI model routing fields = %#v", model)
 					}
-					if len(model.ReasoningEfforts) != 1 || model.ReasoningEfforts[0].Value != "high" {
-						t.Fatalf("OpenAI reasoning efforts = %#v", model.ReasoningEfforts)
+					if len(model.ReasoningEfforts) != 0 {
+						t.Fatalf("OpenAI reasoning efforts = %#v, want none told", model.ReasoningEfforts)
 					}
 				case "grok-shell-claude-model":
 					foundClaude = true
-					if model.Model != model.ID || model.Name != "Claude Catalog Model" || model.ContextWindow != 200000 {
+					if model.Model != model.ID || model.Name != "Claude Catalog Model" || model.ContextWindow != 0 {
 						t.Fatalf("Claude model mapping = %#v", model)
 					}
 					if len(model.ReasoningEfforts) != 0 {
@@ -141,7 +143,8 @@ func TestGrokHomeModelAdapterOmitsReasoning(t *testing.T) {
 	if len(models) != 2 {
 		t.Fatalf("Home model count = %d, want 2", len(models))
 	}
-	if models[0].ID != "home-model" || models[0].DisplayName != "Home Model" || models[0].ContextLength != 1234 {
+	// Provimux: Home holds no providers.dev entry: no window is told.
+	if models[0].ID != "home-model" || models[0].DisplayName != "Home Model" || models[0].ContextLength != 0 {
 		t.Fatalf("Home model adapter = %#v", models[0])
 	}
 	if models[1].ID != "home-model-without-context" || models[1].DisplayName != "No Context Model" || models[1].ContextLength != 0 {
@@ -166,25 +169,17 @@ func TestGrokHomeModelAdapterOmitsReasoning(t *testing.T) {
 	if len(wireResponse.Data) != 2 {
 		t.Fatalf("wire Home model count = %d, want 2; body=%s", len(wireResponse.Data), wire)
 	}
-	contextWindow, exists := wireResponse.Data[0]["context_window"]
-	if !exists {
-		t.Fatalf("Home model context_window missing from wire response: %s", wire)
+	// Provimux: Home holds no providers.dev entry, so no context_window is told.
+	if contextWindow, exists := wireResponse.Data[0]["context_window"]; exists {
+		t.Fatalf("Home model context_window told on the wire: %s", contextWindow)
 	}
-	var gotContextWindow int
-	if errDecode := json.Unmarshal(contextWindow, &gotContextWindow); errDecode != nil {
-		t.Fatalf("decode Home context_window: %v", errDecode)
-	}
-	if gotContextWindow != 1234 {
-		t.Fatalf("Home context_window = %d, want 1234", gotContextWindow)
-	}
-	if _, exists := wireResponse.Data[0]["reasoning_efforts"]; exists {
-		t.Fatalf("Home model contains omitted reasoning_efforts: %s", wire)
+	for i, model := range wireResponse.Data {
+		if _, exists := model["reasoning_efforts"]; exists {
+			t.Fatalf("Home model %d contains omitted reasoning_efforts: %s", i, wire)
+		}
 	}
 	if _, exists := wireResponse.Data[1]["context_window"]; exists {
 		t.Fatalf("zero-context Home model contains omitted context_window: %s", wire)
-	}
-	if _, exists := wireResponse.Data[1]["reasoning_efforts"]; exists {
-		t.Fatalf("zero-context Home model contains omitted reasoning_efforts: %s", wire)
 	}
 }
 

@@ -67,7 +67,7 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	if _, ok := c.Request.URL.Query()["client_version"]; ok {
 		clientVersion := c.Query("client_version")
 		response := h.codexClientModelsResponse(clientVersion)
-		provimuxCodexLimits(response, h.ProvimuxModelValues(c)) // Provimux: the window of the entries a model's routes name
+		provimuxCodexLimits(response, h.ProvimuxModelValues(c), clientVersion) // Provimux: the values of the entries a model's routes name
 		body, errMarshal := codexmodels.MarshalCompact(response)
 		if errMarshal != nil {
 			c.JSON(http.StatusInternalServerError, handlers.ErrorResponse{
