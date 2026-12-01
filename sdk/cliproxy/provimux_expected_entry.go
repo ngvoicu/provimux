@@ -241,58 +241,22 @@ func provimuxModelMayGoUnnamed(kind string, auth *coreauth.Auth, model, upstream
 
 // provimuxAddsOf is what the gateway adds to an ordinary conversation turn on auth that selects a value providers.dev
 // publishes, by the control it selects (prices-and-cache.md 5.2, "adds"). Today one: the Claude executor gives each
-// cache breakpoint that carries no ttl the 1-hour cache ("cache.retention": "1h") when the request takes Claude Code's
-// fingerprint: a credential whose token is a Claude login's (sk-ant-oat…, a login or a login's token configured as a
-// key) or a key whose fingerprint profile is Claude Code's. The kinds of request it is not added to are in the
-// contract; TestProvimuxAddsOnTheWire sends each.
+// cache breakpoint it owns that carries no ttl the 1-hour cache ("cache.retention": "1h") when the account takes Claude
+// Code's fingerprint. That decision is the executors' own (provimuxClaudeCodeFingerprintTaken, their functions linked by
+// name), read here, not copied: Claude's executor for every request of a Claude account, Kimi's for a request in Claude's format, which it
+// sends through the Claude executor. The kinds of request it is not added to are in the contract;
+// TestProvimuxAddsOnTheWire and TestProvimuxAddsFollowTheExecutor send them.
 func provimuxAddsOf(auth *coreauth.Auth) map[string]string {
-	if auth == nil || !strings.EqualFold(strings.TrimSpace(auth.Provider), "claude") {
+	if auth == nil {
 		return map[string]string{}
 	}
-	if strings.Contains(provimuxClaudeToken(auth), "sk-ant-oat") || provimuxClaudeCodeProfile(auth) {
+	switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
+	case "claude", "kimi":
+	default:
+		return map[string]string{}
+	}
+	if provimuxClaudeCodeFingerprintTaken(provimuxExpectedConfig.Load(), auth) {
 		return map[string]string{"cache.retention": "1h"}
 	}
 	return map[string]string{}
-}
-
-// provimuxClaudeToken is the credential the Claude executor signs with: the key, else the login's access token.
-func provimuxClaudeToken(auth *coreauth.Auth) string {
-	if token := strings.TrimSpace(auth.Attributes["api_key"]); token != "" {
-		return token
-	}
-	if token, ok := auth.Metadata["access_token"].(string); ok {
-		return strings.TrimSpace(token)
-	}
-	return ""
-}
-
-// provimuxClaudeCodeProfile reports whether a Claude key takes Claude Code's request fingerprint: its attribute or
-// metadata fingerprint_profile, else its claude-api-key entry's fingerprint-profile.
-func provimuxClaudeCodeProfile(auth *coreauth.Auth) bool {
-	profile := strings.TrimSpace(auth.Attributes["fingerprint_profile"])
-	for _, key := range []string{"fingerprint_profile", "fingerprint-profile"} {
-		if profile != "" {
-			break
-		}
-		if value, ok := auth.Metadata[key].(string); ok {
-			profile = strings.TrimSpace(value)
-		}
-	}
-	if profile == "" {
-		if cfg := provimuxExpectedConfig.Load(); cfg != nil {
-			apiKey, base := strings.TrimSpace(auth.Attributes["api_key"]), strings.TrimSpace(auth.Attributes["base_url"])
-			for _, entry := range cfg.ClaudeKey {
-				if apiKey == "" || !strings.EqualFold(strings.TrimSpace(entry.APIKey), apiKey) {
-					continue
-				}
-				if base != "" && strings.TrimSpace(entry.BaseURL) != "" && !strings.EqualFold(strings.TrimSpace(entry.BaseURL), base) {
-					continue
-				}
-				profile = entry.FingerprintProfile
-				break
-			}
-		}
-	}
-	normalized, ok := config.NormalizeClaudeFingerprintProfile(profile)
-	return ok && normalized == config.ClaudeFingerprintProfileClaudeCodeCLI
 }
