@@ -236,7 +236,10 @@ type InputTokens struct {
 	CacheWrite   int64 `json:"cache_write"`
 	CacheWrite5m int64 `json:"cache_write_5m"`
 	CacheWrite1h int64 `json:"cache_write_1h"`
-	Total        int64 `json:"total"`
+	// CacheWrite30m and CacheWrite12h are the writes the usage reports as 30 minutes and 12 hours (OpenAI).
+	CacheWrite30m int64 `json:"cache_write_30m"`
+	CacheWrite12h int64 `json:"cache_write_12h"`
+	Total         int64 `json:"total"`
 }
 
 // OutputTokens include reasoning.
@@ -297,19 +300,33 @@ type ModelPrice struct {
 	Requests int64  `json:"requests"`
 	Tokens   int64  `json:"tokens"`
 	Price    *Price `json:"price"`
+	// UnpricedReasons says why requests of this model in the range have no price, one value per reason that applies,
+	// sorted: `no_entry` (their answers named no providers.dev entry), `no_price` (the entry they named publishes no
+	// price for the tokens they used), `prices_not_held` (no providers.dev summary is held to price them by). Empty
+	// when every request of the model is priced.
+	UnpricedReasons []string `json:"unpriced_reasons"`
 }
+
+// Why a row is unpriced (ModelPrice.UnpricedReasons).
+const (
+	unpricedNoEntry       = "no_entry"
+	unpricedNoPrice       = "no_price"
+	unpricedPricesNotHeld = "prices_not_held"
+)
 
 // Price is the price a model is valued at.
 type Price struct {
-	Source              string   `json:"source"`
-	ID                  string   `json:"id"`
-	Match               string   `json:"match"`
-	Basis               string   `json:"basis"`
-	InputPerMTok        float64  `json:"input_per_mtok"`
-	OutputPerMTok       float64  `json:"output_per_mtok"`
-	CacheReadPerMTok    *float64 `json:"cache_read_per_mtok"`
-	CacheWritePerMTok   *float64 `json:"cache_write_per_mtok"`
-	CacheWrite1hPerMTok *float64 `json:"cache_write_1h_per_mtok"`
+	Source               string   `json:"source"`
+	ID                   string   `json:"id"`
+	Match                string   `json:"match"`
+	Basis                string   `json:"basis"`
+	InputPerMTok         float64  `json:"input_per_mtok"`
+	OutputPerMTok        float64  `json:"output_per_mtok"`
+	CacheReadPerMTok     *float64 `json:"cache_read_per_mtok"`
+	CacheWritePerMTok    *float64 `json:"cache_write_per_mtok"`
+	CacheWrite1hPerMTok  *float64 `json:"cache_write_1h_per_mtok"`
+	CacheWrite30mPerMTok *float64 `json:"cache_write_30m_per_mtok"`
+	CacheWrite12hPerMTok *float64 `json:"cache_write_12h_per_mtok"`
 }
 
 // Query answers a request from memory and the store. It writes nothing and starts no download.
@@ -498,7 +515,8 @@ func (a *accumulator) metrics() Metrics {
 		Requests: n.Req,
 		Failures: n.Fail,
 		Tokens: Tokens{
-			Input:        InputTokens{Uncached: n.In, CacheRead: n.Cr, CacheWrite: n.Cw, CacheWrite5m: n.Cw5, CacheWrite1h: n.Cw1h, Total: n.In + n.Cr + n.Cw},
+			Input: InputTokens{Uncached: n.In, CacheRead: n.Cr, CacheWrite: n.Cw, CacheWrite5m: n.Cw5, CacheWrite1h: n.Cw1h,
+				CacheWrite30m: n.Cw30m, CacheWrite12h: n.Cw12h, Total: n.In + n.Cr + n.Cw},
 			Output:       OutputTokens{Total: n.Out, Reasoning: n.Rsn},
 			Unclassified: n.Unc,
 		},
@@ -537,6 +555,7 @@ type modelAcc struct {
 	priceDay          string
 	price             *Price
 	recorded, current int
+	unpriced          map[string]bool
 }
 
 func dimensionValue(dimension, day string, k rowKey) string {
@@ -627,6 +646,12 @@ func build(req Request, days []queryDay, book *priceBook) *Response {
 			}
 			ma.requests += r.n.Req
 			ma.tokens += r.n.tokens()
+			if !valued && !k.folded() && r.n.Req > 0 {
+				if ma.unpriced == nil {
+					ma.unpriced = map[string]bool{}
+				}
+				ma.unpriced[book.unpricedReason(k.e)] = true
+			}
 			if valued && !k.folded() {
 				if recent {
 					ma.current++
@@ -636,7 +661,8 @@ func build(req Request, days []queryDay, book *priceBook) *Response {
 				if qd.day >= ma.priceDay {
 					ma.priceDay = qd.day
 					ma.price = &Price{Source: ref.Source, ID: ref.ID, Match: ref.Match, InputPerMTok: p.In, OutputPerMTok: p.Out,
-						CacheReadPerMTok: p.Cr, CacheWritePerMTok: p.Cw, CacheWrite1hPerMTok: p.Cw1h}
+						CacheReadPerMTok: p.Cr, CacheWritePerMTok: p.Cw, CacheWrite1hPerMTok: p.Cw1h,
+						CacheWrite30mPerMTok: p.Cw30m, CacheWrite12hPerMTok: p.Cw12h}
 				}
 			}
 			if r.n.Costn > 0 {
@@ -728,7 +754,11 @@ func modelList(models map[string]*modelAcc) ([]ModelPrice, bool) {
 	}
 	out := make([]ModelPrice, 0, len(all))
 	for _, m := range all {
-		entry := ModelPrice{Provider: m.provider, Model: m.model, Requests: m.requests, Tokens: m.tokens}
+		entry := ModelPrice{Provider: m.provider, Model: m.model, Requests: m.requests, Tokens: m.tokens,
+			UnpricedReasons: slices.Sorted(maps.Keys(m.unpriced))}
+		if entry.UnpricedReasons == nil {
+			entry.UnpricedReasons = []string{}
+		}
 		if m.price != nil && m.model != otherValue {
 			p := *m.price
 			switch {
