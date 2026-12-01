@@ -5,7 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
+
+	logtest "github.com/sirupsen/logrus/hooks/test"
 
 	configaccess "github.com/router-for-me/CLIProxyAPI/v8/internal/access/config_access"
 
@@ -89,31 +92,78 @@ func TestProvimuxRemovingKeysShutsOutOnlyThem(t *testing.T) {
 	}
 }
 
-func TestProvimuxAllowUnauthenticatedOnLoopback(t *testing.T) {
+// The opt-in serves requests without a key only once the start decided so (the API server, on a loopback
+// listener); with keys it changes nothing.
+func TestProvimuxAllowUnauthenticatedDecidedAtStart(t *testing.T) {
+	t.Cleanup(configaccess.ResetDecisionForTests)
+	configaccess.ResetDecisionForTests()
 	m := sdkaccess.NewManager()
 	open := accessConfig(t, "config-version: 8\nserver:\n  host: \"127.0.0.1\"\naccess:\n  allow-unauthenticated: true\n  api-keys: []\n")
 	if _, err := ApplyAccessProviders(m, nil, open); err != nil {
 		t.Fatal(err)
 	}
-	if !letsIn(m, "") || !letsIn(m, "whatever") {
-		t.Fatal("allow-unauthenticated on loopback with no keys: want every request in")
+	if letsIn(m, "") {
+		t.Fatal("before the start decided: want the empty list to refuse")
 	}
-	// With keys, the setting changes nothing: only the keys are let in.
+	configaccess.DecideAtStart(true)
+	if _, err := ApplyAccessProviders(m, nil, open); err != nil {
+		t.Fatal(err)
+	}
+	if !letsIn(m, "") || !letsIn(m, "whatever") {
+		t.Fatal("decided at start on loopback, no keys: want every request in")
+	}
 	keyed := accessConfig(t, "config-version: 8\nserver:\n  host: \"127.0.0.1\"\naccess:\n  allow-unauthenticated: true\n  api-keys: [\"key-of-ana-0001\"]\n")
 	if _, err := ApplyAccessProviders(m, open, keyed); err != nil {
 		t.Fatal(err)
 	}
 	if letsIn(m, "") || !letsIn(m, "key-of-ana-0001") {
-		t.Fatal("allow-unauthenticated with a key: want only the key in")
+		t.Fatal("with a key: want only the key in")
 	}
 }
 
-func TestProvimuxAllowUnauthenticatedOffLoopbackIsRefused(t *testing.T) {
-	for _, host := range []string{"", "0.0.0.0", "192.168.1.20"} {
-		_, err := config.ParseConfigBytes([]byte("config-version: 8\nserver:\n  host: \"" + host + "\"\naccess:\n  allow-unauthenticated: true\n  api-keys: []\n"))
-		if err == nil {
-			t.Fatalf("host %q: the config was accepted", host)
+// A reload never turns the opt-in on or off: the running value stays, and the log says it needs a restart.
+func TestProvimuxAllowUnauthenticatedReloadNeedsRestart(t *testing.T) {
+	t.Cleanup(configaccess.ResetDecisionForTests)
+	hook := logtest.NewGlobal()
+	defer hook.Reset()
+	needsRestart := func() bool {
+		for _, entry := range hook.AllEntries() {
+			if strings.Contains(entry.Message, "needs a restart") {
+				return true
+			}
 		}
+		return false
+	}
+	closed := accessConfig(t, "config-version: 8\naccess:\n  api-keys: []\n")
+	open := accessConfig(t, "config-version: 8\nserver:\n  host: \"127.0.0.1\"\naccess:\n  allow-unauthenticated: true\n  api-keys: []\n")
+
+	// Started without it (any listener): a reload that turns it on changes nothing.
+	configaccess.ResetDecisionForTests()
+	configaccess.DecideAtStart(false)
+	m := sdkaccess.NewManager()
+	if _, err := ApplyAccessProviders(m, nil, closed); err != nil {
+		t.Fatal(err)
+	}
+	hook.Reset()
+	if _, err := ApplyAccessProviders(m, closed, open); err != nil {
+		t.Fatal(err)
+	}
+	if letsIn(m, "") || !needsRestart() {
+		t.Fatal("turned on by a reload: want still refused, and the needs-a-restart line")
+	}
+
+	// Started with it on loopback: a reload that turns it off keeps it on until the restart.
+	configaccess.ResetDecisionForTests()
+	configaccess.DecideAtStart(true)
+	if _, err := ApplyAccessProviders(m, nil, open); err != nil {
+		t.Fatal(err)
+	}
+	hook.Reset()
+	if _, err := ApplyAccessProviders(m, open, closed); err != nil {
+		t.Fatal(err)
+	}
+	if !letsIn(m, "") || !needsRestart() {
+		t.Fatal("turned off by a reload: want the running value kept, and the needs-a-restart line")
 	}
 }
 
