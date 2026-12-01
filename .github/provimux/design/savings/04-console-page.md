@@ -27,7 +27,7 @@ In this order; it is the owner's. The first is the headline.
 Beside those, always visible without a click:
 
 - **The word "estimate"** on every amount that comes from `estimate`.
-- **The price source**: OpenRouter's public list and its date (`prices.openrouter.fetched_at`), and Provimux's own table (`prices.provimux.updated`) when a model in the range uses it.
+- **The price source**: providers.dev, by the entry each row's answers named, and the dataset's date (`prices.providers_dev.generated_at`). Since 2026-12-01; `prices.openrouter` and `prices.provimux` are kept, empty when a model in the range uses it.
 - **The period and the zone**: the dates the numbers cover (`range.from`, `range.to`), the server's zone (`timezone`, or the offset when the name is `Local`), and since when Provimux has been recording (`recording.since`) when that is later than `range.from`.
 - **That requests are attempts**: one line, wherever request counts are explained. A request retried on another account counts twice.
 
@@ -59,7 +59,7 @@ Each is a state of the answer, not an error.
 | **Nothing in this period** | `totals.requests` 0, `recording.since` set | "No requests in this period", and since when there is data |
 | **Models without a price** | `totals.estimate.unpriced_requests` above 0 | Near the headline, not in a footnote: how many requests and tokens are not in the amounts, and which models (`models[]` with `price` null, most tokens first). They are counted everywhere else. The headline is then a lower bound, and the page says so |
 | **Valued with today's prices** | `estimate.floating_requests` above 0 | That part of the period was recorded without a price and is valued with today's list, so its amounts can still move |
-| **No price list** | `prices.openrouter.fetched_at` null | That there are no prices yet, so nothing can be valued; with `remote` false, that this Provimux runs with `--local-model` and does not download the list. Requests, tokens and the hit rate are shown as usual |
+| **No price list** | `prices.providers_dev.dataset_version` null | That there are no prices yet, so nothing can be valued; with `remote` false, that this Provimux runs with `--local-model` and does not download the list. Requests, tokens and the hit rate are shown as usual |
 | **Old price list** | `fetched_at` more than a day before `observed_at` | The list's date, plainly |
 | **Caching cost more than it saved** | `saved_by_caching_usd` below 0 | The negative amount as it is, and why: the cache was written and not read enough. No copy button |
 | **Not being saved** | `recording.persistent` false | A warning that totals are in memory only and end with the next restart: the local store is off (`server.kv-store.disabled`) or a write to it failed |
@@ -79,7 +79,7 @@ Purpose: a sentence the owner can paste anywhere and stand behind.
   The owner's wording: it is a worth, not money saved, because the amount includes subscription requests at list price. The formulas are unchanged.
 - **Period words**: today, in the last 7 days, in the last 30 days, this month, last month, this year, so far.
 - **When there is no line to copy**: the button is disabled, with the reason beside it, when the amount is under $0.01 or negative, or when nothing in the period has a price.
-- It says "OpenRouter list prices" only when every priced model in the range has `price.source` `openrouter`; otherwise "list prices".
+- It says "providers.dev list prices" when every priced model in the range has `price.source` `providers.dev`; otherwise "list prices".
 - The clipboard goes through `copyToClipboard` (`src/utils/clipboard.ts`), and success or failure is shown as the console shows it elsewhere (`src/features/authFiles/AuthFilesPage.tsx:511-518`).
 - The line contains no key, no host, no model and no account.
 

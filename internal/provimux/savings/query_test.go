@@ -15,7 +15,7 @@ import (
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 )
 
 func mustParse(t testing.TB, raw string) Request {
@@ -258,7 +258,7 @@ func TestSumsAgree(t *testing.T) {
 	store := openTestStore(t, "")
 	putExampleDays(t, store)
 	env := newTestEnv(t, store)
-	env.prices.set(testList(t), testNow)
+	env.prices.set(fullPrices(), testNow)
 	env.record(claudeRecord("claude-sonnet-5-5", "client-key-zzzzzzzzzzzz", 100, 2000, 300, 40))
 	checkSums(t, env.query(t, "period=all&group=day&group=month&group=kind&group=provider&group=host&group=model&group=key"))
 }
@@ -266,7 +266,7 @@ func TestSumsAgree(t *testing.T) {
 func TestPendingIsIncluded(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
-	env.prices.set(testList(t), testNow)
+	env.prices.set(fullPrices(), testNow)
 	env.record(claudeRecord("claude-opus-5-5", "client-key-pending-0001", 100, 1000, 10, 50))
 	env.round()
 	env.record(claudeRecord("claude-opus-5-5", "client-key-pending-0001", 100, 1000, 10, 50))
@@ -395,7 +395,7 @@ func TestFoldedDaysFollowFilters(t *testing.T) {
 func TestTheModelList(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
-	opus := map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 4, Output: 20}}
+	opus := map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}
 	// Yesterday recorded without a price, today with one: mixed. A pair priced only now: current.
 	yesterday := claudeRecord("claude-opus-5-5", "", 10, 0, 0, 1)
 	yesterday.RequestedAt = testNow.AddDate(0, 0, -1)
@@ -406,9 +406,9 @@ func TestTheModelList(t *testing.T) {
 	env.record(claudeRecord("claude-opus-5-5", "", 1000, 0, 0, 1))
 	env.record(claudeRecord("swe-2", "", 1, 0, 0, 0))
 	env.round()
-	env.prices.set(map[string]registry.ProvimuxOpenRouterPrice{
-		"anthropic/claude-opus-5.5":   {Input: 4, Output: 20},
-		"anthropic/claude-sonnet-5.5": {Input: 2, Output: 10},
+	env.prices.set(map[string]modellists.PublishedPrice{
+		"anthropic/claude-opus-5-5":   pp(4, 20, nil),
+		"anthropic/claude-sonnet-5-5": pp(2, 10, nil),
 	}, testNow.Add(time.Minute))
 	env.refreshCache()
 	a := env.query(t, "period=7d")
@@ -435,11 +435,21 @@ func TestTheModelList(t *testing.T) {
 	}
 }
 
-// refreshCache makes the recorder take the current test list, as a saver round would.
-func (e *testEnv) refreshCache() {
-	e.r.mu.Lock()
-	e.r.refreshPrices()
-	e.r.mu.Unlock()
+// refreshCache stood for a saver round taking the current list; prices are now read from the held summaries at
+// once, so there is nothing to take.
+func (e *testEnv) refreshCache() {}
+
+// fullPrices are the entries' prices of the tests that sum every bucket: each with a rate for every bucket.
+func fullPrices() map[string]modellists.PublishedPrice {
+	full := func(in, out float64) modellists.PublishedPrice {
+		return modellists.PublishedPrice{Input: fptr(in), Output: fptr(out), CacheRead: fptr(in / 10), CacheWrite: fptr(in * 1.25),
+			CacheWrite1h: fptr(in * 2)}
+	}
+	return map[string]modellists.PublishedPrice{
+		"anthropic/claude-opus-5-5":   full(4, 20),
+		"anthropic/claude-sonnet-5-5": full(2, 10),
+		"anthropic/claude-haiku-5-5":  full(1, 5),
+	}
 }
 
 func TestFloating(t *testing.T) {
@@ -448,7 +458,7 @@ func TestFloating(t *testing.T) {
 	env.record(claudeRecord("claude-opus-5-5", "", 1_000_000, 0, 0, 0))
 	env.round()
 	file := store.file(t)
-	env.prices.set(map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 4, Output: 20}}, testNow)
+	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	env.refreshCache()
 	a := env.query(t, "period=today")
 	if a.Totals.Estimate.FloatingRequests != 1 || a.Totals.Estimate.CostUSD != 4 || a.Totals.Estimate.UnpricedRequests != 0 {
@@ -459,18 +469,22 @@ func TestFloating(t *testing.T) {
 	}
 }
 
-// The answer takes the list and remote as the catalog keeps them, without a saver round and
-// without asking for a download.
-func TestQueryReadsTheKeptList(t *testing.T) {
+// The answer names the providers.dev dataset whose summaries priced the rows, without a saver round. The
+// deprecated OpenRouter and table sources stay empty.
+func TestQueryReadsTheHeldSummaries(t *testing.T) {
 	env := newTestEnv(t, nil)
-	env.prices.set(map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 4, Output: 20}}, testNow)
+	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	env.record(claudeRecord("claude-opus-5-5", "", 1_000_000, 0, 0, 0))
+	env.record(claudeRecord("no-entry", "", 1_000_000, 0, 0, 0))
 	a := env.query(t, "period=today")
-	if !a.Prices.OpenRouter.Remote || a.Prices.OpenRouter.Models != 1 || a.Prices.OpenRouter.FetchedAt == nil || a.Totals.Estimate.CostUSD != 4 {
-		t.Fatalf("prices %+v cost %v", a.Prices.OpenRouter, a.Totals.Estimate.CostUSD)
+	if a.Prices.ProvidersDev.DatasetVersion == nil || *a.Prices.ProvidersDev.DatasetVersion != "ds-test" || a.Totals.Estimate.CostUSD != 4 ||
+		a.Totals.Estimate.UnpricedRequests != 1 || a.Prices.OpenRouter.Models != 0 || a.Prices.OpenRouter.FetchedAt != nil || a.Prices.Provimux.Models != 0 {
+		t.Fatalf("prices %+v cost %v", a.Prices, a.Totals.Estimate)
 	}
-	if env.prices.calls.Load() != 0 {
-		t.Fatal("a query asked for a download")
+	for _, m := range a.Models {
+		if m.Model == "claude-opus-5-5" && (m.Price == nil || m.Price.Source != "providers.dev" || m.Price.ID != "anthropic/claude-opus-5-5" || m.Price.Match != "entry") {
+			t.Fatalf("the model's price names its entry: %+v", m.Price)
+		}
 	}
 }
 
@@ -480,7 +494,7 @@ func TestNoPrices(t *testing.T) {
 	env.record(claudeRecord("gpt-6.2-sol", "", 100, 1000, 10, 50))
 	a := env.query(t, "period=today&group=kind")
 	e := a.Totals.Estimate
-	if e.CostUSD != 0 || e.CostWithoutCacheUSD != 0 || e.SavedByCachingUSD != 0 || e.UnpricedRequests != 2 || a.Prices.OpenRouter.FetchedAt != nil || a.Prices.OpenRouter.Models != 0 {
+	if e.CostUSD != 0 || e.CostWithoutCacheUSD != 0 || e.SavedByCachingUSD != 0 || e.UnpricedRequests != 2 || a.Prices.ProvidersDev.DatasetVersion != nil {
 		t.Fatalf("no prices: %+v %+v", e, a.Prices)
 	}
 }
@@ -604,7 +618,7 @@ func TestAQueryBeforeTheFirstRoundShowsTheStoredIDs(t *testing.T) {
 func TestConcurrentWithQueries(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
-	env.prices.set(map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 4, Output: 20}}, testNow)
+	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	var wg sync.WaitGroup
 	const workers, each = 8, 200
 	for w := 0; w < workers; w++ {

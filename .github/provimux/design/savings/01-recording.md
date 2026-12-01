@@ -111,7 +111,7 @@ Twelve increments per record would be about 100 ms of disk per request on the us
 |---|---|---|
 | `provimux:savings:v1:day:<YYYY-MM-DD>` | the day's totals, JSON, `schemas/day.schema.json` | while the day changes, every 10 s at most |
 | `provimux:savings:v1:meta` | `{"v":1,"created_at":"<RFC 3339>","first_day":"<YYYY-MM-DD>","key_secret":"<base64 of 32 random bytes>"}` | once; again only when a day before `first_day` is about to be written, **before** that day |
-| `provimux:savings:v1:prices:openrouter` | the last OpenRouter price list that was downloaded, `02-prices.md` section 2 | when a downloaded list differs from the saved one |
+| `provimux:savings:v1:prices:openrouter` | no longer read or written since 2026-12-01 (prices come from providers.dev, `02-prices.md`); a store that has it keeps it, unused | never |
 
 No key has a TTL (`KVSet` without `EX`/`PX` stores no expiry, `bolt_store.go:296-367`), so the sweeper never removes them. The `v1` in the key is the layout's version; a counter added later goes into the same value (readers ignore what they do not know, absent means 0).
 

@@ -17,14 +17,19 @@
   "prices": {
     "currency": "USD",
     "rates": "base",
+    "providers_dev": {
+      "url": "https://providers.dev",
+      "dataset_version": null,
+      "generated_at": null
+    },
     "openrouter": {
       "url": "https://openrouter.ai/api/v1/models",
       "fetched_at": null,
       "models": 0,
-      "remote": true
+      "remote": false
     },
     "provimux": {
-      "updated": "2026-11-20",
+      "updated": "",
       "models": 0
     }
   },
