@@ -55,9 +55,16 @@ func TestTheSplitIsOnlyAPart(t *testing.T) {
 	withCw5 := base
 	withCw5.Cw5 = 3000
 	a, aw, _ := amounts(base, opusPrice)
-	b, bw, _ := amounts(withCw5, opusPrice)
-	if a != b || aw != bw {
-		t.Fatal("cw5 must change no amount")
+	// 5-minute writes are priced at the 5-minute rate alone: the same as the write price here (Anthropic's), so the
+	// amount is unchanged; with no 5-minute rate they are unpriced.
+	withFive := opusPrice
+	withFive.Cw5m = fptr(5)
+	b, bw, okFive := amounts(withCw5, withFive)
+	if !okFive || a != b || aw != bw {
+		t.Fatal("cw5 at a 5-minute rate equal to the write price must change no amount")
+	}
+	if _, _, priced := amounts(withCw5, opusPrice); priced {
+		t.Fatal("5-minute writes were priced with no 5-minute rate")
 	}
 	with1h := base
 	with1h.Cw1h = 2000

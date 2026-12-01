@@ -15,7 +15,8 @@
         "out": 20.0,
         "cr": 0.2,
         "cw": 5.0,
-        "cw1h": 8.0
+        "cw1h": 8.0,
+        "cw5m": 5.0
       },
       "openai-codex/gpt-6.2-sol": {
         "src": "providers.dev",
@@ -30,7 +31,8 @@
         "out": 10.0,
         "cr": 0.1,
         "cw": 2.5,
-        "cw1h": 4.0
+        "cw1h": 4.0,
+        "cw5m": 2.5
       },
       "anthropic/claude-haiku-5-5": {
         "src": "providers.dev",
@@ -38,7 +40,8 @@
         "out": 0.5,
         "cr": 0.01,
         "cw": 0.125,
-        "cw1h": 0.2
+        "cw1h": 0.2,
+        "cw5m": 0.125
       }
     },
     "rows": [
@@ -141,7 +144,8 @@
         "out": 20.0,
         "cr": 0.2,
         "cw": 5.0,
-        "cw1h": 8.0
+        "cw1h": 8.0,
+        "cw5m": 5.0
       },
       "openai-codex/gpt-6.2-sol": {
         "src": "providers.dev",
@@ -156,7 +160,8 @@
         "out": 10.0,
         "cr": 0.1,
         "cw": 2.5,
-        "cw1h": 4.0
+        "cw1h": 4.0,
+        "cw5m": 2.5
       },
       "anthropic/claude-haiku-5-5": {
         "src": "providers.dev",
@@ -164,7 +169,8 @@
         "out": 0.5,
         "cr": 0.01,
         "cw": 0.125,
-        "cw1h": 0.2
+        "cw1h": 0.2,
+        "cw5m": 0.125
       }
     },
     "rows": [
@@ -268,7 +274,8 @@
         "out": 20.0,
         "cr": 0.2,
         "cw": 5.0,
-        "cw1h": 8.0
+        "cw1h": 8.0,
+        "cw5m": 5.0
       },
       "openai-codex/gpt-6.2-sol": {
         "src": "providers.dev",
@@ -283,7 +290,8 @@
         "out": 10.0,
         "cr": 0.1,
         "cw": 2.5,
-        "cw1h": 4.0
+        "cw1h": 4.0,
+        "cw5m": 2.5
       },
       "anthropic/claude-haiku-5-5": {
         "src": "providers.dev",
@@ -291,7 +299,8 @@
         "out": 0.5,
         "cr": 0.01,
         "cw": 0.125,
-        "cw1h": 0.2
+        "cw1h": 0.2,
+        "cw5m": 0.125
       }
     },
     "rows": [
