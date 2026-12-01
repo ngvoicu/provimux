@@ -179,17 +179,26 @@ type Recording struct {
 	FoldedDays int     `json:"folded_days"`
 }
 
-// Prices says where the prices come from.
+// Prices says where the prices come from: providers.dev, by the entry each row's answers named.
 type Prices struct {
 	Currency string `json:"currency"`
-	// Rates is which rates of a list are applied: "base", each model's standard rate. Higher rates
-	// some models publish above a prompt size (long context) and fast or priority tiers are not applied.
-	Rates      string           `json:"rates"`
+	// Rates is which rates are applied: "base", each entry's price in effect. Higher rates an entry publishes above
+	// a prompt size (long context) and fast or priority tiers are not applied.
+	Rates        string             `json:"rates"`
+	ProvidersDev ProvidersDevSource `json:"providers_dev"`
+	// OpenRouter and Provimux are kept, empty, for a console that still reads them: no price comes from either.
 	OpenRouter OpenRouterSource `json:"openrouter"`
 	Provimux   ProvimuxSource   `json:"provimux"`
 }
 
-// OpenRouterSource is OpenRouter's public list.
+// ProvidersDevSource is the providers.dev dataset whose summaries priced the rows now; nulls when none is held.
+type ProvidersDevSource struct {
+	URL            string  `json:"url"`
+	DatasetVersion *string `json:"dataset_version"`
+	GeneratedAt    *string `json:"generated_at"`
+}
+
+// OpenRouterSource was OpenRouter's public list; deprecated, always empty.
 type OpenRouterSource struct {
 	URL       string  `json:"url"`
 	FetchedAt *string `json:"fetched_at"`
@@ -197,7 +206,7 @@ type OpenRouterSource struct {
 	Remote    bool    `json:"remote"`
 }
 
-// ProvimuxSource is Provimux's own table.
+// ProvimuxSource was Provimux's own table; deprecated, always empty.
 type ProvimuxSource struct {
 	Updated string `json:"updated"`
 	Models  int    `json:"models"`
@@ -334,16 +343,6 @@ func (r *recorder) query(ctx context.Context, req Request) (*Response, error) {
 		return nil, ErrStoreUnavailable
 	}
 
-	// The list as the catalog keeps it now, without asking for a download, and whether it may be
-	// downloaded; never written to r: a query changes nothing.
-	downloaded, downloadedAt, remote := r.downloaded, r.downloadedAt, r.remote
-	if list, fetchedAt, keptRemote := r.opts.openRouterKept(); list != nil || keptRemote != remote {
-		remote = keptRemote
-		if list != nil && (downloaded == nil || fetchedAt.After(downloadedAt)) {
-			downloaded, downloadedAt = list, fetchedAt
-		}
-	}
-
 	state := storeState{secret: r.secret}
 	if store != nil {
 		var errState error
@@ -351,7 +350,7 @@ func (r *recorder) query(ctx context.Context, req Request) (*Response, error) {
 			return nil, ErrStoreUnavailable
 		}
 	}
-	book := bookOf(downloaded, downloadedAt, remote, state.saved, state.savedAt, r.opts.table)
+	book := r.book()
 
 	since := ""
 	for day := range r.deltas {
@@ -422,14 +421,17 @@ func (r *recorder) query(ctx context.Context, req Request) (*Response, error) {
 		answer.Recording.SavedAt = &saved
 	}
 	answer.Prices = Prices{
-		Currency:   "USD",
-		Rates:      ratesBase,
-		OpenRouter: OpenRouterSource{URL: openRouterModelsURL, Models: len(book.openRouter), Remote: book.remote},
-		Provimux:   ProvimuxSource{Updated: book.table.Updated, Models: len(book.table.Models)},
+		Currency:     "USD",
+		Rates:        ratesBase,
+		ProvidersDev: ProvidersDevSource{URL: providersDevURL},
+		OpenRouter:   OpenRouterSource{URL: openRouterModelsURL},
 	}
-	if !book.fetchedAt.IsZero() && book.openRouter != nil {
-		fetched := formatTime(book.fetchedAt)
-		answer.Prices.OpenRouter.FetchedAt = &fetched
+	if version, generated := r.opts.dataset(); version != "" {
+		answer.Prices.ProvidersDev.DatasetVersion = &version
+		if !generated.IsZero() {
+			at := formatTime(generated)
+			answer.Prices.ProvidersDev.GeneratedAt = &at
+		}
 	}
 	return answer, nil
 }
@@ -594,12 +596,14 @@ func build(req Request, days []queryDay, book *priceBook) *Response {
 				p, valued = dayPrice, true
 				ref = priceRef{ID: r.pm, Source: dayPrice.Src, Match: r.pmm}
 			} else if !k.folded() {
-				ref, p, valued = book.resolvePrice(k.p, k.m)
+				ref, p, valued = book.resolvePrice(k.e)
 				recent = valued
 			}
 			var cost, without float64
 			if valued {
-				cost, without = amounts(r.n, p)
+				if cost, without, valued = amounts(r.n, p); !valued {
+					recent = false // a bucket the entry publishes no rate for: the row is unpriced
+				}
 			}
 			totals.add(r.n, valued, recent, cost, without)
 			for i, by := range req.Groups {
