@@ -43,9 +43,10 @@ brew services start provimux
 curl -fsS http://127.0.0.1:8317/v1/models -H "Authorization: Bearer <your client key>"
 ```
 
-The console is at `http://127.0.0.1:8317/management.html` (on the same machine; from another machine, use the
-server's address, see [For a team](#for-a-team)); sign in with your management key. Step by step, Docker, release
-archives and building from source: [Install](#install).
+The console is at `http://127.0.0.1:8317/management.html`; sign in with your management key. By default it signs in
+only on the server itself: from another machine the page opens but the sign-in is refused, until you set
+`management.allow-remote: true` ([For a team](#for-a-team)). Step by step, Docker, release archives and building
+from source: [Install](#install).
 
 ## What Provimux adds
 
@@ -128,7 +129,7 @@ archives and building from source: [Install](#install).
 - **[Works with Pi](#works-with-pi)**, through two extensions that show which key answered.
 
 
-![A diagram headed "Your subscriptions and API keys behind one endpoint, open to everyone you choose". On the left, "Your tools, and your team's": Pi, Codex CLI, Claude Code, and any OpenAI-, Claude- or Gemini-format client. They point at the middle box, Provimux at http://&lt;your-server&gt;:8317, which lists: which account serves each model, and which one answered; each login's own model list; OpenRouter caching, sessions and limits; the right context and output limits. Provimux points at "Your accounts" on the right: Claude subscription (oauth), Claude API key (apikey), Codex subscription (oauth), and OpenRouter key (apikey, openrouter.ai).](provimux/media/overview.png)
+![A diagram headed "Your API keys behind one self-hosted endpoint, a client key per person. For a team, credentials billed to the company; a subscription login only as its provider's terms allow." On the left, "Your tools, and your team's": Pi, Codex CLI, Claude Code, and any OpenAI-, Claude- or Gemini-format client. They point at the middle box, Provimux at http://&lt;your-server&gt;:8317, which lists: which account serves each model, and which one answered; each login's own model list; OpenRouter caching, sessions and limits; the right context and output limits. Provimux points at "Your accounts" on the right: Claude subscription (oauth), Claude API key (apikey), Codex subscription (oauth), and OpenRouter key (apikey, openrouter.ai).](provimux/media/overview.png)
 
 Then: [Install](#install) · [For a team](#for-a-team) · [The console](#the-console-provimux-ui) ·
 [Versions and releases](#versions-and-releases) · [Features in detail](#features-in-detail) ·
@@ -155,7 +156,7 @@ The config is `$(brew --prefix)/etc/provimux.conf`, created from `config.example
 you alone, and never overwritten. Before the first start, set two things in it:
 
 1. **The management key**, `management.secret-key`: a secret you choose. You sign in to the console with it; while it
-   is empty, the management API and the console are off.
+   is empty, the management API is off and the console cannot sign in.
 2. **At least one client key**, under `access.api-keys`: the key your tools send. The file ships with none, and while
    the list is empty every request to the API is refused (401). `openssl rand -hex 24` makes one. A config from an
    earlier install may still hold the template's three placeholder keys, `your-api-key-1` to `your-api-key-3`:
@@ -181,6 +182,12 @@ accounts](#your-accounts)). `curl` printing an error 401 means the key is not in
 placeholder key is still there. Then open the console on the same machine, `http://127.0.0.1:8317/management.html`,
 and sign in with your management key.
 
+**The console is local by default.** Until `management.allow-remote` is `true`, the management API answers only
+requests from the server itself: from another machine, `http://<your-server>:8317/management.html` opens, but the
+sign-in is refused ("remote management disabled"). To manage the server from elsewhere, set
+`management.allow-remote: true` in the config (it applies when the file is saved) and sign in with the same
+management key, over HTTPS outside a network you trust ([For a team](#for-a-team)).
+
 **The config is yours alone.** It holds your provider keys, your client keys and the management key. Homebrew
 creates it readable by its owner only (mode 0600), and Provimux keeps it so: at every start and every save it sets
 the file back to 0600, with a line in the log when it changed it (and an error that says how to fix it when it
@@ -197,18 +204,44 @@ archive, the same command on your `config.yaml` (`chmod 600 config.yaml`) does i
 
 ### Docker
 
-linux/amd64 and linux/arm64:
+linux/amd64 and linux/arm64, `ghcr.io/ngvoicu/provimux`. The image holds only the template,
+`/CLIProxyAPI/config.example.yaml`; it needs a `config.yaml` from you, so make one first, in a folder of its own:
 
 ```bash
-docker run -d --name provimux -p 8317:8317 \
+mkdir provimux && cd provimux
+docker run --rm --entrypoint cat ghcr.io/ngvoicu/provimux:latest /CLIProxyAPI/config.example.yaml > config.yaml
+chmod 600 config.yaml
+mkdir auths
+```
+
+In `config.yaml`, set the management key (`management.secret-key`) and at least one client key of your own under
+`access.api-keys`, as for [Homebrew](#homebrew). Then start it and check that it accepts your client key:
+
+```bash
+docker run -d --name provimux -p 127.0.0.1:8317:8317 \
   -v "$PWD/config.yaml:/CLIProxyAPI/config.yaml" \
   -v "$PWD/auths:/root/.cli-proxy-api" \
   ghcr.io/ngvoicu/provimux:latest
+curl -fsS http://127.0.0.1:8317/v1/models -H "Authorization: Bearer <your client key>"
 ```
+
+Create `config.yaml` before the first `docker run`: when the file is missing, Docker mounts an empty folder in its
+place and Provimux stops at start. `-p 127.0.0.1:8317:8317` publishes the port to this machine only; for other
+machines, use `-p 8317:8317`.
+
+**The console in a container.** Requests from the host reach the container through Docker's network, so Provimux
+counts them as remote: until `management.allow-remote: true`, the console's sign-in is refused ("remote management
+disabled"), in the host's own browser too. Set it in `config.yaml` to use the console, with a long management key.
 
 The image is built as CLIProxyAPI's is and uses its paths: the config at `/CLIProxyAPI/config.yaml`, the auth folder
 at `/root/.cli-proxy-api`, logs in `/CLIProxyAPI/logs` and plugins in `/CLIProxyAPI/plugins`. Each release is also
-tagged with its version (`ghcr.io/ngvoicu/provimux:8.0.79-pmx.1`).
+tagged with its version (`ghcr.io/ngvoicu/provimux:8.1.8-pmx.2`).
+
+**Compose.** The repository's `docker-compose.yml` runs the same image (`ghcr.io/ngvoicu/provimux:latest`, or
+`CLI_PROXY_IMAGE` when set) with the same mounts, so make `config.yaml` and `auths` as above, beside it, then run
+`docker compose up -d`. It also publishes the callback ports of the subscription logins, and gives a stop 40
+seconds (`stop_grace_period`). `docker compose build` builds the image from this repository
+(`.github/provimux/Dockerfile`).
 
 The image's default `TZ` is upstream's `Asia/Shanghai`, and [Savings](#savings-cost-estimates-by-model-and-client-key-and-what-prompt-caching-was-worth)
 keeps its totals per day of that zone: set `TZ` (e.g. `-e TZ=Europe/Bucharest`) before the first run, since days
@@ -231,9 +264,35 @@ Download the archive for your system from [Releases](https://github.com/ngvoicu/
 | FreeBSD, x64 | `provimux_<version>_freebsd_amd64.tar.gz` | `provimux` |
 | FreeBSD, Arm, no plugins | `provimux_<version>_freebsd_aarch64_no-plugin.tar.gz` | `provimux` |
 
-`<version>` is the Provimux version, for example `8.0.79-pmx.1`; `checksums.txt` in each release lists the SHA-256 of
+`<version>` is the Provimux version, for example `8.1.8-pmx.2`; `checksums.txt` in each release lists the SHA-256 of
 every archive. The default Linux builds need glibc 2.17 or newer; the Linux `_no-plugin` builds also run on musl-based
 or older systems such as OpenWrt. `_no-plugin` builds do not support plugins.
+
+An archive holds the binary, `config.example.yaml`, the READMEs and the license, and no `config.yaml`: Provimux
+stops at start without one. On macOS or Linux, for example the Apple silicon build:
+
+```bash
+mkdir provimux && cd provimux
+curl -fLO https://github.com/ngvoicu/provimux/releases/download/v<version>/provimux_<version>_darwin_aarch64.tar.gz
+tar -xzf provimux_<version>_darwin_aarch64.tar.gz
+cp config.example.yaml config.yaml
+chmod 600 config.yaml
+```
+
+In `config.yaml`, set the management key (`management.secret-key`) and at least one client key of your own under
+`access.api-keys`, as for [Homebrew](#homebrew). Then start it, and in a second terminal check that it accepts your
+client key:
+
+```bash
+./provimux --config config.yaml
+curl -fsS http://127.0.0.1:8317/v1/models -H "Authorization: Bearer <your client key>"
+```
+
+`{"data":[],"object":"list"}` means it works; Ctrl+C stops it. On Windows the same steps use `provimux.exe` and
+`copy config.example.yaml config.yaml`. The binaries are not notarized: on macOS, an archive downloaded with a browser
+is quarantined and Gatekeeper refuses the binary; `curl` as above does not quarantine it (or run
+`xattr -d com.apple.quarantine provimux`). To run it as a service, use your system's service manager, or
+[Homebrew](#homebrew), whose service does it for you.
 
 ### From source
 
@@ -360,7 +419,8 @@ Logins: see [Subscription logins](#subscription-logins).
 
 ## For a team
 
-Your API keys behind one endpoint, open to everyone you choose. Run Provimux on a server the team can
+Your API keys behind one self-hosted endpoint, a client key per person. For a team, credentials billed to the
+company; a subscription login only as its provider's terms allow. Run Provimux on a server the team can
 reach, with [Homebrew](#homebrew), a [release archive](#release-archives) or the [Docker image](#docker) each release
 publishes (`ghcr.io/ngvoicu/provimux`), and point everyone's tools at `http://<your-server>:8317`. It listens on every
 interface by default (`server.host: ""`), and says so in the log at start; `server.host: "127.0.0.1"` keeps it to the
@@ -410,8 +470,9 @@ The curl examples below use `$PROVIMUX` for the server's address (`http://127.0.
 ## The console: provimux-ui
 
 Provimux's web console is [provimux-ui](https://github.com/ngvoicu/provimux-ui), the CLI Proxy API Management Center
-in the providers.dev look, with Provimux's own pages: **Accounts**, every API key (and any login) in one list, whether
-each works now and its priority; **Models**, every model name you can send, with the keys that serve it in the
+in the providers.dev look, with Provimux's own pages: **Accounts**, every API key (and any login) in one list, with
+its state and its priority (Working means the key is on and Provimux has recorded no cooldown or refusal for it,
+not that a call to it succeeded: a key nobody has used yet shows Working); **Models**, every model name you can send, with the keys that serve it in the
 order Provimux tries them, the cooldowns it recorded and where each list comes from, your own names, and the switch
 [Serve only my names](#serve-only-my-names); and **Savings**, cost estimates by provider, model and client key, and
 what prompt caching was worth. The original's pages stay one click away, under Advanced settings.
@@ -424,10 +485,13 @@ page.
 </picture>
 
 Nothing to install: Provimux downloads the latest provimux-ui release by itself, at startup and every 3 hours, and
-installs it only when it matches the release's `checksums.txt`. A config that still names the original console
-(`management.panel-github-repository`) gets provimux-ui too. Open `http://127.0.0.1:8317/management.html` (on the
-same machine; from another machine, use the server's address once [the console is open to it](#for-a-team)) and sign in
-with your management key (`management.secret-key` in your config; while it is empty, the management API is off). To keep a
+installs the file only when its size and SHA-256 match what GitHub's release API lists for it; with no SHA-256 there,
+it installs nothing. Only when no console is installed yet and GitHub's API cannot be reached does it take the file
+from the release's download address instead, checked against the release's `checksums.txt`. A config that still
+names the original console (`management.panel-github-repository`) gets provimux-ui too. Open
+`http://127.0.0.1:8317/management.html` on the server itself and sign in with your management key
+(`management.secret-key` in your config; while it is empty, the management API is off). From another machine the
+page opens, but the sign-in is refused until `management.allow-remote: true` ([For a team](#for-a-team)). To keep a
 console version, turn the updates off with `management.disable-auto-update-panel: true`.
 
 ## Versions and releases
@@ -681,8 +745,8 @@ management key later hides the endpoint (404) but recording continues: the total
   today.
 - Everything under `estimate` is an estimate at base list prices (`prices.rates` says `base`): the higher rates some
   models charge above a prompt size (long context) are not applied, so long prompts are valued below what they cost.
-  The lists are OpenRouter's public list
-  (`https://openrouter.ai/api/v1/models`), and a small table of Provimux's own for models it does not list. The saving
+  The prices are OpenRouter's public list (`https://openrouter.ai/api/v1/models`). Provimux also reads a table of
+  its own for models OpenRouter does not list, but the table it ships is empty, so such a model has no price. The saving
   subtracts the cache-write premium and can be negative; a model without a published cache-read price claims none. A
   model without a price is counted and named, and left out of the amounts. The worth of caching includes
   subscription requests at list price: there caching saves quota, not money, so it is a worth, not money saved; and
@@ -1347,7 +1411,7 @@ dataset dated more than 24 hours ahead of the gateway's clock is refused.
 ## Support
 
 Provimux is free and stays open source (MIT). For companies that run it, providers.dev offers support plans:
-**Community** (free: GitHub issues and discussions, best effort) and **Team**, **Business** and **Priority** (paid),
+**Community** (free: [GitHub issues](https://github.com/ngvoicu/provimux/issues), best effort) and **Team**, **Business** and **Priority** (paid),
 listed with prices and terms at
 [provimux.providers.dev/support](https://provimux.providers.dev/support/). A paid plan buys a private channel and a
 first reply within a stated number of business days: a reply, not a promised fix. Provimux has one
