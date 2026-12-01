@@ -1,16 +1,16 @@
 # @sdk/access SDK Reference
 
-The `github.com/router-for-me/CLIProxyAPI/v6/sdk/access` package centralizes inbound request authentication for the proxy. It offers a lightweight manager that chains credential providers, so servers can reuse the same access control logic inside or outside the CLI runtime.
+The `github.com/router-for-me/CLIProxyAPI/v8/sdk/access` package centralizes inbound request authentication for the proxy. It offers a lightweight manager that chains credential providers, so servers can reuse the same access control logic inside or outside the CLI runtime.
 
 ## Importing
 
 ```go
 import (
-    sdkaccess "github.com/router-for-me/CLIProxyAPI/v6/sdk/access"
+    sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 )
 ```
 
-Add the module with `go get github.com/router-for-me/CLIProxyAPI/v6/sdk/access`.
+Add the module as [sdk-usage.md](sdk-usage.md) shows (the `/v8` path, replaced with Provimux's module to get Provimux).
 
 ## Provider Registry
 
@@ -31,7 +31,7 @@ manager.SetProviders(sdkaccess.RegisteredProviders())
 * `SetProviders` replaces the provider slice using a defensive copy.
 * `Providers` retrieves a snapshot that can be iterated safely from other goroutines.
 
-If the manager itself is `nil` or no providers are configured, the call returns `nil, nil`, allowing callers to treat access control as disabled.
+If the manager itself is `nil` or holds no providers, `Authenticate` returns `nil, nil`, and the server lets the request through. In Provimux the built-in `config-api-key` provider stays registered when `access.api-keys` is empty, with no keys, so every request is refused; only `access.allow-unauthenticated: true` on a loopback listener leaves it out.
 
 ## Authenticating Requests
 
@@ -57,16 +57,17 @@ Each `Result` includes the provider identifier, the resolved principal, and opti
 
 The proxy includes one built-in access provider:
 
-- `config-api-key`: Validates API keys declared under top-level `api-keys`.
+- `config-api-key`: Validates the client keys declared under `access.api-keys`.
   - Credential sources: `Authorization: Bearer`, `X-Goog-Api-Key`, `X-Api-Key`, `?key=`, `?auth_token=`
   - Metadata: `Result.Metadata["source"]` is set to the matched source label.
 
 In the CLI server and `sdk/cliproxy`, this provider is registered automatically based on the loaded configuration.
 
 ```yaml
-api-keys:
-  - sk-test-123
-  - sk-prod-456
+access:
+  api-keys:
+    - sk-test-123
+    - sk-prod-456
 ```
 
 ## Loading Providers from External Go Modules
@@ -76,7 +77,7 @@ To consume a provider shipped in another Go module, import it for its registrati
 ```go
 import (
     _ "github.com/acme/xplatform/sdk/access/providers/partner" // registers partner-token
-    sdkaccess "github.com/router-for-me/CLIProxyAPI/v6/sdk/access"
+    sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 )
 ```
 
@@ -129,10 +130,13 @@ Errors propagate immediately to the caller unless they are classified as `not_ha
 `sdk/cliproxy` wires `@sdk/access` automatically when you build a CLI service via `cliproxy.NewBuilder`. Supplying a manager lets you reuse the same instance in your host process:
 
 ```go
-coreCfg, _ := config.LoadConfig("config.yaml")
+coreCfg, err := config.LoadConfig("config.yaml") // config is sdk/config
+if err != nil {
+    panic(err)
+}
 accessManager := sdkaccess.NewManager()
 
-svc, _ := cliproxy.NewBuilder().
+svc, err := cliproxy.NewBuilder().
   WithConfig(coreCfg).
   WithConfigPath("config.yaml").
   WithRequestAccessManager(accessManager).
@@ -143,12 +147,4 @@ Register any custom providers (typically via blank imports) before calling `Buil
 
 ### Hot reloading
 
-When configuration changes, refresh any config-backed providers and then reset the manager's provider chain:
-
-```go
-// configaccess is github.com/router-for-me/CLIProxyAPI/v6/internal/access/config_access
-configaccess.Register(&newCfg.SDKConfig)
-accessManager.SetProviders(sdkaccess.RegisteredProviders())
-```
-
-This mirrors the behaviour in `internal/access.ApplyAccessProviders`, enabling runtime updates without restarting the process.
+Nothing to call. When `config.yaml` changes, the service registers the built-in `config-api-key` provider again with the new keys and sets the providers of the manager you passed with `WithRequestAccessManager` from the registry itself. A provider of your own that depends on configuration registers itself again with `sdkaccess.RegisterProvider` (for example from `cliproxy.Hooks.OnConfigApplied`), then calls `accessManager.SetProviders(sdkaccess.RegisteredProviders())`.
