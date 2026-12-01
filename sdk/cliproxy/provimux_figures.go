@@ -184,7 +184,7 @@ func (s *Service) provimuxFiguresFailed(err error, held *modellists.FiguresDocum
 	case errors.Is(err, modellists.ErrOlder):
 		text += ", older than the held document"
 	case errors.Is(err, modellists.ErrNoEntries):
-		text += ", no entry could be read"
+		text += ", no entry could be held"
 	case errors.Is(err, modellists.ErrAhead):
 		text += ", generated more than 24 hours ahead of this gateway's clock"
 	}
