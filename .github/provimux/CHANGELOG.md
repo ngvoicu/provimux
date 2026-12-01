@@ -5,6 +5,33 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## Unreleased
+
+**Provimux names providers.dev entries and passes no values (contract 2); contract 1 of the figures is frozen.**
+
+- **`GET /v1/models?include=entries` (contract 2).** Each account row gains `expected`, the entry Provimux expects
+  for the model on that account where its routing leaves no doubt (`null` otherwise), and `adds`, what it adds to a
+  request (`{"cache.retention": "1h"}` on a Claude login); the answer says `"contract": 2`. It passes no price,
+  lifetime or limit: a tool reads them from providers.dev by the entries named. The console's routes
+  (`/v8/management/provimux/model-routes`) carry the same two keys.
+- **Contract 1 is frozen.** `include=figures` and `/v8/management/provimux/figures` answer exactly as before in the
+  release that brings contract 2 and in the two releases after it, then go. Their billing kinds, cache prices worked out from
+  rules, `other_rates` and `rely_on_s` are no longer used anywhere else in Provimux.
+- **Every provider the request map can name is fetched.** The entries and listings of `deepseek`, `moonshotai`,
+  `mistral`, `groq`, `cerebras`, `fireworks-ai` and `togetherai` join the twelve, and each summary is held exactly
+  as providers.dev gave it. The disk copy (`model-lists/figures.json`) has a new schema; the old file is replaced at
+  the next fetch.
+- **Model lists tell only published limits.** The Claude-format list gives `max_input_tokens` and `max_tokens` of the
+  entries a model's routes name, and `null` where there is none, in place of the bundled catalog's values or 200,000
+  and 64,000. The Gemini-format list and the Codex client catalog do the same for their window, output limit and
+  (Gemini) kinds of input. providers.dev's listings no longer fill the catalog's or a learned model's fields, and no
+  Kimi plan is inferred. Which models a login offers, and what is sent upstream, are unchanged.
+- **A Devin effort variant's entry comes from providers.dev's Devin listing** (its row's id, alias or variant), not
+  from the bundled catalog.
+- **Savings prices each row by the entry its answers named,** at the price providers.dev publishes for it. OpenRouter's
+  list is no longer downloaded, ids are no longer rewritten to find a price, and no rate stands in for a missing one:
+  such a row is unpriced. Days recorded before keep their counts; their OpenRouter prices are no longer used.
+
 ## v8.1.8-pmx.3 (2026-12-01)
 
 In plain words:
