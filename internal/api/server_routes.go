@@ -1173,13 +1173,13 @@ func formatHomeClaudeModel(entry homeModelEntry) map[string]any {
 	if displayName == "" {
 		displayName = entry.id
 	}
-	maxInput := entry.contextLength
-	if maxInput <= 0 {
-		maxInput = registry.DefaultClaudeMaxInputTokens
+	// Provimux: a limit Home does not state is null, never a default (200,000 and 64,000 before).
+	var maxInput, maxOutput any
+	if entry.contextLength > 0 {
+		maxInput = entry.contextLength
 	}
-	maxOutput := entry.maxCompletionTokens
-	if maxOutput <= 0 {
-		maxOutput = registry.DefaultClaudeMaxOutputTokens
+	if entry.maxCompletionTokens > 0 {
+		maxOutput = entry.maxCompletionTokens
 	}
 	model := map[string]any{
 		"id":               entry.id,

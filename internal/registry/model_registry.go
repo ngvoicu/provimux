@@ -22,11 +22,6 @@ import (
 // OpenAIImageModelType marks models that are callable through OpenAI-compatible image endpoints.
 const OpenAIImageModelType = "openai-image"
 
-const (
-	DefaultClaudeMaxInputTokens  = 200000
-	DefaultClaudeMaxOutputTokens = 64000
-)
-
 // NativeCapabilities contains tri-state native capability metadata from the catalog.
 type NativeCapabilities struct {
 	// WebSearch reports explicit per-model support for native web search.
@@ -2218,18 +2213,15 @@ func (r *ModelRegistry) convertModelToMap(model *ModelInfo, handlerType string) 
 		} else {
 			result["display_name"] = model.ID
 		}
-		// A limit left out because routes sharing the model disagree stays unknown (null): a default
-		// could exceed one of the routes.
+		// Provimux: a limit not known is null, never a default (200,000 and 64,000 before). A limit left out
+		// because routes sharing the model disagree stays unknown too. The Claude models list replaces both with
+		// the limits of the entries the model's routes name (sdk/api/handlers, ProvimuxModelValues).
 		var maxInput, maxOutput any
-		if !model.ContextLengthUnknown {
-			if maxInput = model.ContextLength; model.ContextLength <= 0 {
-				maxInput = DefaultClaudeMaxInputTokens
-			}
+		if !model.ContextLengthUnknown && model.ContextLength > 0 {
+			maxInput = model.ContextLength
 		}
-		if !model.MaxCompletionTokensUnknown {
-			if maxOutput = model.MaxCompletionTokens; model.MaxCompletionTokens <= 0 {
-				maxOutput = DefaultClaudeMaxOutputTokens
-			}
+		if !model.MaxCompletionTokensUnknown && model.MaxCompletionTokens > 0 {
+			maxOutput = model.MaxCompletionTokens
 		}
 		result["max_input_tokens"] = maxInput
 		result["max_tokens"] = maxOutput

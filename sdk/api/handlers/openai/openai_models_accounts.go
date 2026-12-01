@@ -5,7 +5,9 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // includeAccountsParam is the /v1/models query value that adds, per model, the kinds of credential serving it.
@@ -27,6 +29,12 @@ type modelAccount struct {
 	// Host is the host of an API key's base URL, when it has one: an OpenAI-compatible entry's name is the operator's
 	// choice, so the host is what tells the upstream service. Only the host: no credentials, port, path or query.
 	Host string `json:"host,omitempty"`
+	// Expected and Adds are contract 2's (include=entries; prices-and-cache.md 5.2): the entry the gateway expects
+	// for this model on this account where its routing leaves no doubt (null otherwise), and what it adds to a request
+	// that selects a published value. Present wherever Account is, with include=entries only.
+	Expected *modellists.ExpectedEntry `json:"expected,omitempty"`
+	Adds     *map[string]string        `json:"adds,omitempty"`
+	auth     *coreauth.Auth            // the credential, never sent
 }
 
 // wantsAccounts reports whether the request asked for the accounts of each model (`?include=accounts`).
@@ -61,6 +69,7 @@ func (h *OpenAIAPIHandler) modelAccounts() map[string][]modelAccount {
 		account := modelAccount{Provider: auth.Provider, Kind: auth.AuthKind(), Priority: auth.Priority(), Host: auth.BaseURLHost()}
 		account.Account = auth.ProvimuxAccountMarker() // Provimux: answered-by.md 2
 		account.credential = auth.ID                   // Provimux: whose `answered` the row gives (answered-by.md 4.4)
+		account.auth = auth                            // Provimux: contract 2's expected entry and adds
 		for _, model := range modelRegistry.GetModelsForClient(auth.ID) {
 			if model == nil || model.ID == "" {
 				continue
