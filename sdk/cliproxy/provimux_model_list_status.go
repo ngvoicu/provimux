@@ -203,17 +203,10 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 				vendor = nil
 			}
 			if learned && !allLive {
-				// A model the catalog lacks: the vendor's list, then providers.dev (step P3).
-				provimuxLearnedFieldSources(row.Sources, section, vendor)
+				// A model the catalog lacks: the vendor's list.
+				provimuxLearnedFieldSources(row.Sources, vendor)
 			} else {
-				// The catalog as it states the model, and as providers.dev filled its gaps.
-				catalog, filled := catalogByID[key], catalogByID[key]
-				if catalog != nil {
-					if raw := registry.ProvimuxRawCatalogModel(section, catalog.ID); raw != nil {
-						catalog = raw
-					}
-				}
-				provimuxFieldSources(row.Sources, vendor, catalog, allLive, filled)
+				provimuxFieldSources(row.Sources, vendor, catalogByID[key], allLive)
 			}
 		}
 		state.Models = append(state.Models, row)
@@ -238,7 +231,7 @@ func provimuxFirstPositive(values ...int) int {
 // ("live") only where the catalog leaves the field empty, never for the reasoning levels (the
 // catalog's thinking block is kept whole); for a learned model, the vendor's. With allLive every
 // stated value is the account's (Copilot resolves each model from the account's answer).
-func provimuxFieldSources(out map[string]string, vendor, catalog *ModelInfo, allLive bool, filled *ModelInfo) {
+func provimuxFieldSources(out map[string]string, vendor, catalog *ModelInfo, allLive bool) {
 	states := func(model *ModelInfo, field string) bool {
 		if model == nil {
 			return false
@@ -268,9 +261,7 @@ func provimuxFieldSources(out map[string]string, vendor, catalog *ModelInfo, all
 		case states(catalog, field):
 			out[field] = "built-in"
 		case catalog != nil && field != "reasoning_levels" && states(vendor, field):
-			out[field] = "live" // the vendor fills what the catalog leaves empty, before providers.dev
-		case catalog != nil && field != "reasoning_levels" && states(filled, field):
-			out[field] = "published" // providers.dev fills a gap both leave
+			out[field] = "live" // the vendor fills what the catalog leaves empty
 		case catalog != nil && field == "reasoning_levels":
 			// the catalog's thinking block is kept whole: no levels from the vendor
 		case states(vendor, field):

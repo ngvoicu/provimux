@@ -42,8 +42,8 @@ func figuresEnvelope(t *testing.T, version, generated string, entries []json.Raw
 	return body
 }
 
-// A document of which no entry can be read never replaces a held one, and is no document to hold: every entry
-// unreadable, or a dataset of 0 entries, is refused as invalid_response (ErrNoEntries), held or not.
+// A document of which no entry can be held never replaces a held one, and is no document to hold: every summary
+// without its ref, or a dataset of 0 entries, is refused as invalid_response (ErrNoEntries), held or not.
 func TestFiguresDocumentWithoutAReadableEntryIsRefused(t *testing.T) {
 	fixture, _ := loadFiguresFixture(t)
 	entries := figuresVolume(t, 450)
@@ -54,10 +54,10 @@ func TestFiguresDocumentWithoutAReadableEntryIsRefused(t *testing.T) {
 	held := seed.Document
 	unreadable := make([]json.RawMessage, len(entries))
 	for i, raw := range entries {
-		// providers.dev renames one field every summary has.
+		// providers.dev renames the field every summary names itself by.
 		unreadable[i] = pdentries.Edit(raw, func(entry map[string]any) {
-			entry["cache_lifetimes"] = entry["cache_lifetime"]
-			delete(entry, "cache_lifetime")
+			entry["reference"] = entry["ref"]
+			delete(entry, "ref")
 		})
 	}
 	for name, set := range map[string][]json.RawMessage{"every entry unreadable": unreadable, "total 0": {}} {
@@ -253,7 +253,7 @@ func TestFiguresValuesOnlyABrokenSummaryCarriesAreLeftOut(t *testing.T) {
 		if base.Cache.Short.Safe.Basis != BasisMeasured {
 			t.Fatalf("premise: the short profile's safe value is not measured: %+v", base.Cache.Short.Safe)
 		}
-		entry := read(pdentries.Edit(perUse, func(m map[string]any) {
+		raw := pdentries.Edit(perUse, func(m map[string]any) {
 			lifetime := m["cache_lifetime"].(map[string]any)
 			for _, client := range []string{"", "provimux-test-client"} {
 				// date-safe: a measurement's day inside a summary; nothing compares it with today.
@@ -261,7 +261,8 @@ func TestFiguresValuesOnlyABrokenSummaryCarriesAreLeftOut(t *testing.T) {
 					"date": "2026-11-20", "lifetime_s": 300, "client": client, "client_label": nil, "client_kind": nil,
 					"parameter": nil, "value": nil, "checks": 3, "hits": 3, "first_miss_s": nil, "chosen": true})
 			}
-		}))
+		})
+		entry := read(raw)
 		want := append([]FiguresClient{}, base.Cache.Short.Safe.MeasuredWith...)
 		want = append(want, FiguresClient{Client: "provimux-test-client"})
 		got := entry.Cache.Short.Safe.MeasuredWith
@@ -276,8 +277,8 @@ func TestFiguresValuesOnlyABrokenSummaryCarriesAreLeftOut(t *testing.T) {
 		dir := t.TempDir()
 		doc := &FiguresDocument{Schema: FiguresSchema, Providers: strings.Join(FigureProviders(), ","), DatasetVersion: "ds-provimux-test",
 			GeneratedAt: time.Unix(0, 0).UTC(), FetchedAt: time.Unix(0, 0).UTC(), Total: 1,
-			Pages:   []FiguresPage{{Offset: 0, ETag: `W/"provimux-test"`, Count: 1, Refs: []string{EntryRef(entry.Provider, entry.Model)}}},
-			Entries: map[string]Figures{EntryRef(entry.Provider, entry.Model): entry}}
+			Pages:     []FiguresPage{{Offset: 0, ETag: `W/"provimux-test"`, Count: 1, Refs: []string{EntryRef(entry.Provider, entry.Model)}}},
+			Summaries: map[string]json.RawMessage{EntryRef(entry.Provider, entry.Model): raw}}
 		if err := NewStore(dir).WriteFigures(doc); err != nil {
 			t.Fatal(err)
 		}

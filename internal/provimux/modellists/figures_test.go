@@ -113,8 +113,9 @@ func ptrText(v *int) string {
 
 // The request is the same for every user: the fixed set, a page of 200, an offset, and nothing else.
 func TestFiguresRequestIsTheSameForEveryUser(t *testing.T) {
-	want := []string{"anthropic", "antigravity", "claude-subscription", "devin", "github-copilot", "google", "google-vertex",
-		"meta-subscription", "openai", "openai-codex", "openrouter", "xai"}
+	want := []string{"anthropic", "antigravity", "cerebras", "claude-subscription", "deepseek", "devin", "fireworks-ai",
+		"github-copilot", "google", "google-vertex", "groq", "meta-subscription", "mistral", "moonshotai", "openai",
+		"openai-codex", "openrouter", "togetherai", "xai"}
 	if got := FigureProviders(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("fixed set = %v", got)
 	}
@@ -377,20 +378,35 @@ func TestFiguresUnreadableEntryLeftOutAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed.count != len(entries) || len(parsed.entries) != len(entries)-len(bad) {
-		t.Fatalf("count %d kept %d of %d", parsed.count, len(parsed.entries), len(entries))
+	// A summary is held as providers.dev gave it when it names its own provider and model, of a provider asked for:
+	// the price that is not a number and the summary without cache_lifetime are held; contract 1 cannot read them.
+	notHeld := 3 // the ref that is not provider/model, the provider not asked for, the string
+	if parsed.count != len(entries) || len(parsed.summaries) != len(entries)-notHeld {
+		t.Fatalf("count %d kept %d of %d", parsed.count, len(parsed.summaries), len(entries))
 	}
-	for _, entry := range parsed.entries {
-		if skip[EntryRef(entry.Provider, entry.Model)] || entry.Provider == "kimi-for-coding" {
-			t.Fatalf("an entry that cannot be read was kept: %s", EntryRef(entry.Provider, entry.Model))
+	for _, held := range parsed.summaries {
+		if held.ref == "devin/kimi-k3" || strings.HasPrefix(held.ref, "kimi-for-coding/") {
+			t.Fatalf("a summary that does not name itself was held: %s", held.ref)
+		}
+		if raw := byRef[held.ref]; raw != nil && !skip[held.ref] && string(raw) != string(held.raw) {
+			t.Fatalf("%s is not held byte for byte as received", held.ref)
 		}
 	}
 	// Through a fetch: the page is accepted, the count of what was left out is kept. The stand-in, as the real
-	// API, never sends the entry of another provider or one without a provider: three are left out.
+	// API, never sends the entry of another provider or one without a provider. Contract 1 reads all but the five.
 	server := newFiguresStandIn(t, entries, fixture.Version, fixture.Generated)
 	result, err := fetchFiguresFrom(server, nil)
-	if err != nil || len(result.Document.Entries) != len(entries)-len(bad) || result.Document.Unread != 3 || result.Document.Total != len(entries)-2 {
+	if err != nil || len(result.Document.Entries) != len(entries)-len(bad) || len(result.Document.Summaries) != len(entries)-notHeld ||
+		result.Document.Unread != 1 || result.Document.Total != len(entries)-2 {
 		t.Fatalf("fetch: %+v %v", result.Document, err)
+	}
+	for _, ref := range []string{"openai-codex/gpt-6.2-sol", "devin/glm-5-3"} {
+		if _, held := result.Document.Summaries[ref]; !held {
+			t.Fatalf("%s: a summary contract 1 cannot read is still held as received", ref)
+		}
+		if _, read := result.Document.Entries[ref]; read {
+			t.Fatalf("%s: contract 1 read a summary it cannot read", ref)
+		}
 	}
 }
 
@@ -692,7 +708,7 @@ func TestFiguresDiskCopy(t *testing.T) {
 		"foreign: another program's JSON": []byte(`{"hello":"world"}`),
 		"another schema":                  edited(func(doc map[string]any) { doc["schema"] = FiguresSchema + 1 }),
 		"an entry under another key": edited(func(doc map[string]any) {
-			for _, entry := range doc["entries"].(map[string]any) {
+			for _, entry := range doc["summaries"].(map[string]any) {
 				entry.(map[string]any)["model"] = "another"
 				break
 			}
