@@ -78,7 +78,11 @@ func keyRowsOf[T modelEntry](rows []T) []modelEntry {
 // resolveKeyModelList finds the config entry of a key whose list this design covers: every
 // openai-compatibility key, and every built-in key that has rows. ok is false for logins, for a
 // built-in key without rows (it keeps the catalog, or a Gemini key on Google's host its live list)
-// and for a key no config entry matches.
+// and for a key no config entry matches. info.kind is "openai-compatibility", "claude-key",
+// "codex-key", "xai-key", "meta-key" or "gemini-key" (a Gemini key on Google's host keeps the login
+// kind "gemini"); kinds never equal a login type, since only login types feed learned models. A
+// kind of "" comes with the reason the key is not asked in info.notAsked ("fixed", "live_lists_off",
+// "no_list_endpoint").
 func resolveKeyModelList(cfg *config.Config, auth *coreauth.Auth) (keyModelListInfo, bool) {
 	if cfg == nil || auth == nil {
 		return keyModelListInfo{}, false
@@ -188,19 +192,6 @@ func keyCompatEntry(cfg *config.Config, auth *coreauth.Auth, compatName string) 
 		}
 	}
 	return nil
-}
-
-// keyModelListKind is the list kind of a config API key, or "" with the reason it is not asked
-// ("fixed", "live_lists_off", "no_list_endpoint"). Kinds: "openai-compatibility", "claude-key",
-// "codex-key", "xai-key", "meta-key", "gemini-key". A Gemini key on Google's host keeps the
-// login kind "gemini". Kinds never equal a login type: only login types feed learned models.
-// A login, or a built-in key without rows, gives "", "".
-func keyModelListKind(cfg *config.Config, auth *coreauth.Auth) (kind, notAsked string) {
-	info, ok := resolveKeyModelList(cfg, auth)
-	if !ok {
-		return "", ""
-	}
-	return info.kind, info.notAsked
 }
 
 // liveModelListKindFor is the list the fetcher keeps for an auth: a login's type, a key's list kind,
