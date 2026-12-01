@@ -23,13 +23,20 @@ func TestProvimuxAnsweredDays(t *testing.T) {
 		}
 		return nil
 	})
-	if got := provimuxAnsweredDays("k.client", "cred", "", "m"); got != nil {
+	days := func(client, credential, marker, model string) *[]modelAnswered {
+		contract1, contract2 := provimuxAnsweredDays(client, credential, marker, model)
+		if (contract1 == nil) != (contract2 == nil) || (contract1 != nil && len(*contract1) != len(*contract2)) {
+			t.Fatalf("the two contracts' lists differ where no Devin id is: %v %v", contract1, contract2)
+		}
+		return contract1
+	}
+	if got := days("k.client", "cred", "", "m"); got != nil {
 		t.Fatalf("without a marker: %v", got)
 	}
-	if got := provimuxAnsweredDays("k.other", "cred", "a.aaaaaaaaaaaaaaaaaaaa", "m"); got == nil || len(*got) != 0 {
+	if got := days("k.other", "cred", "a.aaaaaaaaaaaaaaaaaaaa", "m"); got == nil || len(*got) != 0 {
 		t.Fatalf("nothing recorded: %v", got)
 	}
-	got := provimuxAnsweredDays("k.client", "cred", "a.aaaaaaaaaaaaaaaaaaaa", "m")
+	got := days("k.client", "cred", "a.aaaaaaaaaaaaaaaaaaaa", "m")
 	if got == nil || len(*got) != 2 || (*got)[0].Entry == nil || *(*got)[0].Entry != "p/one" || (*got)[0].On != "2030-01-02" || (*got)[1].Entry != nil { // date-safe: the fixed value above, in UTC
 		t.Fatalf("items: %+v", got)
 	}
