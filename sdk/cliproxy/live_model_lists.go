@@ -428,7 +428,7 @@ func (s *Service) openLiveModelListCache() {
 }
 
 // filterByLiveModelList keeps the catalog models the list names, with the catalog's values (only
-// empty fields filled from the vendor, fillLiveModel), and appends the listed models the catalog lacks.
+// empty fields filled from the vendor, fillLiveModelOver), and appends the listed models the catalog lacks.
 func filterByLiveModelList(provider string, models []*ModelInfo, list liveModelList) []*ModelInfo {
 	keep := liveModelListBuiltins(provider)
 	described := make(map[string]*ModelInfo, len(list.extra))
@@ -492,20 +492,17 @@ func cloneLiveModel(model *ModelInfo) *ModelInfo {
 	return &clone
 }
 
-// fillLiveModel returns the catalog model with the fields the catalog leaves empty filled from the
+// fillLiveModelOver returns the catalog model with the fields the catalog leaves empty filled from the
 // vendor's description (model-lists.md 13.1). For a model the catalog has, the vendor's list decides
 // only whether the login offers it: every value the catalog states stays the catalog's, as on
 // 8.1.0-pmx.1. Empty means a zero number (the window and the output limit each as one field: either
 // of their two numbers counts), an empty string or an empty list. The thinking block is the
 // catalog's whole: a catalog model without one is a model whose thinking the router does not
 // handle, and its levels, budgets and flags are read together.
-func fillLiveModel(catalog, live *ModelInfo) *ModelInfo {
-	return fillLiveModelOver(catalog, catalog, live)
-}
-
-// fillLiveModelOver is fillLiveModel for a catalog model whose gaps providers.dev filled (model): the
-// vendor's description fills the fields the catalog itself (raw) leaves empty, and wins there over
-// providers.dev; every other field stays model's. A nil raw is model.
+//
+// model may carry gaps providers.dev filled: the vendor's description fills the fields the catalog
+// itself (raw) leaves empty, and wins there over providers.dev; every other field stays model's. A
+// nil raw is model.
 func fillLiveModelOver(raw, model, live *ModelInfo) *ModelInfo {
 	if raw == nil {
 		raw = model

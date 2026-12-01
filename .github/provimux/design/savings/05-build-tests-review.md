@@ -27,7 +27,7 @@ Repository conventions that apply (provimux `AGENTS.md`): JSON through `github.c
 | `sdk/cliproxy/provimux_savings.go` | yes | `cliproxy` | `provimuxFlushSavings()`: calls `savings.FlushNow()` |
 | `internal/api/server_provimux.go` | the layer's own, **+2 lines** and an import | `api` | the route, and `savings.Start()` |
 | `internal/registry/openrouter_models.go` | **1 line added** | `registry` | `provimuxKeepOpenRouterPrices(data)` at `:198` (the owner's patch file; open question 4) |
-| `sdk/cliproxy/kv_store.go` | **2 lines added** | `cliproxy` | `provimuxFlushSavings()` in `shutdownKVStore`, before `kvstore.ShutdownLocal()` (`:27-33`), and in `applyKVStoreConfig` before a reload changes the store (T-116; kept by T-122, not needed for correctness) |
+| `sdk/cliproxy/kv_store.go` | **2 lines added** | `cliproxy` | `provimuxFlushSavings()` in `shutdownKVStore`, before `kvstore.ShutdownLocal()` (`:27-33`), and in `applyKVStoreConfig` before a reload changes the store (added after the first review; kept after the second, not needed for correctness) |
 
 Imports are free of cycles [ran: `go list -deps`]: `savings` needs `sdk/cliproxy/usage`, `internal/kvstore`, `internal/registry` and `internal/logging`; none of them reaches `internal/api`, `internal/api/handlers/management` or `sdk/cliproxy`, which import `savings`.
 
@@ -235,22 +235,22 @@ All in new `provimux_*_test.go` files or in the new package, so no upstream test
 | concurrent | under `-race`: 8 goroutines of records, rounds and queries together; the totals are exact |
 | `Start` twice | one plugin, one saver |
 
-### `internal/provimux/savings/deltas_test.go` (T-122)
+### `internal/provimux/savings/deltas_test.go` (after the second review)
 
 | Test | Asserts |
 |---|---|
-| failed flush before a switch loses nothing (T-121 finding 1) | A's write and the reload's flush fail, the path moves to B: A is byte-identical, B has its own rows plus the waiting delta, 5 recorded = 5 stored, memory empty |
-| a query and a save do not interleave (T-121 finding 5) | a round paused right after Bolt committed: a query waits and then counts the request once; a query paused at its read: the round waits; both orders give 1 |
-| `recorded` only from disk (T-121 finding 6) | after a failed write the row is `current`, floating, and moves with the list; once written, `recorded` at the price of the write; a query during a write in flight waits and then says `recorded` |
-| a full store does not fold in the next (T-121 finding 8) | A at 2000 rows, switch to an empty B: B's first request is a regular row, priced; back on A a repeat merges and a new combination folds |
+| failed flush before a switch loses nothing (second review, finding 1) | A's write and the reload's flush fail, the path moves to B: A is byte-identical, B has its own rows plus the waiting delta, 5 recorded = 5 stored, memory empty |
+| a query and a save do not interleave (second review, finding 5) | a round paused right after Bolt committed: a query waits and then counts the request once; a query paused at its read: the round waits; both orders give 1 |
+| `recorded` only from disk (second review, finding 6) | after a failed write the row is `current`, floating, and moves with the list; once written, `recorded` at the price of the write; a query during a write in flight waits and then says `recorded` |
+| a full store does not fold in the next (second review, finding 8) | A at 2000 rows, switch to an empty B: B's first request is a regular row, priced; back on A a repeat merges and a new combination folds |
 | failed write kept, then written | three rounds of a failing write: one log line, the deltas wait, `persistent` false; a failing read keeps them too; the next good round writes all, memory empty, `persistent` true; a new streak logs again |
 | a stuck store does not delay `HandleUsage` | a round blocked in `KVSet` holds `mu` and a query waits behind it: 10,000 records return while the store is still blocked, none slower than 50 ms (measured: about 24 ms for all, slowest about 30 µs); the waiting query and the next round count each once |
 | a query during saves counts once | under `-race`: records, back-to-back rounds on a slow store and queries; every answer lies between the records done before it started and after it ended, cache reads match |
 | a switch lands the deltas in the new store | A gets no store call after the switch and keeps its bytes; B holds the waiting deltas, with ids of B's secret |
-| the list follows the store in use (T-124 finding 7) | A has the list copy, the path moves to a populated B without one: the idle round saves it in B, a second idle round and the flush write nothing, a restart on B prices its history as before |
-| `first_day` before the day (T-124 finding 14) | a late record for yesterday while `meta` cannot be written: yesterday is not written and waits; once `meta` can be written, `first_day` moves and the day is written; a fresh recorder gives the same count for `all` and `7d` |
-| folded keys leave no ids (T-124 finding 15) | 2,000 regular keys, then 50 that fold: the day keeps exactly 2,000 ids, each with its row |
-| `persistent` follows only the days (T-127 7a) | one failed idle read of the list copy, then healthy rounds and a flush: `persistent` true with no day write; a newer list's write rejected, then saved by the next idle round: `persistent` true throughout, the day byte-identical; each list streak logs once, never as a day failure; a rejected day write still makes it false, the next good one true |
+| the list follows the store in use (third review, finding 7) | A has the list copy, the path moves to a populated B without one: the idle round saves it in B, a second idle round and the flush write nothing, a restart on B prices its history as before |
+| `first_day` before the day (third review, finding 14) | a late record for yesterday while `meta` cannot be written: yesterday is not written and waits; once `meta` can be written, `first_day` moves and the day is written; a fresh recorder gives the same count for `all` and `7d` |
+| folded keys leave no ids (third review, finding 15) | 2,000 regular keys, then 50 that fold: the day keeps exactly 2,000 ids, each with its row |
+| `persistent` follows only the days (fourth review, note 7a) | one failed idle read of the list copy, then healthy rounds and a flush: `persistent` true with no day write; a newer list's write rejected, then saved by the next idle round: `persistent` true throughout, the day byte-identical; each list streak logs once, never as a day failure; a rejected day write still makes it false, the next good one true |
 | store off, then on | off: no write, `persistent` false, floating, the process's ids; on: the answer adds the deltas to the file with the file's ids; the round writes them and forgets them |
 
 ### `internal/provimux/savings/query_test.go`
@@ -336,7 +336,7 @@ The claims a critical reader should try to break, each with where to look.
 
 **That it cannot slow or break a request**
 
-1. `HandleUsage` makes no store call and takes only `inMu`, which guards the incoming map and is never held across anything else; `mu`, which rounds and queries hold across their store calls, is never taken by `HandleUsage` (read `record.go` and `saver.go` for every `Lock`). Before the mutex it reads the account's provider from the model registry (`registry.ProvimuxClientProvider`, a read lock, no I/O; T-116).
+1. `HandleUsage` makes no store call and takes only `inMu`, which guards the incoming map and is never held across anything else; `mu`, which rounds and queries hold across their store calls, is never taken by `HandleUsage` (read `record.go` and `saver.go` for every `Lock`). Before the mutex it reads the account's provider from the model registry (`registry.ProvimuxClientProvider`, a read lock, no I/O).
 2. A stuck disk stalls only the saver: the "no I/O" test, and the usage manager's queue does not grow because of Savings.
 3. A panic in the plugin is recovered by the manager (`manager.go:818-825`); the saver's goroutine recovers and logs its own.
 
@@ -364,8 +364,8 @@ The claims a critical reader should try to break, each with where to look.
 
 **That it stays a layer**
 
-17. `git diff <base of the layer>..HEAD --stat`: new files; `server_provimux.go` +2 and an import; one line in `openrouter_models.go` and two in `kv_store.go` (the flush in `shutdownKVStore`, and since T-116 the flush in `applyKVStoreConfig` before a reload changes the store; T-122 keeps it, see `01` section 8); nothing under a guarded path. The guard passes.
-18. Stock CLIProxyAPI still answers 404 on the path. A server started without management records nothing and starts no goroutine. Once started, recording continues while management is off (the chief's decision in T-116: the totals go to the user's own local store); only the endpoint is gated, and answers 404 then. A server started without management and given a key later starts recording then.
+17. `git diff <base of the layer>..HEAD --stat`: new files; `server_provimux.go` +2 and an import; one line in `openrouter_models.go` and two in `kv_store.go` (the flush in `shutdownKVStore`, and since the first review the flush in `applyKVStoreConfig` before a reload changes the store, kept after the second, see `01` section 8); nothing under a guarded path. The guard passes.
+18. Stock CLIProxyAPI still answers 404 on the path. A server started without management records nothing and starts no goroutine. Once started, recording continues while management is off (decided after the first review: the totals go to the user's own local store); only the endpoint is gated, and answers 404 then. A server started without management and given a key later starts recording then.
 19. A Provimux without an OpenRouter entry downloads the list from openrouter.ai at most once per 3 hours (after a failure, no sooner than a minute later), only while requests are recorded, and never under `--local-model` (count the requests against a test server).
 20. Nothing is written to Home's store.
 
