@@ -3,6 +3,7 @@ package cliproxy
 import (
 	"bytes"
 	"fmt"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -275,6 +276,7 @@ func newSentHarness(t *testing.T, configBody string) *sentHarness {
 	// The harness stands for the gateway as shipped: the process mark, by a seam that does nothing outside a test
 	// binary. A test that stands for an embedding calls asEmbedding.
 	restoreShipped := origin.ShippedGatewayForTests(true)
+	provimuxHoldDevinListingForTest(t) // a Devin request id is the entry its listing row names (row 3)
 	t.Cleanup(func() {
 		restoreShipped()
 		logging.SetProvimuxAnsweredBy(was)
@@ -403,4 +405,17 @@ func (h *sentHarness) checkNoModel(answer sentAnswer, account *coreauth.Auth) {
 func asEmbedding(t *testing.T) {
 	t.Helper()
 	t.Cleanup(origin.ShippedGatewayForTests(false))
+}
+
+// provimuxHoldDevinListingForTest holds providers.dev's Devin listing as the gateway would: the row of swe-2-1, its
+// entry, and the effort variants Devin is sent. The reader is put back after the test.
+func provimuxHoldDevinListingForTest(t *testing.T) {
+	t.Helper()
+	held := &modellists.Document{Schema: modellists.PublishedSchema, DatasetVersion: "ds-provimux-test",
+		Listings: map[string]modellists.Listing{"devin": {Provider: "devin", Models: []modellists.ListingModel{{
+			ID: "swe-2-1", Entry: &modellists.ListingEntry{Provider: "devin", Model: "swe-2-1"},
+			Variants: []string{"swe-2-1-low", "swe-2-1-medium", "swe-2-1-high", "swe-2-1-xhigh", "swe-2-1-max"},
+		}}}}}
+	modellists.SetListingsHeld(func() *modellists.Document { return held })
+	t.Cleanup(func() { modellists.SetListingsHeld(provimuxPublished.held) })
 }

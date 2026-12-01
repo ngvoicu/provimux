@@ -205,7 +205,9 @@ func (model *ModelInfo) CodexEffortFields() (string, *bool) {
 }
 
 func getModels() *staticModelsJSON {
-	return provimuxOverlaidModels(provimuxRawModels()) // Provimux: providers.dev on top of the catalog
+	modelsCatalogStore.mu.RLock()
+	defer modelsCatalogStore.mu.RUnlock()
+	return modelsCatalogStore.data
 }
 
 func validateModelsCatalog(data *staticModelsJSON) error {
