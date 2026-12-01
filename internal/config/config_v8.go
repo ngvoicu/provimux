@@ -81,6 +81,7 @@ func buildV8Paths() []configPath {
 		{"tls", "server.tls"}, {"shutdown-timeout", "server.shutdown-timeout"}, {"commercial-mode", "server.commercial-mode"}, {"discovery", "server.discovery"}, {"kv-store", "server.kv-store"},
 		{"restart-drain-seconds", "server.restart-drain-seconds"}, // Provimux: the stop's drain budget
 		{"remote-management", "management"}, {"api-keys", "access.api-keys"},
+		{"allow-unauthenticated", "access.allow-unauthenticated"}, // Provimux: no client keys, only on a loopback listener
 		{"credential-concurrency", "credentials.concurrency"}, {"credential-in-flight", "credentials.in-flight"},
 		{"force-model-prefix", "routing.force-model-prefix"},
 		{"request-retry", "routing.retry.request-retry"}, {"max-retry-credentials", "routing.retry.max-retry-credentials"},

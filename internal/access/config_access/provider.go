@@ -10,14 +10,21 @@ import (
 )
 
 // Register ensures the config-access provider is available to the access manager.
+//
+// Provimux: an empty client-key list refuses every request; only access.allow-unauthenticated (accepted with a
+// loopback listener alone) serves without a key. See RegisterFor and provimux_access.go.
 func Register(cfg *sdkconfig.SDKConfig) {
+	register(cfg, cfg != nil && cfg.AllowUnauthenticated, true)
+}
+
+func register(cfg *sdkconfig.SDKConfig, allowUnauthenticated, logState bool) {
 	if cfg == nil {
 		sdkaccess.UnregisterProvider(sdkaccess.AccessProviderTypeConfigAPIKey)
 		return
 	}
 
 	keys := normalizeKeys(cfg.APIKeys)
-	if len(keys) == 0 {
+	if provimuxNoClientKeys(keys, allowUnauthenticated, logState) {
 		sdkaccess.UnregisterProvider(sdkaccess.AccessProviderTypeConfigAPIKey)
 		return
 	}
@@ -56,9 +63,7 @@ func (p *provider) Authenticate(_ context.Context, r *http.Request) (*sdkaccess.
 	if p == nil {
 		return nil, sdkaccess.NewNotHandledError()
 	}
-	if len(p.keys) == 0 {
-		return nil, sdkaccess.NewNotHandledError()
-	}
+	// Provimux: an empty key set matches no key, so it refuses every request (upstream: not handled).
 	authHeader := r.Header.Get("Authorization")
 	authHeaderGoogle := r.Header.Get("X-Goog-Api-Key")
 	authHeaderAnthropic := r.Header.Get("X-Api-Key")
