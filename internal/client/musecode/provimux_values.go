@@ -22,8 +22,7 @@ func (h *Handler) SetProvimuxValues(loader ProvimuxValuesLoader) {
 
 // provimuxApplyValues writes on each model of the catalog, and on each of its routes, the window, output limit,
 // reasoning levels and kinds of input of the entries its routes name, in place of the registry's, Home's or the static
-// catalog's: no limit, no reasoning level and text alone where unknown. The window the operator set themselves
-// (handlers.ProvimuxModelValues; in Home mode ProvimuxOperatorWindow) is told as they set it. What the gateway sends is shaped elsewhere
+// catalog's: no limit, no reasoning level and text alone where unknown. What the gateway sends is shaped elsewhere
 // and is not changed.
 func provimuxApplyValues(inputs []ModelInput, values func(string) modellists.ModelValues) {
 	for i := range inputs {
@@ -34,9 +33,6 @@ func provimuxApplyValues(inputs []ModelInput, values func(string) modellists.Mod
 		window, output := 0, 0
 		if v.Window != nil {
 			window = *v.Window
-		}
-		if inputs[i].ProvimuxOperatorWindow > 0 { // what the operator set is told as they set it (Home mode)
-			window = inputs[i].ProvimuxOperatorWindow
 		}
 		if v.MaxOutput != nil {
 			output = *v.MaxOutput
@@ -56,12 +52,7 @@ func provimuxApplyValues(inputs []ModelInput, values func(string) modellists.Mod
 		in.ProvimuxValuesOnly = true
 		for j := range in.Routes {
 			route := &in.Routes[j]
-			routeWindow := window
-			// A route's own setting only where the model's is told: a route without one may hold less (R8).
-			if inputs[i].ProvimuxOperatorWindow > 0 && route.ProvimuxOperatorWindow > 0 {
-				routeWindow = route.ProvimuxOperatorWindow
-			}
-			route.ContextLength, route.MaxContextLength, route.MaxCompletionTokens, route.InputTokenLimit, route.OutputTokenLimit = routeWindow, 0, output, 0, 0
+			route.ContextLength, route.MaxContextLength, route.MaxCompletionTokens, route.InputTokenLimit, route.OutputTokenLimit = window, 0, output, 0, 0
 			route.Thinking, route.ExplicitThinking = thinking, true
 			route.SupportedInputModalities, route.ExplicitInputModalities = kinds, true
 			route.ProvimuxValuesOnly = true
