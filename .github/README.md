@@ -694,9 +694,13 @@ curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
 - **What comes back (contract 2).** The list as `include=accounts` gives it, plus `"contract": 2`, and on each row
   that carries an account: `answered` (the entries your own key's answers from it named, newest first), `expected`
   (the entry Provimux expects for that model on that account where nothing between the route and the wire can change
-  it, else `null`), and `adds` (what Provimux adds to an ordinary conversation turn, e.g. `{"cache.retention": "1h"}`
-  on a Claude login; never to a probe, a title helper or a subagent without the 1-hour opt-in). No price, lifetime or
-  limit is passed.
+  it, else `null`), and `adds` (what Provimux adds to an ordinary conversation turn: `{"cache.retention": "1h"}` on a
+  Claude login with Claude Code's fingerprint while Claude Code's disguise (cloaking) is on for it, never to a probe, a
+  title helper or a subagent without the 1-hour opt-in. It is `{}` everywhere else: with cloaking off for the account
+  (`cloak` mode `never` or `uncloak`), when Provimux adds no hour to any request; while Anthropic's latest answer for
+  that login's token says it draws on usage credits, as Claude Code (a route whose configuration sets its own
+  credential header does not follow that state and keeps the hour); where a payload rule can change a
+  `cache_control`; and on every account without the fingerprint). No price, lifetime or limit is passed.
 - **From an answer to its entry.** Each answer's `X-Provimux-Entry` names it. Before any answer, take the first
   account's `answered`, else its `expected`.
 - **`expected` is never a guess.** It is `null` wherever the executor still decides the host or the model (Antigravity,
