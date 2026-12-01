@@ -63,20 +63,19 @@ So an entry whose summary arrives later is valued back to its first day, marked 
 
 ## 6. Formulas
 
-Per row of a day, with the counters `U` = `in`, `R` = `cr`, `W` = `cw`, `W1` = `cw1h`, `W30` = `cw30m`, `W12` = `cw12h`, `O` = `out`, and the price `pi` input, `po` output, `pr` cache read, `pw` cache write, `pw1`, `pw30`, `pw12` the write of 1 hour, 30 minutes and 12 hours, in dollars per million tokens:
+Per row of a day, with the counters `U` = `in`, `R` = `cr`, `W` = `cw`, `W5` = `cw5`, `W1` = `cw1h`, `W30` = `cw30m`, `W12` = `cw12h`, `O` = `out`, and the price `pi` input, `po` output, `pr` cache read, `pw` cache write (no lifetime reported), `pw5`, `pw1`, `pw30`, `pw12` the write of 5 minutes, 1 hour, 30 minutes and 12 hours, in dollars per million tokens:
 
 ```
-cost               = ( U*pi + R*pr + (W - W1 - W30 - W12)*pw + W1*pw1 + W30*pw30 + W12*pw12 + O*po ) / 1,000,000
+cost               = ( U*pi + R*pr + (W - W5 - W1 - W30 - W12)*pw + W5*pw5 + W1*pw1 + W30*pw30 + W12*pw12 + O*po ) / 1,000,000
 cost_without_cache = ( (U + R + W)*pi + O*po ) / 1,000,000
 saved_by_caching   = cost_without_cache - cost
-                   = ( R*(pi - pr) - (W - W1)*(pw - pi) - W1*(pw1 - pi) ) / 1,000,000
 ```
 
 - **Saved by caching is net of the cache-write premium.** Writing a cache costs more than plain input (1.25 times for 5 minutes, 2 times for 1 hour at Anthropic's list prices [ran, in the list]); that premium is subtracted. A row that wrote and never read has a negative saving, and the page shows it as it is.
 - `O` includes reasoning tokens; they are billed as output. `unc` tokens are in no amount.
-- **A write is priced at the lifetime the usage reports.** One million 12-hour write tokens on `openai/gpt-6.2-sol` (30 minutes at $2.50, 12 hours at $5.00) cost $5.00 (`TestACacheWriteIsPricedAtItsReportedLifetime`).
-- **No rate stands in for another.** A bucket that holds tokens (`R`, `W - W1 - W30 - W12`, `W1`, `W30`, `W12`) needs the entry's rate for it; where the entry publishes none, the row is unpriced (in `estimate.unpriced_requests`), never valued at the input price or another lifetime's.
-- `cw5` is not in the formula: 5 minute writes and writes without a reported lifetime are both `W - W1 - W30 - W12`, at `pw`.
+- **A write is priced at the lifetime the usage reports.** One million 12-hour write tokens on `openai/gpt-6.2-sol` (30 minutes at $2.50, 12 hours at $5.00) cost $5.00 (`TestACacheWriteIsPricedAtItsReportedLifetime`). A lifetime's rate is the entry's rate keyed by that lifetime (300, 3,600, 1,800 or 43,200 seconds), else its rate keyed by no lifetime (the price of every lifetime).
+- **Only a write of no reported lifetime takes the default write price** `pw` (the rate keyed by no lifetime, else the shortest lifetime's, R5). A write reported at 5 minutes is priced at `pw5` alone: one million 5-minute write tokens on an entry that publishes only a 1-hour write rate leave the row unpriced (`TestAFiveMinuteWriteNeedsItsOwnRate`).
+- **No rate stands in for another.** A bucket that holds tokens (`R`, `W - W5 - W1 - W30 - W12`, `W5`, `W1`, `W30`, `W12`) needs the entry's rate for it; where the entry publishes none, the row is unpriced (in `estimate.unpriced_requests`), never valued at the input price or another lifetime's.
 - Amounts are computed per row and day in `float64`, summed over the range, and rounded to 6 decimals when written to the response. No estimate is ever stored.
 
 Over any set of rows (the totals, a breakdown row):
