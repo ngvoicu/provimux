@@ -418,6 +418,7 @@ func replaceConfigContents(file *os.File, original, replacement []byte, check fu
 }
 
 func overwriteConfigFile(file *os.File, data []byte, check func() error) error {
+	provimuxOwnerOnlyConfig(file) // Provimux: every save leaves the config 0600
 	if _, errWrite := file.WriteAt(data, 0); errWrite != nil {
 		return errWrite
 	}
