@@ -234,7 +234,7 @@ func provimuxFirstPositive(values ...int) int {
 }
 
 // provimuxFieldSources names, per field, where the registered value came from, by the rule of
-// fillLiveModel: for a model the catalog has, the catalog's value ("built-in"), and the vendor's
+// fillLiveModelOver: for a model the catalog has, the catalog's value ("built-in"), and the vendor's
 // ("live") only where the catalog leaves the field empty, never for the reasoning levels (the
 // catalog's thinking block is kept whole); for a learned model, the vendor's. With allLive every
 // stated value is the account's (Copilot resolves each model from the account's answer).

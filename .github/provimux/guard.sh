@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provimux guard (PMX-03), run by .github/workflows/provimux-guard.yml.
+# Provimux guard, run by .github/workflows/provimux-guard.yml.
 #
 # Requests to AI providers must stay byte-identical to stock CPA except where an
 # owner patch intends otherwise. main = upstream release tag + owner patches +

@@ -1,4 +1,4 @@
-// Package provimux holds PMX-06 checks: setting the Provimux version must not
+// Package provimux holds the version checks: setting the Provimux version must not
 // change anything AI providers receive. These tests live outside the
 // provider-facing paths guarded by provimux-guard and drive the real executors.
 package provimux

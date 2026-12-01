@@ -1,8 +1,8 @@
 # Savings: daily usage totals, list prices, one management endpoint, one console page
 
-Design for task T-101, 2026-11-20. This folder is the design only: no code exists yet. A backend worker builds the server side from it, a console worker the page, and a reviewer checks both (`05-build-tests-review.md`).
+Design, 2026-11-20. This folder is the design only: no code exists yet. A backend worker builds the server side from it, a console worker the page, and a reviewer checks both (`05-build-tests-review.md`).
 
-Read from `main` at `ff02809c` (provimux) and `49c94b56` (provimux-ui). Every `file:line` is in those commits. The code study it started from is research 01 of T-98; what that study and the brief assumed and the code does not bear out is under "Premises corrected".
+Read from `main` at `ff02809c` (provimux) and `49c94b56` (provimux-ui). Every `file:line` is in those commits. The code study it started from is an earlier research note; what that study and the brief assumed and the code does not bear out is under "Premises corrected".
 
 Tags: **[read]** in code, **[ran]** executed, **[infer]** reasoned and not verified.
 
@@ -54,7 +54,7 @@ The owner's goal is "every AI request costs as little as it can, and you always 
 | D14 | One call answers totals and every breakdown the page needs; `group` names them. Responses only grow | One consistent snapshot per page load; the compatibility rule of PUI-13 (D9 there) |
 | D15 | Only the local bbolt store is written, never Home's. With the store off the totals live in memory and the answer says so | In home mode every management route is 404; Home's store is not Savings' to fill |
 | D16 | A day holds at most 2000 rows; beyond that, new combinations fold into model and key `~other` | Bounds a day at about 430 KB against a client that invents model names or keys; totals stay right |
-| D17 | Recording starts only when a management key is configured; once started it continues while management is off, only the endpoint is gated (T-116) | Without one nobody can read the page; it is also the rule of upstream's usage queue (`internal/api/server.go:285`) |
+| D17 | Recording starts only when a management key is configured; once started it continues while management is off, only the endpoint is gated (decided after the first review) | Without one nobody can read the page; it is also the rule of upstream's usage queue (`internal/api/server.go:285`) |
 
 ## Premises corrected
 
@@ -71,7 +71,7 @@ The owner's goal is "every AI request costs as little as it can, and you always 
 
 Each has a default that the design is written for; none blocks the build.
 
-1. **The copy line.** Decided by the owner (T-107): headline "Worth of prompt caching", line "Prompt caching through Provimux was worth $X this month at API list prices."; `04-console-page.md` section 5. The question as it was asked: the owner's words were "Provimux saved me $X this month". The design takes X as the money saved by caching (the headline) and appends "with prompt caching (estimate at OpenRouter list prices)", so the line is true when it stands alone. Alternatives: the bare line; or X = caching plus the list-price value of subscription requests, which is a much larger number and not a saving, because the subscription's fee is unknown. I recommend the caching number with the tail.
+1. **The copy line.** Decided by the owner: headline "Worth of prompt caching", line "Prompt caching through Provimux was worth $X this month at API list prices."; `04-console-page.md` section 5. The question as it was asked: the owner's words were "Provimux saved me $X this month". The design takes X as the money saved by caching (the headline) and appends "with prompt caching (estimate at OpenRouter list prices)", so the line is true when it stands alone. Alternatives: the bare line; or X = caching plus the list-price value of subscription requests, which is a much larger number and not a saving, because the subscription's fee is unknown. I recommend the caching number with the tail.
 2. **Whose day.** Server local time (the design) or UTC. Local makes "today" the owner's day; Docker users get Shanghai days unless they set `TZ`, the image's default (`.github/provimux/Dockerfile:49`). UTC is the same everywhere and turns the day at 02:00 or 03:00 in Bucharest. **This cannot be changed after data exists.** I recommend local.
 3. **A new outbound request.** With Savings, a Provimux without an OpenRouter entry downloads the public model list from openrouter.ai, at most every 3 hours and only while requests are recorded (after a failed download, the catalog's own retry: no sooner than a minute later); never under `--local-model`. No key and nothing about the installation is sent. Without it those installations have no prices. I recommend it, and one line about it in the README's Savings section.
 4. **One line in the OpenRouter patch file.** `provimuxKeepOpenRouterPrices(data)` in `internal/registry/openrouter_models.go` is a layer line inside a file of the owner's patch, as the failure note in `live_model_lists.go` was in PUI-13 (question 1 there, option B). The alternative is to put the price parsing into the patch itself, below the layer, which rewrites the stack. I recommend the line.
@@ -95,7 +95,7 @@ The prototype, the scripts and the benchmark were scratch files and are in no co
 
 The owner's server on 127.0.0.1:8317 was not contacted.
 
-## What the build changed (T-107)
+## What the build changed
 
 The backend was built from this folder (commits "keep OpenRouter's list prices" to "savings endpoint for the console"). The chief decided the five open questions as their defaults: the copy line's X is the caching amount, and the owner then worded the headline "Worth of prompt caching" and the line "Prompt caching through Provimux was worth $X this month at API list prices." (it includes subscription requests at list price, so it is not money saved; the formulas and the field `saved_by_caching_usd` are unchanged); days are the server's local days (the README's Docker part says to set `TZ` first); the new outbound request is taken and documented; the one line in `openrouter_models.go` and the one in `kv_store.go` are as designed; tails only for keys of 16 characters or more. Where the build had to depart from or complete the design:
 
@@ -108,7 +108,7 @@ The backend was built from this folder (commits "keep OpenRouter's list prices" 
 | A local store that cannot be opened | saver: memory only (`01` section 5); 503 only for a read error (`03` section 3) | saver as designed; the endpoint answers 503 | it is "on and could not be read" in `openapi.yaml`'s words; the console keeps the page and shows the error |
 | Query before the saver reached the store | reads `meta` (`01` section 7) | reads `meta` and the saved OpenRouter list in one `KVMGet`, never writes | the answer then reports the saved list's `fetched_at` from the first request on |
 | `recording.persistent` | the last write, before it the last read | the same, and a failed read of the saver also makes it false until a write succeeds | |
-| Row limit at record time | new combinations beyond 2000 fold | `HandleUsage` cannot see the stored rows, so the limit is applied when a round adds the deltas to the rows it read from the store in use (a repeat takes no slot); the deltas of a day are only bounded to 2000 combinations in memory (T-122) | keeps `HandleUsage` free of I/O, and the limit right after a store switch |
+| Row limit at record time | new combinations beyond 2000 fold | `HandleUsage` cannot see the stored rows, so the limit is applied when a round adds the deltas to the rows it read from the store in use (a repeat takes no slot); the deltas of a day are only bounded to 2000 combinations in memory (after the second review) | keeps `HandleUsage` free of I/O, and the limit right after a store switch |
 | Cross-package tests | records published through the usage manager | `sdk/cliproxy`'s test hands its record to `savings.RecordForTest` | `kv_store_test.go` calls `Service.Shutdown`, which stops that binary's default usage manager; the end-to-end test in `test/provimux` still goes through `coreusage.PublishRecord` |
 | `prices.json` | entries where a public source exists | empty (`"models": []`, valid) | no entry was added without a source the reviewer can open; the candidates of `02` section 3 stay unpriced and are listed in the answer |
 

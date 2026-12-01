@@ -1,4 +1,4 @@
-# Provimux guard (PMX-03): Provimux-layer commits and pull requests must not change
+# Provimux guard: Provimux-layer commits and pull requests must not change
 # the code that talks to AI providers. The checks are in .github/provimux/guard.sh.
 name: provimux-guard
 
