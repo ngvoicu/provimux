@@ -2,7 +2,7 @@
 
 Per login the `models.live-lists` patch covers: whether its models come from the list its provider returned for that account ("live") or from the built-in catalog, when that list was fetched, how many models, and the account's last failed fetch.
 
-It reports what the fetcher has recorded. It does not predict the fetcher: when the next fetch or retry happens is not in the response (`next_retry_at`, `refresh_due_at`, `timing` and `reason` were in the first build and were removed after the second critical review, T-67, found a replaced login advertising a 600 s wait while the fetcher would retry at once).
+It reports what the fetcher has recorded. It does not predict the fetcher: when the next fetch or retry happens is not in the response (`next_retry_at`, `refresh_due_at`, `timing` and `reason` were in the first build and were removed after the second critical review found a replaced login advertising a 600 s wait while the fetcher would retry at once).
 
 The patch (`c5d06f40` and three fixes) fetches the list of every Claude, Codex and Meta login in the background and registers the catalog filtered by it (`sdk/cliproxy/live_model_lists.go:26-33`). Today its state is visible only as two log lines (`:355`, `:361`).
 
