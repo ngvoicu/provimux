@@ -158,6 +158,13 @@ func TestProvimuxModelListsOneLogin(t *testing.T) {
 	if len(models) != 2 || models[0].(map[string]any)["id"] != "devin/provimux-test-learned" {
 		t.Fatalf("models sorted by id: %v", models)
 	}
+	// The values of a login's model are the ones that shape requests sent upstream, and say so: not providers.dev's,
+	// not the model's limits.
+	for _, model := range models {
+		if model.(map[string]any)["values_for"] != "requests_sent_upstream" {
+			t.Fatalf("a model row without values_for requests_sent_upstream: %v", model)
+		}
+	}
 	swe := models[1].(map[string]any)
 	sources := swe["sources"].(map[string]any)
 	if sources["context"] != "live" || sources["reasoning_levels"] != "built-in" || sources["output"] != nil {
