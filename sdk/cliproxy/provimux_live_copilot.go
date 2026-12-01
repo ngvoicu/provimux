@@ -123,7 +123,7 @@ func provimuxCopilotLearned() []*ModelInfo {
 	var learned []*ModelInfo
 	for _, id := range ids {
 		for _, model := range provimuxCopilotLists.byAuth[id].learned {
-			learned = append(learned, provimuxLearnedModel(model))
+			learned = append(learned, provimuxComposeLearned("copilot", model))
 		}
 	}
 	return learned

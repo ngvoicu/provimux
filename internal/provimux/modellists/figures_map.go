@@ -16,6 +16,7 @@ package modellists
 import (
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 )
 
@@ -153,8 +154,8 @@ func GoogleVertexHost(host string) bool {
 
 // EntryModel is the model id of an entry of provider for the id that was sent, or "" where there is none. Exact,
 // except where the id names the same model another way: OpenRouter's routing suffix is taken off; a Devin request id
-// (an effort variant, with or without devin/) is the entry its row of providers.dev's Devin listing names, and an id
-// no row has has none. An id with spaces around it is not an id the vendor was sent as such: none. No dots for dashes, no dates
+// (an effort variant, with or without devin/) is its model in Devin's catalog, as pmx.3 named it, else the entry its
+// row of providers.dev's Devin listing names; an id neither has has none. An id with spaces around it is not an id the vendor was sent as such: none. No dots for dashes, no dates
 // removed.
 func EntryModel(provider, sentModel string) string {
 	id := strings.TrimSpace(sentModel)
@@ -170,8 +171,16 @@ func EntryModel(provider, sentModel string) string {
 			}
 		}
 	case "devin":
-		// Row 3 of the reading rules: the row of Devin's listing whose id, alias or variant is the id sent, and the
-		// entry it names. Without the listing, or a row, there is none.
+		// As pmx.3 named it: the model of Devin's catalog the id is (an effort variant is its base model). An id the
+		// catalog does not know: the entry its row of providers.dev's Devin listing names (row 3 of the reading
+		// rules), by the row's id, alias or variant; else none.
+		if info := registry.LookupDevinModel(id); info != nil {
+			model := strings.TrimSpace(info.ID)
+			if len(model) > len("devin/") && strings.EqualFold(model[:len("devin/")], "devin/") {
+				model = model[len("devin/"):]
+			}
+			return model
+		}
 		ref := ListedEntryOf("devin", id)
 		if ref == "" {
 			if bare, ok := strings.CutPrefix(id, "devin/"); ok {
