@@ -339,7 +339,7 @@ components:
             `pricing.overrides`) and fast or priority tiers are not applied, because a daily total
             has no request sizes: for long prompts the estimate is below what the provider charges.
             The console says "at base list prices". Clients treat a value they do not know as unknown
-            rates. Added in T-116.
+            rates. Added after the first review.
         openrouter:
           type: object
           description: OpenRouter's public model list, https://openrouter.ai/api/v1/models.
