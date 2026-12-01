@@ -29,10 +29,29 @@ type entrySummary struct {
 		} `json:"max_output"`
 	} `json:"safe"`
 	Pricing *struct {
-		Billing *string `json:"billing"`
+		Billing      *string       `json:"billing"`
+		Introductory *introductory `json:"introductory"`
 	} `json:"pricing"`
 	PriceFrom          *string             `json:"price_from"`
 	PriceAtPublication *priceAtPublication `json:"price_at_publication"`
+}
+
+// introductory is pricing.introductory (API 1.21.0): price_at_publication is the list price from list_from, a date in
+// UTC; before it the introductory text price applies (R4). Absent from an older copy: none.
+type introductory struct {
+	ListFrom string   `json:"list_from"`
+	PriceIn  *float64 `json:"price_in"`
+	PriceOut *float64 `json:"price_out"`
+}
+
+// inEffect is whether the introductory price applies at the instant at: before list_from. A list_from that is no date
+// gives none, as the reference reader's comparison with an invalid date does.
+func (i *introductory) inEffect(at time.Time) bool {
+	if i == nil {
+		return false
+	}
+	listFrom, err := time.Parse(time.DateOnly, i.ListFrom)
+	return err == nil && at.Before(listFrom)
 }
 
 type priceAtPublication struct {
@@ -318,8 +337,10 @@ type PublishedPrice struct {
 	CacheWrite5m *float64
 }
 
-// PriceOf reads the price of ref at the instant at from the held summary (R4: a copy held at or after next_change.at
-// reads its rates). false: no summary is held for ref, or its billing is not_applicable (no per-token price).
+// PriceOf reads the price of ref at the instant at from the held summary (R4: before an introductory price's
+// list_from, its price_in and price_out, and no cache price, since it states none; else a copy held at or after
+// next_change.at reads its rates). false: no summary is held for ref, or its billing is not_applicable (no per-token
+// price).
 func PriceOf(ref string, at time.Time) (PublishedPrice, bool) {
 	return priceOf(ref, HeldFigures(), at)
 }
@@ -335,6 +356,12 @@ func priceOf(ref string, figures *FiguresDocument, at time.Time) (PublishedPrice
 	}
 	if price.Billing == "not_applicable" {
 		return PublishedPrice{}, false
+	}
+	// R4: before list_from the introductory price applies, not the list price the rates hold. It states the text input
+	// and output price only: the cache-read and cache-write prices are unknown.
+	if pricing := summary.Pricing; pricing != nil && pricing.Introductory.inEffect(at) {
+		price.Input, price.Output = copyFloat(pricing.Introductory.PriceIn), copyFloat(pricing.Introductory.PriceOut)
+		return price, true
 	}
 	rates := summary.PriceAtPublication.Rates
 	if change := summary.PriceAtPublication.NextChange; change != nil {
