@@ -13,6 +13,7 @@ Provimux holds providers.dev's entry summaries as received (`../prices-and-cache
 | `price_at_publication.rates`, `meter` `text.input`, `text.output`, `text.cache_read`, a rate keyed by no lifetime, in USD per 1,000,000 tokens | input, output, cache read | row 6 |
 | the same, `meter` `text.cache_write` | a write of a lifetime the usage reports (1 hour, 30 minutes, 12 hours): the rate keyed by that many seconds (3,600, 1,800, 43,200), else the rate keyed by no lifetime; a write of no reported lifetime (and 5 minutes): the rate keyed by no lifetime, else the rate of the shortest lifetime | row 7, R5 |
 | `price_at_publication.next_change` | its `rates` from its `at` on | R4 |
+| `pricing.introductory` | before its `list_from` (a date, from 00:00 UTC): input `price_in`, output `price_out`, and no cache read or cache write (it states none), in place of the rates above | R4 |
 | `pricing.billing` | `not_applicable`: no price. `reference` (a subscription counted at the API list price of `price_from`) and `per_use`: the entry's own rates | row 10 |
 
 A rate in another currency or unit, a size tier and a service tier are not read: a day's total has no request sizes and no tiers (section 7).
