@@ -2222,8 +2222,13 @@ func TestModelsWithClientVersionReturnsCodexCatalog(t *testing.T) {
 	if got, _ := gpt55["minimal_client_version"].(string); got != "0.124.0" {
 		t.Fatalf("gpt-5.5 minimal_client_version = %#v, want 0.124.0", gpt55["minimal_client_version"])
 	}
-	if got, _ := gpt55["max_tokens"].(float64); got != 64000 {
-		t.Fatalf("gpt-5.5 max_tokens = %v, want 64000", gpt55["max_tokens"])
+	// Provimux: the window and the output limit are the entries' its routes name; none is named here, so neither is
+	// given (Codex then uses its own default), whatever the registry states.
+	if got, present := gpt55["max_tokens"]; present {
+		t.Fatalf("gpt-5.5 max_tokens = %v, want none", got)
+	}
+	if got, present := gpt55["context_window"]; !present || got != nil {
+		t.Fatalf("gpt-5.5 context_window = %v (present %v), want null", got, present)
 	}
 	serviceTiers, ok := gpt55["service_tiers"].([]any)
 	if !ok || !hasCodexServiceTier(serviceTiers, "priority") {
@@ -2245,8 +2250,9 @@ func TestModelsWithClientVersionReturnsCodexCatalog(t *testing.T) {
 	if got, _ := custom["description"].(string); got != "Custom model from registry" {
 		t.Fatalf("custom description = %q, want Custom model from registry", got)
 	}
-	if got, _ := custom["context_window"].(float64); got != 123456 {
-		t.Fatalf("custom context_window = %v, want 123456", custom["context_window"])
+	// Provimux: no entry is named for the model, so no window is told (the registry's 123456 is not the model's).
+	if got, present := custom["context_window"]; !present || got != nil {
+		t.Fatalf("custom context_window = %v (present %v), want null", got, present)
 	}
 	assertCodexSupportedReasoningLevels(t, custom, []string{"none", "minimal", "low", "medium", "high", "xhigh"})
 	if custom["base_instructions"] == gpt55["base_instructions"] {
@@ -2791,11 +2797,12 @@ func TestFormatHomeClaudeModelIncludesAnthropicSchemaFields(t *testing.T) {
 	if got := customModel["display_name"]; got != "GPT-4o" {
 		t.Fatalf("display_name = %v, want GPT-4o", got)
 	}
-	if got := withDefaults["max_input_tokens"]; got != registry.DefaultClaudeMaxInputTokens {
-		t.Fatalf("max_input_tokens fallback = %v, want %d", got, registry.DefaultClaudeMaxInputTokens)
+	// Provimux: a limit Home does not state is null, never a default.
+	if got, present := withDefaults["max_input_tokens"]; !present || got != nil {
+		t.Fatalf("max_input_tokens = %v (present %v), want null", got, present)
 	}
-	if got := withDefaults["max_tokens"]; got != registry.DefaultClaudeMaxOutputTokens {
-		t.Fatalf("max_tokens fallback = %v, want %d", got, registry.DefaultClaudeMaxOutputTokens)
+	if got, present := withDefaults["max_tokens"]; !present || got != nil {
+		t.Fatalf("max_tokens = %v (present %v), want null", got, present)
 	}
 	if _, ok := withDefaults["created_at"]; ok {
 		t.Fatalf("created_at should be omitted when source created is missing, got %v", withDefaults)
