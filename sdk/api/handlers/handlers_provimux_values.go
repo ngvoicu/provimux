@@ -18,7 +18,9 @@ import (
 //
 // The entries of a model are, for each enabled account that serves it in the order they are tried, the entries the
 // caller's own answers from that account named (answered-by.md 4.4), else the entry the gateway expects for it there
-// (contract 2's expected). With providers.dev off (models.published-lists false, Home mode) every value is unknown.
+// (contract 2's expected). An account that names neither makes every value of the model unknown (R8: a limit is
+// unknown where one of the entries that may serve states none, and an account with no entry states none). With
+// providers.dev off (models.published-lists false, Home mode) every value is unknown.
 
 // ProvimuxModelValues returns the reader of a model's values for the caller of c.
 func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string) modellists.ModelValues {
@@ -68,7 +70,7 @@ func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string
 		for _, one := range list {
 			marker := one.auth.ProvimuxAccountMarker()
 			if marker == "" {
-				continue // the gateway names nothing for this account (models.answered-by off)
+				return modellists.ModelValues{} // the gateway names nothing for this account (models.answered-by off)
 			}
 			var named []string
 			if recordOn {
@@ -82,6 +84,10 @@ func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string
 				if expected := manager.ProvimuxExpectedEntry(one.auth, modelID); expected != "" {
 					named = []string{expected}
 				}
+			}
+			if len(named) == 0 {
+				// R8: an account the name may be served by that names no entry makes every value of the name unknown.
+				return modellists.ModelValues{}
 			}
 			refs = append(refs, named...)
 		}

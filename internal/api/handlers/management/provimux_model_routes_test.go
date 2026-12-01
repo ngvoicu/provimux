@@ -13,6 +13,7 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -214,95 +215,75 @@ func TestProvimuxModelRoutesCarriesNoSecret(t *testing.T) {
 	}
 }
 
-func TestProvimuxModelRoutesLimitsPerRouteAndModel(t *testing.T) {
+// The console's limits and reasoning are those of the entries a route names, never the registry's: with no entry
+// named, every route and the model say nothing, whatever the registry states.
+func TestProvimuxModelRoutesTellNoRegistryValue(t *testing.T) {
 	provimuxTestClock(t)
 	model := "pmx-limits-model"
 	big := provimuxTestKey("pmx-limits-big", "claude", "big", "", "0")
-	small := provimuxTestKey("pmx-limits-small", "claude", "small", "", "0")
 	manager := provimuxTestManager(t,
-		provimuxTestCredential{big, []*registry.ModelInfo{{ID: model, ContextLength: 1_000_000, MaxCompletionTokens: 64_000}}},
-		provimuxTestCredential{small, []*registry.ModelInfo{{ID: model, ContextLength: 200_000, MaxCompletionTokens: 32_000}}},
-	)
-	h := &Handler{cfg: &config.Config{}, authManager: manager}
-	body, _ := provimuxGetModelRoutes(t, h, "/x")
-	m := provimuxFindModel(t, body, model)
-	if got := intValue(provimuxRouteOf(t, m, "big").Limits.Context); got != 1_000_000 {
-		t.Fatalf("big route context = %d", got)
-	}
-	if got := intValue(provimuxRouteOf(t, m, "small").Limits.Context); got != 200_000 {
-		t.Fatalf("small route context = %d", got)
-	}
-	if intValue(m.Limits.Context) != 200_000 || intValue(m.Limits.Output) != 32_000 {
-		t.Fatalf("model limits = %d/%d, want 200000/32000", intValue(m.Limits.Context), intValue(m.Limits.Output))
-	}
-
-	silent := provimuxTestKey("pmx-limits-silent", "claude", "silent", "", "0")
-	if _, errRegister := manager.Register(context.Background(), silent); errRegister != nil {
-		t.Fatal(errRegister)
-	}
-	registry.GetGlobalRegistry().RegisterClient(silent.ID, silent.Provider, []*registry.ModelInfo{{ID: model}})
-	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(silent.ID) })
-	body, _ = provimuxGetModelRoutes(t, h, "/x")
-	m = provimuxFindModel(t, body, model)
-	if m.Limits.Context != nil {
-		t.Fatalf("model context = %d with a route declaring none, want null", *m.Limits.Context)
-	}
-	if route := provimuxRouteOf(t, m, "silent"); route.Limits.Context != nil || route.Limits.Output != nil {
-		t.Fatalf("silent route limits = %+v, want null", route.Limits)
-	}
-	if got := intValue(provimuxRouteOf(t, m, "big").Limits.Context); got != 1_000_000 {
-		t.Fatalf("big route context after a silent route = %d", got)
-	}
-}
-
-func TestProvimuxModelRoutesLimitsReadEveryField(t *testing.T) {
-	provimuxTestClock(t)
-	gemini := provimuxTestKey("pmx-fields-gemini", "gemini", "gemini", "", "0")
-	override := provimuxTestKey("pmx-fields-override", "codex", "override", "", "0")
-	manager := provimuxTestManager(t,
-		provimuxTestCredential{gemini, []*registry.ModelInfo{{ID: "pmx-fields-gemini-model", InputTokenLimit: 30_000, OutputTokenLimit: 8_000}}},
-		provimuxTestCredential{override, []*registry.ModelInfo{{ID: "pmx-fields-override-model", ContextLength: 400_000, MaxContextLength: 272_000, MaxCompletionTokens: 128_000}}},
+		provimuxTestCredential{big, []*registry.ModelInfo{{ID: model, ContextLength: 1_000_000, MaxCompletionTokens: 64_000,
+			Thinking: &registry.ThinkingSupport{Levels: []string{"low", "high"}, Min: 1024, Max: 64000}}}},
 	)
 	body, _ := provimuxGetModelRoutes(t, &Handler{cfg: &config.Config{}, authManager: manager}, "/x")
-	g := provimuxFindModel(t, body, "pmx-fields-gemini-model")
-	if r := g.Routes[0].Limits; intValue(r.Context) != 30_000 || intValue(r.Output) != 8_000 {
-		t.Fatalf("gemini-style limits = %d/%d", intValue(r.Context), intValue(r.Output))
-	}
-	if intValue(g.Limits.Context) != 30_000 || intValue(g.Limits.Output) != 8_000 {
-		t.Fatalf("gemini-style model limits = %d/%d", intValue(g.Limits.Context), intValue(g.Limits.Output))
-	}
-	o := provimuxFindModel(t, body, "pmx-fields-override-model")
-	if r := o.Routes[0].Limits; intValue(r.Context) != 272_000 || intValue(r.Output) != 128_000 {
-		t.Fatalf("override limits = %d/%d", intValue(r.Context), intValue(r.Output))
+	m := provimuxFindModel(t, body, model)
+	route := provimuxRouteOf(t, m, "big")
+	if route.Limits.Context != nil || route.Limits.Output != nil || route.Reasoning != nil || m.Limits.Context != nil || m.Limits.Output != nil {
+		t.Fatalf("registry values told: route %+v %+v, model %+v", route.Limits, route.Reasoning, m.Limits)
 	}
 }
 
-func TestProvimuxModelRoutesReasoning(t *testing.T) {
-	provimuxTestClock(t)
-	key := provimuxTestKey("pmx-reasoning-key", "claude", "k", "", "0")
-	manager := provimuxTestManager(t, provimuxTestCredential{key, []*registry.ModelInfo{
-		{ID: "pmx-reasoning-full", Thinking: &registry.ThinkingSupport{Levels: []string{"low", "high"}, Min: 1024, Max: 64000, ZeroAllowed: true}},
-		{ID: "pmx-reasoning-levels", Thinking: &registry.ThinkingSupport{Levels: []string{"low"}}},
-		{ID: "pmx-reasoning-budget", Thinking: &registry.ThinkingSupport{Min: 128, Max: 32768, DynamicAllowed: true}},
-		{ID: "pmx-reasoning-none"},
-	}})
-	body, raw := provimuxGetModelRoutes(t, &Handler{cfg: &config.Config{}, authManager: manager}, "/x")
-	full := provimuxFindModel(t, body, "pmx-reasoning-full").Routes[0].Reasoning
-	if full == nil || strings.Join(full.Levels, ",") != "low,high" || full.Budget == nil || full.Budget.Min != 1024 || full.Budget.Max != 64000 || !full.Budget.ZeroAllowed || full.Budget.DynamicAllowed {
-		t.Fatalf("full reasoning = %+v", full)
+// provimuxHoldEntries holds summaries and listings for modellists' readers for the test.
+func provimuxHoldEntries(t *testing.T, summaries map[string]any, listings *modellists.Document) {
+	t.Helper()
+	doc := &modellists.FiguresDocument{Summaries: map[string]json.RawMessage{}}
+	for ref, summary := range summaries {
+		raw, err := json.Marshal(summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc.Summaries[ref] = raw
 	}
-	if levels := provimuxFindModel(t, body, "pmx-reasoning-levels").Routes[0].Reasoning; levels == nil || levels.Budget != nil || len(levels.Levels) != 1 {
-		t.Fatalf("levels-only reasoning = %+v", levels)
+	modellists.SetFiguresHeld(func() *modellists.FiguresDocument { return doc })
+	modellists.SetListingsHeld(func() *modellists.Document { return listings })
+	t.Cleanup(func() {
+		modellists.SetFiguresHeld(nil)
+		modellists.SetListingsHeld(nil)
+	})
+}
+
+// A route's values are its entries' (R7: the listing where the summary's is null); the model's are R8 over its routes:
+// the smallest, unknown where one route names no entry. Levels come from the listing; no budget is told.
+func TestProvimuxModelRoutesValuesOfTheNamedEntries(t *testing.T) {
+	limits := func(window, output any) map[string]any {
+		return map[string]any{"input_window": map[string]any{"value": window}, "max_output": map[string]any{"value": output}}
 	}
-	budget := provimuxFindModel(t, body, "pmx-reasoning-budget").Routes[0].Reasoning
-	if budget == nil || budget.Levels == nil || len(budget.Levels) != 0 || budget.Budget == nil || !budget.Budget.DynamicAllowed {
-		t.Fatalf("budget-only reasoning = %+v", budget)
+	maxInput, levels := 272_000, []string{"low", "high"}
+	provimuxHoldEntries(t, map[string]any{
+		"anthropic/big":   map[string]any{"ref": "anthropic/big", "safe": limits(1_000_000, 64_000)},
+		"anthropic/small": map[string]any{"ref": "anthropic/small", "safe": limits(200_000, 32_000)},
+		"openai/listed":   map[string]any{"ref": "openai/listed", "safe": limits(nil, 128_000)},
+	}, &modellists.Document{Listings: map[string]modellists.Listing{"openai": {Provider: "openai", Models: []modellists.ListingModel{
+		{ID: "listed", MaxInput: &maxInput, Reasoning: &modellists.Reasoning{Levels: levels}}}}}})
+	named := func(ref string) provimuxRoute {
+		entry := ref
+		return provimuxRoute{Answered: &[]provimuxRouteAnswered{{Entry: &entry}}}
 	}
-	if !strings.Contains(raw, `"levels":[]`) {
-		t.Fatalf("budget-only levels not an empty array: %s", raw)
+	routeLimits, reasoning := provimuxRouteValues(provimuxRouteRefs(named("openai/listed")))
+	if intValue(routeLimits.Context) != 272_000 || intValue(routeLimits.Output) != 128_000 || reasoning == nil ||
+		strings.Join(reasoning.Levels, ",") != "low,high" || reasoning.Budget != nil {
+		t.Fatalf("R7 route: %+v %+v", routeLimits, reasoning)
 	}
-	if none := provimuxFindModel(t, body, "pmx-reasoning-none").Routes[0].Reasoning; none != nil {
-		t.Fatalf("reasoning without Thinking = %+v, want null", none)
+	expected := provimuxRoute{Expected: &modellists.ExpectedEntry{Ref: "anthropic/big"}}
+	if l, _ := provimuxRouteValues(provimuxRouteRefs(expected)); intValue(l.Context) != 1_000_000 {
+		t.Fatalf("an expected entry's route: %+v", l)
+	}
+	model := provimuxModelLimits([]provimuxRoute{named("anthropic/big"), named("anthropic/small")})
+	if intValue(model.Context) != 200_000 || intValue(model.Output) != 32_000 {
+		t.Fatalf("R8 model limits = %d/%d, want 200000/32000", intValue(model.Context), intValue(model.Output))
+	}
+	if model = provimuxModelLimits([]provimuxRoute{named("anthropic/big"), {}}); model.Context != nil || model.Output != nil {
+		t.Fatalf("a route naming no entry leaves the model's limits unknown: %+v", model)
 	}
 }
 
