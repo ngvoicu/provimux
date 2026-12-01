@@ -76,7 +76,7 @@ Purpose: a sentence the owner can paste anywhere and stand behind.
 - **The amount** is the headline: `totals.estimate.saved_by_caching_usd` of the period on screen. Whole dollars from $100, cents below; **rounded down**, so the line never says more than the page.
 - **The text**, English, in `src/provimux/locales/en.json` with the period as a variable:
   `Prompt caching through Provimux was worth $1,429 this month at API list prices.`
-  The owner's wording (T-107): it is a worth, not money saved, because the amount includes subscription requests at list price. The formulas are unchanged.
+  The owner's wording: it is a worth, not money saved, because the amount includes subscription requests at list price. The formulas are unchanged.
 - **Period words**: today, in the last 7 days, in the last 30 days, this month, last month, this year, so far.
 - **When there is no line to copy**: the button is disabled, with the reason beside it, when the amount is under $0.01 or negative, or when nothing in the period has a price.
 - It says "OpenRouter list prices" only when every priced model in the range has `price.source` `openrouter`; otherwise "list prices".
