@@ -51,7 +51,9 @@
         "out": { "type": "number", "minimum": 0 },
         "cr": { "type": "number", "minimum": 0, "description": "Cache read. Absent when the source publishes none." },
         "cw": { "type": "number", "minimum": 0, "description": "Cache write. Absent when the source publishes none." },
-        "cw1h": { "type": "number", "minimum": 0, "description": "1 hour cache write. Absent when the source publishes none." }
+        "cw1h": { "type": "number", "minimum": 0, "description": "1 hour cache write. Absent when the source publishes none." },
+        "cw30m": { "type": "number", "minimum": 0, "description": "30 minute cache write (OpenAI). Absent when the entry publishes none." },
+        "cw12h": { "type": "number", "minimum": 0, "description": "12 hour cache write (OpenAI). Absent when the entry publishes none." }
       }
     },
     "row": {
@@ -81,6 +83,8 @@
         "cw": { "type": "integer", "minimum": 0, "description": "token_breakdown.input.cache_write_tokens." },
         "cw5": { "type": "integer", "minimum": 0, "description": "The part of cw reported as 5 minute writes." },
         "cw1h": { "type": "integer", "minimum": 0, "description": "The part of cw reported as 1 hour writes." },
+        "cw30m": { "type": "integer", "minimum": 0, "description": "The part of cw reported as 30 minute writes (OpenAI)." },
+        "cw12h": { "type": "integer", "minimum": 0, "description": "The part of cw reported as 12 hour writes (OpenAI)." },
         "out": { "type": "integer", "minimum": 0, "description": "token_breakdown.output.total_tokens (reasoning included)." },
         "rsn": { "type": "integer", "minimum": 0, "description": "token_breakdown.output.reasoning_tokens." },
         "unc": { "type": "integer", "minimum": 0, "description": "token_breakdown.unclassified_tokens." },
