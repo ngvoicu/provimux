@@ -39,27 +39,32 @@ func (c *counters) add(o counters) {
 // tokens is every token of the counters: the three input buckets, output and unclassified.
 func (c counters) tokens() int64 { return c.In + c.Cr + c.Cw + c.Out + c.Unc }
 
-// amounts is 02-prices.md section 6: the cost and the cost without the cache, in dollars.
-// The saving is withoutCache - cost: net of the cache-write premium, and negative when writes cost
-// more than reads saved. No saving is claimed without a published cache-read price, and no premium
-// is assumed without a published cache-write price. cw5 is not in the formula; unc is in no amount.
-func amounts(c counters, p price) (cost, withoutCache float64) {
-	pr := p.In
-	if p.Cr != nil {
-		pr = *p.Cr
-	}
-	pw := p.In
-	if p.Cw != nil {
-		pw = *p.Cw
-	}
-	pw1 := pw
-	if p.Cw1h != nil {
-		pw1 = *p.Cw1h
-	}
+// amounts is 02-prices.md section 6: the cost and the cost without the cache, in dollars. The saving is
+// withoutCache - cost: net of the cache-write premium, and negative when writes cost more than reads saved. Each
+// bucket is counted at the entry's own rate for it: cache reads at its cache-read price, cache writes of an hour at
+// its 1-hour write price, other writes at its write price. No rate stands in for another: where a bucket holds tokens
+// and the entry publishes no rate for it, ok is false and the row is unpriced. cw5 is not in the formula; unc is in
+// no amount.
+func amounts(c counters, p price) (cost, withoutCache float64, ok bool) {
 	u, r, w, w1, o := float64(c.In), float64(c.Cr), float64(c.Cw), float64(c.Cw1h), float64(c.Out)
-	cost = (u*p.In + r*pr + (w-w1)*pw + w1*pw1 + o*p.Out) / 1_000_000
+	rate := func(tokens float64, published *float64) (float64, bool) {
+		if tokens == 0 {
+			return 0, true
+		}
+		if published == nil {
+			return 0, false
+		}
+		return tokens * *published, true
+	}
+	read, okRead := rate(r, p.Cr)
+	write, okWrite := rate(w-w1, p.Cw)
+	write1h, okWrite1h := rate(w1, p.Cw1h)
+	if !okRead || !okWrite || !okWrite1h {
+		return 0, 0, false
+	}
+	cost = (u*p.In + read + write + write1h + o*p.Out) / 1_000_000
 	withoutCache = ((u+r+w)*p.In + o*p.Out) / 1_000_000
-	return cost, withoutCache
+	return cost, withoutCache, true
 }
 
 // roundMoney rounds dollars to 6 decimals, at the end only.
