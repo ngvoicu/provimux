@@ -11,8 +11,8 @@ import (
 
 // Register ensures the config-access provider is available to the access manager.
 //
-// Provimux: an empty client-key list refuses every request; only access.allow-unauthenticated (accepted with a
-// loopback listener alone) serves without a key. See RegisterFor and provimux_access.go.
+// Provimux: an empty client-key list refuses every request; only access.allow-unauthenticated, decided at start
+// against the bound listener (loopback only), serves without a key. See provimux_access.go.
 func Register(cfg *sdkconfig.SDKConfig) {
 	register(cfg, cfg != nil && cfg.AllowUnauthenticated, true)
 }
