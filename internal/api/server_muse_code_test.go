@@ -329,8 +329,13 @@ func TestMuseCodeModelsUsesFullCPACatalogWithoutUpstreamRelay(t *testing.T) {
 	if !museImg.Get("is_hidden").Bool() || museImg.Get("tool_call").Bool() {
 		t.Fatalf("muse-image-1.0 expected hidden with tool_call=false: %s", museImg.Raw)
 	}
-	if len(entries["claude-sonnet-4-5-20250929"].Get("metadata.muse-code.variants").Map()) == 0 {
-		t.Fatalf("claude-sonnet-4-5-20250929 should advertise derived reasoning variants")
+	// Provimux: no entry is named for these models, so no reasoning variant or limit is told, whatever the registry
+	// states (prices-and-cache.md 4.0).
+	if variants := entries["claude-sonnet-4-5-20250929"].Get("metadata.muse-code.variants"); variants.Exists() && len(variants.Map()) > 0 {
+		t.Fatalf("claude-sonnet-4-5-20250929 advertises reasoning variants no entry named: %s", variants.Raw)
+	}
+	if got := entries["gpt-6.1-sol"].Get("metadata.muse-code.limit.context").Int(); got != 0 {
+		t.Fatalf("gpt-6.1-sol context = %d, want none told", got)
 	}
 }
 
@@ -603,36 +608,18 @@ func TestMuseCodeModelsSupportsHomeModeOAuthSettingsHotReloadAndPluginIntercepto
 		t.Fatalf("len(entries) = %d, want 6; body=%s", len(entries), rec.Body.String())
 	}
 
-	// codex-free bucket matches OAuthSettings["codex"].
-	if got := entries["gpt-free-model"].Get("metadata.muse-code.limit.context").Int(); got != 600000 {
-		t.Fatalf("codex-free gpt-free-model context = %d, want 600000", got)
+	// Provimux: Home holds no providers.dev entry, so no model's limits, reasoning levels or image input are told,
+	// whatever Home, the OAuth settings or the static catalog state (prices-and-cache.md 4.0).
+	for id, entry := range entries {
+		mc := entry.Get("metadata.muse-code")
+		if mc.Get("limit.context").Int() != 0 || mc.Get("limit.output").Int() != 0 || mc.Get("variants").Exists() ||
+			mc.Get("reasoning").Bool() || mc.Get("attachment").Bool() {
+			t.Fatalf("%s tells a value no entry named: %s", id, entry.Raw)
+		}
 	}
-	// Cross-route identity isolation: claude (id=gpt-6.1-sol, name=claude-opus-4-6, 350k) +
-	// codex-pro (id=gpt-6.1-sol, name=gpt-6.1-sol, 272k) MUST cap context conservatively at 272000!
-	if got := entries["gpt-6.1-sol"].Get("metadata.muse-code.limit.context").Int(); got != 272000 {
-		t.Fatalf("cross-route Home gpt-6.1-sol context = %d, want 272000; entry=%s", got, entries["gpt-6.1-sol"].Raw)
-	}
-	// codex-plus + canonical name matches OAuthSettings["codex"] ("gpt-5.6-sol") and enriches static metadata.
-	plusAlias := entries["gpt-plus-alias"]
-	if plusAlias.Get("metadata.muse-code.limit.context").Int() != 750000 || !plusAlias.Get("metadata.muse-code.reasoning").Bool() {
-		t.Fatalf("codex-plus canonical name alias failed enrichment/settings: %s", plusAlias.Raw)
-	}
-	// claude canonical name ("claude-opus-4-6") enriches static metadata and matches OAuthSettings["claude"], without leaking internal keys.
 	claudeAlias := entries["my-claude-alias"]
-	if claudeAlias.Get("metadata.muse-code.limit.context").Int() != 350000 || !claudeAlias.Get("metadata.muse-code.variants.max").Exists() {
-		t.Fatalf("claude canonical name alias failed enrichment/settings: %s", claudeAlias.Raw)
-	}
 	if claudeAlias.Get("name").Exists() || claudeAlias.Get("MetadataModelID").Exists() {
 		t.Fatalf("public response must not expose internal canonical name or MetadataModelID: %s", claudeAlias.Raw)
-	}
-	// Explicit empty supportedInputModalities: [] in Home does not fall back to static attachment=true.
-	if entries["muse-wonder-1.0"].Get("metadata.muse-code.attachment").Bool() {
-		t.Fatalf("explicit empty supportedInputModalities in Home must keep attachment=false: %s", entries["muse-wonder-1.0"].Raw)
-	}
-	// Multi-section Home model merges conservatively across claude + openai-compat.
-	shared := entries["shared-home-model"].Get("metadata.muse-code")
-	if shared.Get("attachment").Bool() || shared.Get("limit.context").Int() != 128000 || shared.Get("limit.output").Int() != 16384 || shared.Get("variants.low").Exists() || !shared.Get("variants.medium").Exists() {
-		t.Fatalf("multi-section Home model did not merge conservatively: %s", shared.Raw)
 	}
 
 	// 3. Home error envelopes and empty Home catalog via full server.engine.
