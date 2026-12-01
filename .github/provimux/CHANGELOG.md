@@ -39,3 +39,16 @@ install's first start ends with a request that works.**
   to tell whether another install shares the rest; and how to give Provimux an auth folder of its own.
 - **Homebrew 6.0.12 or newer.** The formula's install steps need it; an older Homebrew now stops with that message
   before installing anything, in place of `undefined method 'unless_path_exists'`.
+- **Docker, Compose and the release archives start as written.** The Docker steps make `config.yaml` from the
+  image's template before the first `docker run` (without it Docker mounts an empty folder and the gateway stops),
+  and say that the console in a container needs `management.allow-remote: true`. `docker-compose.yml` runs
+  Provimux's own image, `ghcr.io/ngvoicu/provimux:latest`, in place of upstream's, and builds from
+  `.github/provimux/Dockerfile`. The release-archive steps go on past the download: copy the template, set the
+  keys, start, and check `/v1/models`.
+- **The console is local by default, and the README says so:** from another machine its page opens but the sign-in
+  is refused until `management.allow-remote: true`.
+- **The READMEs in a release archive keep their links.** Their images and documents point at the release's files on
+  GitHub, `../LICENSE` at the archive's own `LICENSE`, and the release fails when a link names no file.
+- **The SDK guides** (English and Chinese) use the `/v8` module path, public packages only, and the current
+  executor and translator signatures, and say how to embed Provimux rather than upstream CLIProxyAPI (a `replace`
+  to `github.com/ngvoicu/provimux/v8`).
