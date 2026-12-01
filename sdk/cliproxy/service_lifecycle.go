@@ -448,7 +448,7 @@ func (s *Service) ensureAuthDir() error {
 	info, err := os.Stat(authDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if mkErr := os.MkdirAll(authDir, 0o755); mkErr != nil {
+			if mkErr := os.MkdirAll(authDir, 0o700); mkErr != nil { // Provimux: owner-only (upstream 0755)
 				return fmt.Errorf("cliproxy: failed to create auth directory %s: %w", authDir, mkErr)
 			}
 			log.Infof("created missing auth directory: %s", authDir)
@@ -459,6 +459,7 @@ func (s *Service) ensureAuthDir() error {
 	if !info.IsDir() {
 		return fmt.Errorf("cliproxy: auth path exists but is not a directory: %s", authDir)
 	}
+	provimuxOwnerOnlyAuthDir(authDir)
 	return nil
 }
 
