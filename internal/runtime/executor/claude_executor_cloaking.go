@@ -3838,9 +3838,7 @@ func upgradeClaudeCacheControlTTLBeforeLast1hDoc(doc *ojson.Doc) bool {
 func applyClaudeCacheControlTTLPolicyDoc(
 	doc *ojson.Doc,
 	cpaOwnsCacheControl bool,
-	cloaked bool,
-	fp claudeFingerprintPolicy,
-	wireSettings claudeCloakSettings,
+	default1h bool,
 	isSubagent, subagent1h, isProbeOrHelper, explicitCacheMode bool,
 	preEvictHas5m, preEvictHas1h bool,
 ) {
@@ -3862,12 +3860,6 @@ func applyClaudeCacheControlTTLPolicyDoc(
 		// the prefix at 1h.
 		return
 	}
-	effectiveCloakCacheTTL := ""
-	if cloaked {
-		effectiveCloakCacheTTL = wireSettings.cacheTTL
-	}
-	default1h := effectiveCloakCacheTTL == config.ClaudeCloakCacheTTL1h ||
-		(effectiveCloakCacheTTL == "" && fp.ProfileClaudeCodeCLI)
 	if default1h {
 		upgradeClaudeCacheControlTTLDoc(doc, claudeCacheControlTTL1h)
 		return
