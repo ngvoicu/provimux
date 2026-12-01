@@ -2,6 +2,7 @@ package owneronly
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,7 +18,19 @@ func mode(t *testing.T, path string) os.FileMode {
 	return info.Mode().Perm()
 }
 
-func TestDirTightensDirectoryAndItsEntries(t *testing.T) {
+func write(t *testing.T, path string, perm os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only the files Provimux writes are tightened; an unrelated file (a 0755 helper, a 0644 note), the folder itself,
+// subfolders and symlinks keep their modes.
+func TestAuthFilesTightensOnlyProvimuxFiles(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix file modes")
 	}
@@ -25,70 +38,53 @@ func TestDirTightensDirectoryAndItsEntries(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
+	ours := map[string]os.FileMode{"claude-a.json": 0o644, "codex-b.JSON": 0o664, "kv.db": 0o644, "kv.db.affinity": 0o640,
+		"kv.db.affinity-key": 0o644, "provimux-answered.v1": 0o644, "already.json": 0o600}
+	for name, perm := range ours {
+		write(t, filepath.Join(dir, name), perm)
 	}
-	must(os.WriteFile(filepath.Join(dir, "claude-a.json"), []byte("{}"), 0o600))
-	must(os.WriteFile(filepath.Join(dir, "codex-b.json"), []byte("{}"), 0o600))
-	must(os.WriteFile(filepath.Join(dir, "already.json"), []byte("{}"), 0o600))
-	must(os.Mkdir(filepath.Join(dir, "model-lists"), 0o700))
-	outside := filepath.Join(t.TempDir(), "outside.txt")
-	must(os.WriteFile(outside, []byte("x"), 0o600))
-	must(os.Chmod(outside, 0o644))
-	must(os.Symlink(outside, filepath.Join(dir, "link")))
-	must(os.Chmod(dir, 0o755))
-	must(os.Chmod(filepath.Join(dir, "claude-a.json"), 0o644))
-	must(os.Chmod(filepath.Join(dir, "codex-b.json"), 0o664))
-	must(os.Chmod(filepath.Join(dir, "model-lists"), 0o755))
-
-	result, err := Dir(dir)
-	if err != nil {
+	others := map[string]os.FileMode{"helper.sh": 0o755, "notes.txt": 0o644, "kv.db.bak": 0o644}
+	for name, perm := range others {
+		write(t, filepath.Join(dir, name), perm)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if !result.Dir || result.DirFound != 0o755 || result.Files != 2 || result.Subdirs != 1 {
-		t.Fatalf("result %+v", result)
+	write(t, filepath.Join(dir, "sub", "deep.json"), 0o644)
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	write(t, outside, 0o644)
+	if err := os.Symlink(outside, filepath.Join(dir, "link.json")); err != nil {
+		t.Fatal(err)
 	}
-	for path, want := range map[string]os.FileMode{
-		dir: 0o700, filepath.Join(dir, "claude-a.json"): 0o600, filepath.Join(dir, "codex-b.json"): 0o600,
-		filepath.Join(dir, "already.json"): 0o600, filepath.Join(dir, "model-lists"): 0o700,
-		outside: 0o644, // a symlink's target is not ours to change
-	} {
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := AuthFiles(dir)
+	if err != nil || changed != 6 {
+		t.Fatalf("changed %d, err %v; want 6, nil", changed, err)
+	}
+	for name := range ours {
+		if got := mode(t, filepath.Join(dir, name)); got != 0o600 {
+			t.Errorf("%s: %04o, want 0600", name, got)
+		}
+	}
+	for name, perm := range others {
+		if got := mode(t, filepath.Join(dir, name)); got != perm {
+			t.Errorf("unrelated %s: %04o, want it kept at %04o", name, got, perm)
+		}
+	}
+	for path, want := range map[string]os.FileMode{dir: 0o755, filepath.Join(dir, "sub"): 0o755,
+		filepath.Join(dir, "sub", "deep.json"): 0o644, outside: 0o644} {
 		if got := mode(t, path); got != want {
-			t.Errorf("%s: %04o, want %04o", path, got, want)
+			t.Errorf("%s: %04o, want it kept at %04o", path, got, want)
 		}
 	}
-	again, err := Dir(dir)
-	if err != nil || again.Changed() {
-		t.Fatalf("second pass: %+v, %v", again, err)
+	if again, err := AuthFiles(dir); err != nil || again != 0 {
+		t.Fatalf("second pass: %d, %v", again, err)
 	}
-	if missing, err := Dir(filepath.Join(dir, "missing")); err != nil || missing.Changed() {
-		t.Fatalf("missing dir: %+v, %v", missing, err)
-	}
-}
-
-func TestDirRefusesHomeAndRoot(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix file modes")
-	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	for _, dir := range []string{"/", home, filepath.Dir(home)} {
-		if _, err := Dir(dir); !errors.Is(err, ErrNotOwnDir) {
-			t.Errorf("%s: err %v, want ErrNotOwnDir", dir, err)
-		}
-	}
-	inside := filepath.Join(home, ".cli-proxy-api")
-	if err := os.Mkdir(inside, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Dir(inside); err != nil {
-		t.Fatalf("a directory inside home: %v", err)
-	}
-	if got := mode(t, inside); got != 0o700 {
-		t.Fatalf("inside home: %04o", got)
+	if missing, err := AuthFiles(filepath.Join(dir, "missing")); err != nil || missing != 0 {
+		t.Fatalf("missing dir: %d, %v", missing, err)
 	}
 }
 
@@ -97,12 +93,7 @@ func TestFileAndOpenFile(t *testing.T) {
 		t.Skip("Unix file modes")
 	}
 	path := filepath.Join(t.TempDir(), "c.yaml")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	write(t, path, 0o644)
 	found, changed, err := File(path)
 	if err != nil || !changed || found != 0o644 || mode(t, path) != 0o600 {
 		t.Fatalf("File: %04o %v %v, now %04o", found, changed, err, mode(t, path))
@@ -118,5 +109,24 @@ func TestFileAndOpenFile(t *testing.T) {
 	found, changed, err = OpenFile(f)
 	if err != nil || !changed || found != 0o640 || mode(t, path) != 0o600 {
 		t.Fatalf("OpenFile: %04o %v %v, now %04o", found, changed, err, mode(t, path))
+	}
+}
+
+// A mode change the system refuses (a file owned by another user) is reported, never taken as done.
+func TestFileReportsARefusedChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file modes")
+	}
+	path := filepath.Join(t.TempDir(), "c.yaml")
+	write(t, path, 0o644)
+	defer SetChmodErrorForTests(&fs.PathError{Op: "chmod", Path: path, Err: fs.ErrPermission})()
+	found, changed, err := File(path)
+	if !errors.Is(err, fs.ErrPermission) || changed || found != 0o644 || mode(t, path) != 0o644 {
+		t.Fatalf("File: %04o %v %v", found, changed, err)
+	}
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "a.json"), 0o644)
+	if n, err := AuthFiles(dir); n != 0 || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("AuthFiles: %d, %v", n, err)
 	}
 }
