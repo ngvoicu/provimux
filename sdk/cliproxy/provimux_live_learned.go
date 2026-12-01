@@ -110,7 +110,7 @@ func provimuxStoreLearned(provider string) []*ModelInfo {
 				continue
 			}
 			seen[key] = struct{}{}
-			learned = append(learned, provimuxLearnedModel(model))
+			learned = append(learned, provimuxComposeLearned(provider, model))
 		}
 	}
 	return learned
@@ -197,24 +197,4 @@ func provimuxListKeyOfRegistered(provider, id string) string {
 		key = native
 	}
 	return key
-}
-
-// provimuxLearnedModel is a learned model (one the catalog lacks) as the vendor's list describes it: what the gateway
-// registers to shape the requests it sends. No providers.dev value is added; a list tells a client the values of the
-// entry a route names (modellists.ValuesOf), never these.
-func provimuxLearnedModel(live *ModelInfo) *ModelInfo {
-	if live == nil {
-		return nil
-	}
-	out := cloneLiveModel(live)
-	if live.NativeCapabilities != nil {
-		capabilities := *live.NativeCapabilities
-		out.NativeCapabilities = &capabilities
-	}
-	return out
-}
-
-// provimuxLearnedFieldSources names, for a learned model, the fields the vendor's list stated ("live").
-func provimuxLearnedFieldSources(out map[string]string, live *ModelInfo) {
-	provimuxFieldSources(out, live, nil, true)
 }

@@ -6,7 +6,7 @@ Design, 2026-11-22. This is the design only: no code exists yet. Section 9 was a
 
 **Changed by the owner, later on 2026-11-22.** router-for-me's catalog stays, permanently, as Provimux's base list. Ours go on top of it: the vendor's live list first, then providers.dev (P3), then router-for-me's catalog. Steps P1 and P5 are dropped. Sections 1 and 6.2 carry a note; section 13 says what this means for the code as built. Where the text below says "never from router-for-me" or "built from our own sources", this decision replaces it.
 
-**Changed again on 2026-12-01 (the owner's rule "clients read providers.dev as is").** No listing value is a model's: providers.dev's listings no longer fill the catalog's gaps or a learned model's fields, and what a list tells a client of a model's window, output limit, levels and kinds of input is read from the entries its routes name, or is unknown. The vendor's live list, else the catalog, still decides which models a login offers. Section 13.6 says what was removed; it replaces 13.5's field rules.
+**Changed again on 2026-12-01 (the owner's rule "clients read providers.dev as is").** What a list tells a client of a model's window, output limit, levels and kinds of input is read from the entries its routes name, or is unknown. What the gateway sends is unchanged: 13.5's fills still shape requests. Section 13.6 says which is which.
 
 **Read from.**
 
@@ -924,19 +924,14 @@ Built on branch `providers-dev-lists`, from `003d1f273` (8.1.1-pmx.2). The tests
 
 **What this keeps of 13.1.** Everything: a value the catalog states is the value registered, for every login type, as on 8.1.1-pmx.2. providers.dev only fills a field that both the catalog and the vendor's list leave empty. This replaces "providers.dev's values on top of the catalog's" of lines 7, 853 and 860. A listing matches models by id and by its rows' `aliases`.
 
-### 13.6 Listings are no model's data (2026-12-01)
+### 13.6 Listings shape requests and are no client's data (2026-12-01)
 
-The owner's rule of 2026-12-01: Provimux and the clients read providers.dev's data as is; where providers.dev has no value, a client says unknown. What 13.5 built on top of the catalog is removed:
+The owner's rule of 2026-12-01: Provimux and the clients read providers.dev's data as is; where providers.dev has no value, a client says unknown. The chief's exception of the same day: what Provimux sends upstream stays as on pmx.3, so the catalog, the vendor's list and 13.5's fills keep shaping requests.
 
-| Removed | Now |
+| What | Now |
 |---|---|
-| The overlay (`internal/registry/provimux_catalog_overlay.go`), and its three one-line seams in `model_updater.go`, `devin_models.go` and `catalog_sources.go` | gone: upstream's lines are back. No reader of the catalog sees a listing value |
-| providers.dev's fields in a learned model (`provimuxComposeLearned`) | a learned model is the vendor's list's, as it states it (`provimuxLearnedModel`) |
-| The `published` source of the status endpoint's fields | gone: a field's source is `live` or `built-in` |
-| The login types' listings, and `kimi` read as `kimi-code-plan-global` | the listings of every provider the request-to-provider map names (`prices-and-cache.md` 6.2). No Kimi plan is inferred: a Kimi login names no entry (6.1 there) |
-| Registering a login's models again when a listing changes | nothing to register: listings change no model |
+| 13.5's overlay and learned-model fields (`provimux_catalog_overlay.go`, `provimuxComposeLearned`), the login types' listings (`kimi` read as `kimi-code-plan-global` among them), the `published` source of the status endpoint, registering again when a listing changes | **kept as on pmx.3, for what is sent**: a learned model whose vendor states no output limit is still sent its listing's `max_output` as `max_tokens` (`TestProvimuxLearnedModelShapesWhatIsSent`) |
+| What a client or the console is told of a model: window, output limit, levels, kinds of input, in every list format and in `model-routes` | **the values of the entries a model's routes name** (`prices-and-cache.md` 4.0), by providers.dev's rules R2, R7 and R8: null, an empty level list, or left out where none is named, where one account names none, or where none states one. Never the registry's (catalog, vendor, 13.5's fills), Home's, an operator's window setting, or a default; the Claude format's 200,000 and 64,000 are gone |
+| The listings asked for | the login types' listings as on pmx.3, and those of every provider the request-to-provider map names (`prices-and-cache.md` 6.2), in the one request |
 
-What a model list tells a client (`prices-and-cache.md` 4.0): the Claude-format, Gemini-format and Codex client lists give the window, output limit and, where the format has them, the kinds of input of the entries a model's routes name, by providers.dev's rules R2, R7 and R8; null, or left out, where none is named or none states one. The 200,000 and 64,000 the Claude format gave a model with no limit are gone (null). The catalog and the vendor's list are still what the gateway registers to shape the requests it sends (the thinking pipeline, an executor's default output limit); they are no longer told as the model's values.
-
-What stays: the vendor's live list, else the catalog, decides which models a login offers; the listings are fetched, kept on disk and switched as 13.5 says (`models.published-lists`), now for the entries' providers.
-
+So the registry still holds 13.5's filled values, and they decide what is sent; they are not a model's values for anyone who reads a list.

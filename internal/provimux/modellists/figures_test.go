@@ -750,3 +750,44 @@ func TestFiguresEntryPageURL(t *testing.T) {
 		}
 	}
 }
+
+// An upgrade from pmx.3 without network: its disk copy (schema 1, contract 1's records under "entries") is read and
+// held, so contract 1 gives the same figures as before (the review's 450-entry cache); the next accepted fetch replaces
+// it with the summaries.
+func TestFiguresReadsAPmx3DiskCopy(t *testing.T) {
+	fixture, _ := loadFiguresFixture(t)
+	server := newFiguresStandIn(t, figuresVolume(t, 450), fixture.Version, fixture.Generated)
+	fetched, err := fetchFiguresFrom(server, nil)
+	if err != nil || len(fetched.Document.Entries) != 450 {
+		t.Fatalf("fixture: %v", err)
+	}
+	doc := fetched.Document
+	pmx3 := map[string]any{"schema": 1, "providers": "anthropic,antigravity,claude-subscription,devin,github-copilot,google,google-vertex,meta-subscription,openai,openai-codex,openrouter,xai",
+		"dataset_version": doc.DatasetVersion, "generated_at": doc.GeneratedAt, "fetched_at": doc.FetchedAt, "total": doc.Total,
+		"pages": doc.Pages, "entries": doc.Entries, "unread": doc.Unread}
+	data, err := json.Marshal(pmx3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err = os.WriteFile(filepath.Join(dir, FiguresFileName), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	held, err := NewStore(dir).ReadFigures(figuresTestNow)
+	if err != nil || held == nil {
+		t.Fatalf("pmx.3's copy was not read: %v", err)
+	}
+	before := BuildFiguresView(true, doc, SelectAll)
+	after := BuildFiguresView(true, held, SelectAll)
+	if after.State != FiguresStateHeld || len(after.Entries) != 450 || !reflect.DeepEqual(asJSONValue(t, after), asJSONValue(t, before)) {
+		t.Fatalf("contract 1 from pmx.3's copy: %d entries, state %s", len(after.Entries), after.State)
+	}
+	if len(held.Summaries) != 0 {
+		t.Fatal("pmx.3's copy holds no summary")
+	}
+	// The next fetch sends no ETag of the old request and replaces the copy.
+	again, err := fetchFiguresFrom(server, held)
+	if err != nil || again.NotModified || again.Document == nil || len(again.Document.Summaries) != 450 {
+		t.Fatalf("the next fetch: %+v %v", again, err)
+	}
+}
