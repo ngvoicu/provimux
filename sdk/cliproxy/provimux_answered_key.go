@@ -135,6 +135,7 @@ var provimuxAnsweredByHomeLogged atomic.Bool
 // provimuxSetAnsweredBy puts models.answered-by of cfg in force, where the service commits a config and from the
 // first config of a start, which is not committed. In Home mode it stays off, and the log says so once.
 func provimuxSetAnsweredBy(cfg *config.Config) {
+	provimuxExpectedConfig.Store(cfg) // contract 2: the payload rules and the Claude keys in force
 	on := cfg != nil && cfg.Models.AnsweredByOn()
 	if on && provimuxHomeMode(cfg) {
 		on = false
