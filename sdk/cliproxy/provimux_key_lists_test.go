@@ -723,8 +723,8 @@ func TestProvimuxKeyGeminiOwnHost(t *testing.T) {
 	cfg.GeminiKey = []config.GeminiKey{{APIKey: "AIza-gw", BaseURL: stand.URL, Models: []config.GeminiModel{{Name: "gemini-4-pro", Alias: "pro"}}}}
 	svc, auths := keyService(t, cfg)
 	key := auths[0]
-	if kind, _ := keyModelListKind(cfg, key); kind != keyKindGemini {
-		t.Fatalf("kind = %q", kind)
+	if info, _ := resolveKeyModelList(cfg, key); info.kind != keyKindGemini {
+		t.Fatalf("kind = %q", info.kind)
 	}
 	svc.registerModelsForAuth(t.Context(), key)
 	keyRefresh(svc, false)
@@ -747,8 +747,8 @@ func TestProvimuxKeyGeminiGoogleHostWithRows(t *testing.T) {
 	cfg.GeminiKey = []config.GeminiKey{{APIKey: "AIza-google", Models: []config.GeminiModel{{Name: "gemini-4-pro", Alias: "pro"}}}}
 	svc, auths := keyService(t, cfg)
 	key := auths[0]
-	if kind, _ := keyModelListKind(cfg, key); kind != "gemini" {
-		t.Fatalf("kind = %q", kind)
+	if info, _ := resolveKeyModelList(cfg, key); info.kind != "gemini" {
+		t.Fatalf("kind = %q", info.kind)
 	}
 	list := keyList("gemini-4-pro", "gemini-4-flash")
 	liveModelLists.put(key.ID, liveModelList{identity: liveModelListIdentity(key), provider: "gemini", ids: list.ids, extra: list.extra, fetchedAt: liveModelListNow()})
