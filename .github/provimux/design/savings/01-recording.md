@@ -19,9 +19,9 @@ A new package `internal/provimux/savings` holds everything. It registers one usa
 - recording begins when the management routes exist, which is when a management key is configured (`internal/api/server.go:285-287`, `server_reload.go:149`, `:158`). Without a key nobody could read the page; this is also the rule of upstream's usage queue (`server.go:285`);
 - test binaries of other packages, which never build the API server, record nothing.
 
-`Start` is idempotent and starts one goroutine, the saver (section 5). Recording then lasts as long as the process: removing the management key later stops the endpoint (404), not the recording, whose totals stay in the user's own local store (the chief's decision in T-116; `05` check 18).
+`Start` is idempotent and starts one goroutine, the saver (section 5). Recording then lasts as long as the process: removing the management key later stops the endpoint (404), not the recording, whose totals stay in the user's own local store (decided after the first review; `05` check 18).
 
-`HandleUsage` runs on the usage manager's goroutine. It reduces the record to the fields below, takes a small lock of its own (`inMu`, which guards only the incoming deltas and is never held across anything else), adds the numbers to a map, and returns. It does no I/O and never waits for the disk, not even while a save round is stuck in a write (section 5). It measures about 220 ns per record, one allocation of 16 bytes, the same with a save round blocked in a write and about 236 ns with rounds running back to back on a real bbolt file (T-122, `BenchmarkHandleUsage*`).
+`HandleUsage` runs on the usage manager's goroutine. It reduces the record to the fields below, takes a small lock of its own (`inMu`, which guards only the incoming deltas and is never held across anything else), adds the numbers to a map, and returns. It does no I/O and never waits for the disk, not even while a save round is stuck in a write (section 5). It measures about 220 ns per record, one allocation of 16 bytes, the same with a save round blocked in a write and about 236 ns with rounds running back to back on a real bbolt file (`BenchmarkHandleUsage*`).
 
 ### What is taken from a record
 
@@ -29,7 +29,7 @@ A new package `internal/provimux/savings` holds everything. It registers one usa
 |---|---|---|
 | day | `RequestedAt` (`time.Now()` when zero) | calendar day in the server's zone, section 6 |
 | kind `k` | `AuthType` | `oauth` or `apikey` as `Auth.AuthKind()` gives them (`sdk/cliproxy/auth/classification.go:30-50`, set at `usage_helpers.go:150`); anything else, and empty, is `unknown` |
-| provider `p` | the account's provider: what the model registry has for the record's `AuthID` (`registry.ProvimuxClientProvider`); `Provider` (the executor's identifier) when the registry has none | trimmed, lower case, at most 64 bytes; empty is `unknown`: `claude`, `codex`, `gemini`, `vertex`, `aistudio`, `antigravity`, `xai`, `kimi`, `meta`, `devin`, or the name of an OpenAI-compatible entry. The account's, not the executor's (T-116): a Kimi login served through its Claude Messages route runs the embedded Claude executor (`kimi_executor.go:114`), whose identifier is `claude`. The executor's `Provider` still chooses the token semantics (section 3) |
+| provider `p` | the account's provider: what the model registry has for the record's `AuthID` (`registry.ProvimuxClientProvider`); `Provider` (the executor's identifier) when the registry has none | trimmed, lower case, at most 64 bytes; empty is `unknown`: `claude`, `codex`, `gemini`, `vertex`, `aistudio`, `antigravity`, `xai`, `kimi`, `meta`, `devin`, or the name of an OpenAI-compatible entry. The account's, not the executor's: a Kimi login served through its Claude Messages route runs the embedded Claude executor (`kimi_executor.go:114`), whose identifier is `claude`. The executor's `Provider` still chooses the token semantics (section 3) |
 | host `h` | `BaseURL` | only for kind `apikey`: lower-cased hostname of the URL (`url.Parse(...).Hostname()`), else `""`. The rule of `provimuxBaseURLHost` (`internal/api/handlers/management/provimux_model_routes.go:289-298`). Never the path, the port or user info |
 | model `m` | `Model` | trimmed, lower case, at most 128 bytes; empty is `unknown`. It is the upstream model: the conductor resolves aliases and removes a credential's prefix before the executor runs (`sdk/cliproxy/auth/conductor_execution.go:998`, `conductor_models.go:770-783`), and executors remove the thinking suffix (`thinking.ParseSuffix(req.Model).ModelName`, e.g. `openai_compat_executor.go:130-132`, `claude_executor_execute.go:42`) |
 | client key | `APIKey` | the key the client sent (`manager.go:42`, `usage_helpers.go:912-932`), turned into an id and a tail, section 7. Never `Source`, which can be the provider's key (`usage_helpers.go:964-1001`) |
@@ -110,7 +110,7 @@ Twelve increments per record would be about 100 ms of disk per request on the us
 | Key | Value | Written |
 |---|---|---|
 | `provimux:savings:v1:day:<YYYY-MM-DD>` | the day's totals, JSON, `schemas/day.schema.json` | while the day changes, every 10 s at most |
-| `provimux:savings:v1:meta` | `{"v":1,"created_at":"<RFC 3339>","first_day":"<YYYY-MM-DD>","key_secret":"<base64 of 32 random bytes>"}` | once; again only when a day before `first_day` is about to be written, **before** that day (T-125) |
+| `provimux:savings:v1:meta` | `{"v":1,"created_at":"<RFC 3339>","first_day":"<YYYY-MM-DD>","key_secret":"<base64 of 32 random bytes>"}` | once; again only when a day before `first_day` is about to be written, **before** that day |
 | `provimux:savings:v1:prices:openrouter` | the last OpenRouter price list that was downloaded, `02-prices.md` section 2 | when a downloaded list differs from the saved one |
 
 No key has a TTL (`KVSet` without `EX`/`PX` stores no expiry, `bolt_store.go:296-367`), so the sweeper never removes them. The `v1` in the key is the layout's version; a counter added later goes into the same value (readers ignore what they do not know, absent means 0).
@@ -121,7 +121,7 @@ Dates in a range are computed, so reading a range is one `KVMGet` of its day key
 
 ### Deltas since the last save
 
-Memory holds only what was recorded since the last successful write of each day: per day, counters per combination (kind, provider, host, model and **the client key itself**, section 7). Never a day's totals, never a copy of what the store holds; there is nothing in memory that describes a store, so nothing to bind to one or to invalidate when it changes (T-122).
+Memory holds only what was recorded since the last successful write of each day: per day, counters per combination (kind, provider, host, model and **the client key itself**, section 7). Never a day's totals, never a copy of what the store holds; there is nothing in memory that describes a store, so nothing to bind to one or to invalidate when it changes.
 
 | Lock | Guards | Held |
 |---|---|---|
@@ -131,7 +131,7 @@ Memory holds only what was recorded since the last successful write of each day:
 A round or a query first moves `incoming` into the deltas (under `mu`, taking `inMu` for the swap). Every 10 seconds, and on `FlushNow`, a round then does, under `mu`:
 
 1. Read `meta` and the list copy of the store **in use now** (one `KVMGet`); on a store without `meta`, write it (`KVSetNX`, then `KVGet` for the value that won; section 7).
-2. Read every day that has deltas (one `KVMGet`). If the earliest of them is before `meta.first_day`, write `meta` with that day first; if that write fails, no day is written this round and every delta waits. The index may be too early (harmless: `period=all` starts at an empty day) but never later than a stored day, which `period=all` would miss (T-124 finding 14).
+2. Read every day that has deltas (one `KVMGet`). If the earliest of them is before `meta.first_day`, write `meta` with that day first; if that write fails, no day is written this round and every delta waits. The index may be too early (harmless: `period=all` starts at an empty day) but never later than a stored day, which `period=all` would miss (third review, finding 14).
 3. Per day: add the deltas to the rows read (by key id, with the secret of that store's `meta`), apply the row limit to the merged rows (a repeat of a row takes no slot), give rows without a price the one in use now (`02-prices.md` section 5), encode and `KVSet` the whole value.
 4. **Only after the write succeeded**, forget that day's deltas. A failed read or write keeps all of them for the next round; nothing is dropped. The error is logged once per streak of failures, and once more when writes succeed again.
 
@@ -143,7 +143,7 @@ Consequences:
 - **Nothing is counted twice.** The value written is the stored total plus deltas that are forgotten in the same critical section; writing it again cannot happen, because the deltas are gone once written. Each round reads the day again, so another writer of the file (a second Provimux on it, not supported) would lose nothing either.
 - **A crash or `kill -9` loses at most what was recorded since the last write**: up to 10 seconds of records, more while the store is failing. The page does not show that loss; it is the price of not touching the disk per request.
 - **A clean stop loses nothing that reached the recorder.** `Service.Shutdown` stops the API server (`sdk/cliproxy/service_lifecycle.go:370`), then closes the store (`:396`), then stops the usage manager (`:404`). One added line calls `FlushNow` just before the store closes (`05`, section 2). A record still in the usage manager's queue at that instant is lost; the server has stopped accepting requests by then.
-- **The price list copy** follows the store in use: every round, idle ones and the clean flush included, compares the downloaded list with that store's copy and writes it when the store has none or an older, different one; there is no memory of which store was last given it (T-124 finding 7). An idle round makes this one read only once a list was downloaded.
+- **The price list copy** follows the store in use: every round, idle ones and the clean flush included, compares the downloaded list with that store's copy and writes it when the store has none or an older, different one; there is no memory of which store was last given it (third review, finding 7). An idle round makes this one read only once a list was downloaded.
 - **Write volume**: at most one write of the days with deltas every 10 s while there is traffic, none when idle. bbolt reuses the pages of the replaced value, so the file grows with the days kept, not with the writes. Each such round also reads those days and `meta` (about 2 ms for a year of days, section "Why not one key per counter").
 - **A query waits for a round in progress**, and a round for a query: at most one store write (about 9 ms) or one range read. `HandleUsage` waits for neither.
 - **Prices.** A row read from the store keeps the price it was written with (`basis` `recorded`). A row that exists only in the deltas, or was stored without a price, is valued with the current list and counted in `floating_requests` (`basis` `current`) until a write records its price. A row whose write is in flight or failed is therefore never `recorded`.
@@ -155,7 +155,7 @@ Consequences:
 | `server.kv-store.disabled: true` (`internal/config/config_types.go:483-490`), or home mode | the deltas accumulate in memory, bounded per day by the row limit (beyond it new combinations fold into `~other`) and to 400 days (the oldest dropped first, logged once). The endpoint answers from them with `recording.persistent: false`, every amount `current`. **They are lost on restart** |
 | the store cannot be opened (`CurrentKVClient` returns an error) | the same, retried every round; when it opens, the deltas are added to what the store holds and written |
 | a read or a write fails (disk full) | the deltas stay in memory and are retried every round; `recording.persistent` is false until a round writes every day it has; logged once per failure streak |
-| only the price list copy cannot be read (an idle round) or written | the copy is retried every round; `recording.persistent` is not touched, since it says only whether the days reach the store; logged once per streak of its own, and once when it succeeds again (T-127 7a) |
+| only the price list copy cannot be read (an idle round) or written | the copy is retried every round; `recording.persistent` is not touched, since it says only whether the days reach the store; logged once per streak of its own, and once when it succeeds again (fourth review, note 7a) |
 | the store is switched off at run time (config reload, `sdk/cliproxy/kv_store.go:18-22`) | the reload flushes first (`provimuxFlushSavings()`); from then on as the first row |
 | `server.kv-store.path` changes at run time (config reload) | nothing special. Before the reload changes the store, `applyKVStoreConfig` flushes to the store in use (`provimuxFlushSavings()`), so what was recorded before the switch normally lands in the old store. Whatever is not written by then (that flush failed or timed out, or a record arrived between the flush and the switch) is written to the store in use at the next round: **up to one save interval of usage made just before a switch can land in the new store**. Nothing is lost and nothing is counted twice; the old store is not touched again. Each store's days are read from that store, so its history is extended, never replaced, and its row limit is its own |
 | a day's value cannot be decoded | it is not overwritten: the day is skipped by the saver and by reads, an error is logged once per day with the key, no value. Its deltas are kept in memory (bounded as above) |
@@ -196,7 +196,7 @@ The clock and the zone are injected (`now func() time.Time`, `loc *time.Location
 The key is never written to the store, a log or a response.
 
 - **Id**: the first 16 hex characters of HMAC-SHA-256(`key_secret`, key). `key_secret` is 32 random bytes kept in `provimux:savings:v1:meta`. The process makes a random secret at `Start`. Every round that writes reads `meta` from the store in use and makes the ids with its secret; a store without `meta` gets the process's secret (`KVSetNX`, then `KVGet` for the value that won). The process's secret is never replaced by a store's, so a new store gets the process's own secret, not that of the store used before (but two new stores made by one process share it). The same key gives the same id for the life of the store; another installation gives another id.
-- **Tail**: the key's last 4 characters when the key has 16 or more, else none. It is kept per day in the value's `keys` map (id to tail), only for a row that refers to the id: a key whose record folds into `~other` leaves neither id nor tail (T-124 finding 15).
+- **Tail**: the key's last 4 characters when the key has 16 or more, else none. It is kept per day in the value's `keys` map (id to tail), only for a row that refers to the id: a key whose record folds into `~other` leaves neither id nor tail (third review, finding 15).
 - **No key**: a request without a client key has id `""`.
 - **Names**: none in this version. The response's key object has `name: null`; a later version keeps id to name under `provimux:savings:v1:key-names` and fills it, without touching the days.
 
@@ -206,15 +206,15 @@ Why the deltas are keyed by the key itself: an id can only be made with the secr
 
 ## 8. Corrections from the reviews
 
-### T-130 (after the fourth review, T-127)
+### After the fourth review
 
-| Note of T-127 | Now |
+| Note of the fourth review | Now |
 |---|---|
 | 7a. One failed idle read of the list copy (or a rejected write of it) left `recording.persistent` false until the next day write, though the days were safely stored | the list copy's errors are tracked apart (`listFailed`); `persistent` follows only the reads and writes of the days |
 
-### T-125 (after the third review, T-124)
+### After the third review
 
-| Finding of T-124 | Now |
+| Finding of the third review | Now |
 |---|---|
 | 7. After a switch to a populated B without a list copy, the idle round and the flush skipped B because A had been given the list | every round compares the downloaded list with the copy of the store in use; `listSavedAt` is removed |
 | 14. A late earlier day was committed, then the `first_day` update failed: `period=all` missed that day for good | `first_day` is moved back before the day is written; a failure keeps the day's deltas |
@@ -222,11 +222,11 @@ Why the deltas are keyed by the key itself: an id can only be made with the secr
 
 Unchanged, as decided: above 2,000 distinct combinations between two successful writes a repeat of a stored row can fold (section 5, "The row limit").
 
-### T-122: deltas instead of totals (after the second review, T-121)
+### Deltas instead of totals (after the second review)
 
 Two reviews in a row found blockers in the in-memory totals, the saver's generation counter and the binding of memory to a store. They are replaced, not hardened: section 5, "Deltas since the last save".
 
-| Finding of T-121 | Now |
+| Finding of the second review | Now |
 |---|---|
 | 1. A failed flush before a store switch dropped the unsaved usage | deltas are forgotten only after their write succeeded; what the old store could not take goes to the store in use at the next good round (the old store is left as it was) |
 | 5. A query between Bolt's commit and the generation bump counted a request twice | a query and a round hold the same `mu` for their whole length; there is no generation |
@@ -235,11 +235,11 @@ Two reviews in a row found blockers in the in-memory totals, the saver's generat
 
 Removed: the in-memory day state (`stored`, `loaded`, `dirty`, versions, `broken`), `bindLocked` and the bound store, the write generation and the query's re-read loop, the saver-only lock, the cached `meta` and list copy, the eviction of old days. The one-line flush in `applyKVStoreConfig` stays: it is no longer needed for correctness, but it puts usage made before a reload into the store it was made under and writes it before a reload closes the store.
 
-### T-116 (after the first review, T-112)
+### After the first review
 
-The T-116 rows of findings 1 and 5 are superseded by T-122 above; 6's rule (a price given while reading is not the day's) holds, now also for a write in flight or failed.
+The rows of findings 1 and 5 below are superseded by the second review's above; 6's rule (a price given while reading is not the day's) holds, now also for a write in flight or failed.
 
-| Finding of T-112 | Now |
+| Finding of the first review | Now |
 |---|---|
 | 1. A switch of the store path overwrote the new store's days with the old store's rows | section 5, "When the store is off or failing": flush before the reload, then the state is bound to the active store |
 | 5. A query whose read straddled the first write of a day counted its records twice | a write generation moves with every successful day write and every store switch; a query whose copy of memory and read of the store straddle one reads again, the third time holding the saver's lock |
