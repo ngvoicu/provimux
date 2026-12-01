@@ -44,6 +44,10 @@ To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux
   downloaded, ids are no longer rewritten to find a price, and no rate stands in for a missing one: such a row is
   unpriced, and each unpriced model says why (`unpriced_reasons`). Days recorded before keep their counts; their
   OpenRouter prices are no longer used.
+- **Savings counts an introductory price until its end.** Where providers.dev publishes one (`pricing.introductory`,
+  e.g. Gemini 3.8 Flash at 0.75 and 3.75 before 1 January 2027), a row before its list date is priced at it, not at the
+  list price. It states no cache price, so such a row with cache reads or writes is unpriced until then. Provimux's
+  reader is tested against providers.dev's worked examples of its reading rules.
 - **The console's login details say what their values are for.** Each model of
   `/v8/management/provimux/model-lists?auth_index=…` carries `"values_for": "requests_sent_upstream"`: its limits,
   modalities and levels are the vendor's list or the built-in catalog the gateway uses for the requests it sends, not
