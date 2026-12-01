@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	log "github.com/sirupsen/logrus"
@@ -53,16 +54,17 @@ type options struct {
 	now      func() time.Time
 	location *time.Location
 	store    func() (localStore, error) // currentLocalStore
-	// openRouter is registry.ProvimuxOpenRouterPrices.
-	openRouter func() (map[string]registry.ProvimuxOpenRouterPrice, time.Time, bool)
-	// openRouterKept is registry.ProvimuxOpenRouterPricesKept: the same, never asking for a download.
-	openRouterKept func() (map[string]registry.ProvimuxOpenRouterPrice, time.Time, bool)
+	// priceOf is modellists.PriceOf: an entry's price in effect at an instant, from the summaries Provimux holds.
+	priceOf func(ref string, at time.Time) (modellists.PublishedPrice, bool)
+	// dataset is the providers.dev dataset the summaries are of, for the answer; "" when none is held.
+	dataset func() (version string, generatedAt time.Time)
+	// entryOf is the entry an answer named, read on its usage record's context (SetEntryOf); "" when none.
+	entryOf func(ctx context.Context, record coreusage.Record) string
 	// accountProvider is registry.ProvimuxClientProvider: the provider of the account (auth ID) a
 	// record was served by; "" when unknown, and the executor's provider is kept.
 	accountProvider func(authID string) string
 	interval        time.Duration // 10 s
 	flushTimeout    time.Duration // 2 s
-	table           *priceTable
 	// maxMemoryDays bounds the days that hold deltas (the store off or failing): the oldest go first.
 	maxMemoryDays int
 }
@@ -72,12 +74,12 @@ func defaultOptions() options {
 		now:             time.Now,
 		location:        serverLocation(),
 		store:           currentLocalStore,
-		openRouter:      registry.ProvimuxOpenRouterPrices,
-		openRouterKept:  registry.ProvimuxOpenRouterPricesKept,
+		priceOf:         modellists.PriceOf,
+		dataset:         heldDataset,
+		entryOf:         entryOfRecord,
 		accountProvider: registry.ProvimuxClientProvider,
 		interval:        10 * time.Second,
 		flushTimeout:    2 * time.Second,
-		table:           defaultTable,
 		maxMemoryDays:   400,
 	}
 }
@@ -111,16 +113,11 @@ type recorder struct {
 	// secret is the process's own: key ids while no store's meta is known (the store is off), and
 	// the secret written as meta on a store that has none.
 	secret []byte
-	// The OpenRouter list as last downloaded (asked for by the saver).
-	downloaded   map[string]registry.ProvimuxOpenRouterPrice
-	downloadedAt time.Time
-	remote       bool
 	// What the answer says about the record itself.
 	wroteOnce   bool
 	lastWriteOK bool
 	lastSavedAt time.Time
 	failing     bool            // in a streak of failed store calls for the days: logged once per streak
-	listFailing bool            // in a streak of failed reads or writes of the list copy: logged once per streak
 	dropped     bool            // a day beyond maxMemoryDays was dropped: logged once
 	logged      map[string]bool // keys whose value did not decode, logged once
 
@@ -134,14 +131,14 @@ func newRecorder(opts options) *recorder {
 	if opts.store == nil {
 		opts.store = func() (localStore, error) { return nil, nil }
 	}
-	if opts.openRouter == nil {
-		opts.openRouter = func() (map[string]registry.ProvimuxOpenRouterPrice, time.Time, bool) { return nil, time.Time{}, false }
+	if opts.priceOf == nil {
+		opts.priceOf = func(string, time.Time) (modellists.PublishedPrice, bool) { return modellists.PublishedPrice{}, false }
 	}
-	if opts.openRouterKept == nil {
-		opts.openRouterKept = func() (map[string]registry.ProvimuxOpenRouterPrice, time.Time, bool) { return nil, time.Time{}, false }
+	if opts.dataset == nil {
+		opts.dataset = func() (string, time.Time) { return "", time.Time{} }
 	}
-	if opts.table == nil {
-		opts.table = defaultTable
+	if opts.entryOf == nil {
+		opts.entryOf = func(context.Context, coreusage.Record) string { return "" }
 	}
 	if opts.accountProvider == nil {
 		opts.accountProvider = func(string) string { return "" }
@@ -180,8 +177,6 @@ var (
 func Start() {
 	startOnce.Do(func() {
 		r := defaultRecorder
-		// OpenRouter's list is asked for by the saver's rounds that have a day to write, not here:
-		// a server that records nothing never contacts openrouter.ai.
 		coreusage.RegisterNamedPlugin(pluginName, r)
 		started.Store(true)
 		r.savers.Add(1)
@@ -242,4 +237,34 @@ func RecordForTest(ctx context.Context, record coreusage.Record) {
 	if started.Load() {
 		defaultRecorder.HandleUsage(ctx, record)
 	}
+}
+
+// entryOfAnswer reads the entry an answer named on its usage record's context; sdk/cliproxy sets it (SetEntryOf).
+var entryOfAnswer atomic.Pointer[func(ctx context.Context, authID string) string]
+
+// SetEntryOf sets how a usage record's entry is read: the entry the answer of the account authID named, from what its
+// attempt sent (answered-by.md 4), on the record's context. nil removes it.
+func SetEntryOf(read func(ctx context.Context, authID string) string) {
+	if read == nil {
+		entryOfAnswer.Store(nil)
+		return
+	}
+	entryOfAnswer.Store(&read)
+}
+
+func entryOfRecord(ctx context.Context, record coreusage.Record) string {
+	read := entryOfAnswer.Load()
+	if read == nil || *read == nil || ctx == nil || record.AuthID == "" {
+		return ""
+	}
+	return (*read)(ctx, record.AuthID)
+}
+
+// heldDataset is the dataset of the summaries Provimux holds.
+func heldDataset() (string, time.Time) {
+	doc := modellists.HeldFigures()
+	if doc == nil {
+		return "", time.Time{}
+	}
+	return doc.DatasetVersion, doc.GeneratedAt
 }

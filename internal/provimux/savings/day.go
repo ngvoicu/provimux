@@ -15,15 +15,15 @@ const maxRows = 2000
 
 // Store keys (01-recording.md section 5, "Keys").
 const (
-	keyPrefix         = "provimux:savings:v1:"
-	metaKey           = keyPrefix + "meta"
-	openRouterListKey = keyPrefix + "prices:openrouter"
+	keyPrefix = "provimux:savings:v1:"
+	metaKey   = keyPrefix + "meta"
 )
 
 func dayKey(day string) string { return keyPrefix + "day:" + day }
 
-// rowKey is what makes a row unique in a day: kind, provider, host, model and client key id.
-type rowKey struct{ k, p, h, m, c string }
+// rowKey is what makes a row unique in a day: kind, provider, host, model, client key id and the providers.dev entry
+// its answers named ("" where they named none).
+type rowKey struct{ k, p, h, m, c, e string }
 
 func (k rowKey) folded() bool { return k.m == otherValue }
 
@@ -54,6 +54,7 @@ type storedRow struct {
 	H   string   `json:"h,omitempty"`
 	M   string   `json:"m"`
 	C   string   `json:"c,omitempty"`
+	E   string   `json:"e,omitempty"` // the entry the row's answers named
 	Pm  string   `json:"pm,omitempty"`
 	Pmm string   `json:"pmm,omitempty"`
 	N   counters `json:"n"`
@@ -84,7 +85,8 @@ func (d *dayRows) sortedKeys() []rowKey {
 }
 
 func compareRowKeys(a, b rowKey) int {
-	return cmp.Or(cmp.Compare(a.k, b.k), cmp.Compare(a.p, b.p), cmp.Compare(a.h, b.h), cmp.Compare(a.m, b.m), cmp.Compare(a.c, b.c))
+	return cmp.Or(cmp.Compare(a.k, b.k), cmp.Compare(a.p, b.p), cmp.Compare(a.h, b.h), cmp.Compare(a.m, b.m), cmp.Compare(a.c, b.c),
+		cmp.Compare(a.e, b.e))
 }
 
 func (d *dayRows) encode(day string) ([]byte, error) {
@@ -98,7 +100,7 @@ func (d *dayRows) encode(day string) ([]byte, error) {
 	}
 	for _, k := range d.sortedKeys() {
 		r := d.rows[k]
-		value.Rows = append(value.Rows, storedRow{K: k.k, P: k.p, H: k.h, M: k.m, C: k.c, Pm: r.pm, Pmm: r.pmm, N: r.n})
+		value.Rows = append(value.Rows, storedRow{K: k.k, P: k.p, H: k.h, M: k.m, C: k.c, E: k.e, Pm: r.pm, Pmm: r.pmm, N: r.n})
 	}
 	value.Requested = d.storedRequested()
 	return json.Marshal(value)
@@ -118,7 +120,7 @@ func decodeDay(data []byte) (*dayRows, error) {
 	maps.Copy(d.keys, value.Keys)
 	maps.Copy(d.prices, value.Prices)
 	for _, stored := range value.Rows {
-		k := rowKey{k: stored.K, p: stored.P, h: stored.H, m: stored.M, c: stored.C}
+		k := rowKey{k: stored.K, p: stored.P, h: stored.H, m: stored.M, c: stored.C, e: stored.E}
 		if existing, ok := d.rows[k]; ok {
 			existing.n.add(stored.N)
 			continue
@@ -135,13 +137,13 @@ func decodeDay(data []byte) (*dayRows, error) {
 // pendingKey is a combination recorded since the last write: kind, provider, host, model and the
 // client key itself, because its id needs the stored secret (01-recording.md section 7).
 type pendingKey struct {
-	k, p, h, m, key string
-	folded          bool // over the row limit: goes to model and key ~other
+	k, p, h, m, key, e string
+	folded             bool // over the row limit: goes to model and key ~other
 }
 
 func comparePendingKeys(a, b pendingKey) int {
 	return cmp.Or(cmp.Compare(a.k, b.k), cmp.Compare(a.p, b.p), cmp.Compare(a.h, b.h), cmp.Compare(a.m, b.m),
-		cmp.Compare(a.key, b.key), boolCompare(a.folded, b.folded))
+		cmp.Compare(a.key, b.key), cmp.Compare(a.e, b.e), boolCompare(a.folded, b.folded))
 }
 
 func boolCompare(a, b bool) int {
@@ -208,14 +210,14 @@ func (d *dayRows) mergePending(pending map[pendingKey]*counters, secret []byte) 
 	keys := slices.Collect(maps.Keys(pending))
 	slices.SortFunc(keys, comparePendingKeys)
 	for _, pk := range keys {
-		k := rowKey{k: pk.k, p: pk.p, h: pk.h, m: pk.m}
+		k := rowKey{k: pk.k, p: pk.p, h: pk.h, m: pk.m, e: pk.e}
 		if pk.folded {
-			k.m, k.c = otherValue, otherValue
+			k.m, k.c, k.e = otherValue, otherValue, ""
 		} else if pk.key != "" {
 			k.c = keyID(secret, pk.key)
 		}
 		if _, ok := d.rows[k]; !ok && !k.folded() && d.regular >= maxRows {
-			k.m, k.c = otherValue, otherValue
+			k.m, k.c, k.e = otherValue, otherValue, ""
 		}
 		// A key's id and tail are kept only for a row that refers to them, after the fold decision.
 		if k.folded() {
@@ -235,14 +237,15 @@ func (d *dayRows) mergePending(pending map[pendingKey]*counters, secret []byte) 
 	}
 }
 
-// assignPrices gives every row without a price the one in use now, and the day that price unless it
-// already has one for that id (02-prices.md section 5). Once set, neither changes.
+// assignPrices gives every row without a price the price of its entry in use now, and the day that price unless it
+// already has one for that entry (02-prices.md section 5). Once set, neither changes. A row with no entry, or whose
+// entry has no price, has none.
 func (d *dayRows) assignPrices(book *priceBook) {
 	for k, r := range d.rows {
 		if r.pm != "" || k.folded() {
 			continue
 		}
-		ref, p, ok := book.resolvePrice(k.p, k.m)
+		ref, p, ok := book.resolvePrice(k.e)
 		if !ok {
 			continue
 		}

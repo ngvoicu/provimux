@@ -18,6 +18,7 @@ type sample struct {
 	kind           string
 	provider, host string
 	model, key     string
+	entry          string // the providers.dev entry the answer named; "" where it named none
 	n              counters
 	asked          string // the model name the client sent, without a thinking suffix; "" when unknown
 }
@@ -141,7 +142,12 @@ func (r *recorder) HandleUsage(ctx context.Context, record coreusage.Record) {
 	if provider := r.opts.accountProvider(record.AuthID); provider != "" {
 		s.provider = cut(provider, 64)
 	}
-	pk := pendingKey{k: s.kind, p: s.provider, h: s.host, m: s.model, key: s.key}
+	// The entry of the answer, read from what its attempt sent (answered-by.md 4), as X-Provimux-Entry is: the row is
+	// priced by it and by nothing else.
+	if entry := r.opts.entryOf(ctx, record); len(entry) <= 192 {
+		s.entry = entry
+	}
+	pk := pendingKey{k: s.kind, p: s.provider, h: s.host, m: s.model, key: s.key, e: s.entry}
 	r.inMu.Lock()
 	d := r.incoming[s.day]
 	if d == nil {

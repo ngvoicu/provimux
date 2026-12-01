@@ -12,7 +12,7 @@ import (
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
 
@@ -284,7 +284,7 @@ func TestRowLimit(t *testing.T) {
 	env.record(claudeRecord("model-new", "", 1, 0, 0, 0))
 	env.round()
 	d = storedDay(t, store, today)
-	if d.rows[rowKey{k: "oauth", p: "claude", m: "model-0000"}].n.Req != 2 || d.rows[rowKey{k: "oauth", p: "claude", m: otherValue, c: otherValue}].n.Req != 2 {
+	if d.rows[rowKey{k: "oauth", p: "claude", m: "model-0000", e: "anthropic/model-0000"}].n.Req != 2 || d.rows[rowKey{k: "oauth", p: "claude", m: otherValue, c: otherValue}].n.Req != 2 {
 		t.Fatal("existing rows merge, new ones fold")
 	}
 }
@@ -428,65 +428,22 @@ func TestADayKeepsItsPrices(t *testing.T) {
 	env := newTestEnv(t, store)
 	env.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
 	env.round()
-	if d := storedDay(t, store, today); d.rows[rowKey{k: "oauth", p: "claude", m: "claude-opus-5-5"}].pm != "" {
+	if d := storedDay(t, store, today); d.rows[rowKey{k: "oauth", p: "claude", m: "claude-opus-5-5", e: "anthropic/claude-opus-5-5"}].pm != "" {
 		t.Fatal("no price list yet: no pm")
 	}
-	env.prices.set(map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 4, Output: 20}}, testNow)
+	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	env.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
 	env.round()
 	d := storedDay(t, store, today)
-	r := d.rows[rowKey{k: "oauth", p: "claude", m: "claude-opus-5-5"}]
-	if r.pm != "anthropic/claude-opus-5.5" || r.pmm != matchNormalized || d.prices["anthropic/claude-opus-5.5"].In != 4 {
+	r := d.rows[rowKey{k: "oauth", p: "claude", m: "claude-opus-5-5", e: "anthropic/claude-opus-5-5"}]
+	if r.pm != "anthropic/claude-opus-5-5" || r.pmm != matchEntry || d.prices["anthropic/claude-opus-5-5"].In != 4 {
 		t.Fatalf("a row first written without a price gets one later: %+v %+v", r, d.prices)
 	}
-	env.prices.set(map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 99, Output: 99}}, testNow.Add(time.Hour))
+	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(99, 99, nil)}, testNow.Add(time.Hour))
 	env.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
 	env.round()
-	if d = storedDay(t, store, today); d.prices["anthropic/claude-opus-5.5"].In != 4 {
+	if d = storedDay(t, store, today); d.prices["anthropic/claude-opus-5-5"].In != 4 {
 		t.Fatalf("a later price change leaves the day's prices alone: %+v", d.prices)
-	}
-}
-
-func TestThePriceListCopy(t *testing.T) {
-	store := openTestStore(t, "")
-	env := newTestEnv(t, store)
-	list := map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 4, Output: 20, CacheRead: fptr(0.2)}}
-	env.prices.set(list, testNow)
-	env.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
-	env.round()
-	copyBefore := store.raw(t, openRouterListKey)
-	saved, at, err := decodeListCopy(copyBefore)
-	if err != nil || !at.Equal(testNow) || saved["anthropic/claude-opus-5.5"].Input != 4 {
-		t.Fatalf("copy: %v %v %+v", err, at, saved)
-	}
-	writes := store.writes.Load()
-	env.prices.set(list, testNow.Add(time.Hour)) // downloaded again, the same list
-	env.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
-	env.round()
-	if store.writes.Load()-writes != 1 {
-		t.Fatalf("the same list must not be written again (%d writes, want only the day)", store.writes.Load()-writes)
-	}
-	// A restart without a download reads the copy.
-	restarted := newTestEnv(t, store)
-	restarted.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
-	restarted.round()
-	if a := restarted.query(t, "period=today"); a.Prices.OpenRouter.FetchedAt == nil || *a.Prices.OpenRouter.FetchedAt != formatTime(testNow) ||
-		a.Models[0].Price == nil || a.Models[0].Price.InputPerMTok != 4 {
-		t.Fatalf("read from the store: %+v", a.Prices.OpenRouter)
-	}
-	// The later fetched_at wins: an older download does not replace the copy.
-	restarted.prices.set(map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 1, Output: 1}}, testNow.Add(-time.Hour))
-	restarted.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
-	restarted.round()
-	if saved, at, _ := decodeListCopy(store.raw(t, openRouterListKey)); saved["anthropic/claude-opus-5.5"].Input != 4 || !at.Equal(testNow) {
-		t.Fatal("the later fetched_at wins")
-	}
-	// A newer, different list is written.
-	restarted.prices.set(map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 5, Output: 25}}, testNow.Add(2*time.Hour))
-	restarted.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
-	restarted.round()
-	if saved, _, _ = decodeListCopy(store.raw(t, openRouterListKey)); saved["anthropic/claude-opus-5.5"].Input != 5 {
-		t.Fatalf("a different newer list is written: %+v", saved)
 	}
 }
 
@@ -515,7 +472,7 @@ func TestTheZoneChanges(t *testing.T) {
 func TestConcurrent(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
-	env.prices.set(map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 4, Output: 20}}, testNow)
+	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	var wg sync.WaitGroup
 	const workers, each = 8, 200
 	for w := 0; w < workers; w++ {
@@ -545,8 +502,6 @@ func TestStartTwice(t *testing.T) {
 	r := defaultRecorder
 	startTwiceOptions.Do(func() {
 		r.opts.store = func() (localStore, error) { return nil, nil }
-		r.opts.openRouter = func() (map[string]registry.ProvimuxOpenRouterPrice, time.Time, bool) { return nil, time.Time{}, true }
-		r.opts.openRouterKept = r.opts.openRouter
 		r.opts.now = func() time.Time { return testNow }
 		r.opts.location = bucharest
 	})
