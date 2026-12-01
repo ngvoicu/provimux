@@ -13,11 +13,14 @@ To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux
   for the model on that account where nothing between the route and the wire can change it (`null` otherwise: a
   payload rule that can reach the model, a second signer or a `Host` header, an upstream WebSocket, a pool, a request
   that sends no model, and the executors that choose per request), and `adds`, what Provimux adds to an ordinary
-  conversation turn (`{"cache.retention": "1h"}` where the request takes Claude Code's fingerprint; never to a probe,
-  a title helper or a subagent without the 1-hour opt-in). The answer says `"contract": 2`. It passes no price,
+  conversation turn (`{"cache.retention": "1h"}` where the executor's own decision gives the account Claude Code's
+  fingerprint: a Claude OAuth token, or a `claude-code-cli` fingerprint profile on the account or on the configured
+  key its token matches, Kimi's Claude-format requests included; never to a probe, a title helper or a subagent
+  without the 1-hour opt-in). The answer says `"contract": 2`. It passes no price,
   lifetime or limit: a tool reads them from providers.dev by the entries named. The console's routes
   (`/v8/management/provimux/model-routes`) carry the same two keys, `adds` as `{}` where nothing is added. Reading
-  the list moves no routing.
+  the list moves no routing. A Devin answer is named by its providers.dev listing row (R3) in contract 2 and in
+  `X-Provimux-Entry`, and as pmx.3 named it (Devin's catalog first) in contract 1.
 - **Contract 1 is frozen.** `include=figures` and `/v8/management/provimux/figures` answer exactly as before in the
   release that brings contract 2 and in the two releases after it, then go. Their billing kinds, cache prices worked
   out from rules, `other_rates` and `rely_on_s` are no longer used anywhere else in Provimux. A pmx.3 disk copy is read
@@ -36,10 +39,15 @@ To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux
   key's own model) is not told to clients; it still shapes the requests sent upstream. What is sent upstream is unchanged: the catalog, the vendor's list and providers.dev's
   listing still shape requests as on pmx.3.
 - **Savings prices each row by the entry its answers named,** at the price providers.dev publishes for it, a cache
-  write at the lifetime the usage reports (OpenAI's 30 minutes and 12 hours included). OpenRouter's list is no longer
+  write at the lifetime the usage reports (5 minutes, 1 hour, and OpenAI's 30 minutes and 12 hours); only a write of
+  no reported lifetime takes the default write price, and a lifetime the entry publishes no rate for is unpriced. OpenRouter's list is no longer
   downloaded, ids are no longer rewritten to find a price, and no rate stands in for a missing one: such a row is
   unpriced, and each unpriced model says why (`unpriced_reasons`). Days recorded before keep their counts; their
   OpenRouter prices are no longer used.
+- **The console's login details say what their values are for.** Each model of
+  `/v8/management/provimux/model-lists?auth_index=…` carries `"values_for": "requests_sent_upstream"`: its limits,
+  modalities and levels are the vendor's list or the built-in catalog the gateway uses for the requests it sends, not
+  providers.dev's values and not the model's limits.
 
 ## v8.1.8-pmx.3 (2026-12-01)
 
