@@ -61,7 +61,7 @@
 #   provenance    the release workflow's inline check (run from the workflow): only the
 #                 owner's newest success status for exactly this tag counts; a bot's,
 #                 another tag's, a moved tag, an unreadable list (told apart) refuse
-#   T-90          tap.sh still (latest again before a tap push; both writers);
+#   tap's moment  tap.sh still (latest again before a tap push; both writers);
 #                 notify without the optional plan; a failed tap-check opens the tap
 #                 issue (the report job, run from the workflow); publish.sh's tap runs
 #                 even when closing the sync issue fails
@@ -756,7 +756,7 @@ echo '[]' >"$stub/api/repos_test_provimux_issues_state_open_per_page_100.json"
 expect "released, no open issue: opens none" "" "$(notify_real)"
 echo '[{"number": 5, "title": "sync: v1.1.0 — ready, publishing waits for PROVIMUX_TOKEN"}]' >"$stub/api/repos_test_provimux_issues_state_open_per_page_100.json"
 expect "released, the open issue: closes it" "issue close 5 " "$(notify_real)"
-# The tap failure (T-86): its own issue, opened or commented on; never retitled or closed.
+# The tap failure: its own issue, opened or commented on; never retitled or closed.
 echo '[{"number": 5, "title": "sync: v1.1.0 — ready, publishing waits for PROVIMUX_TOKEN"}]' >"$stub/api/repos_test_provimux_issues_state_open_per_page_100.json"
 notify_real OUTCOME=tap-failed PLAN="$tmp/plan-tap.env" >/dev/null
 contains "tap step failed, no tap issue yet: opens \"homebrew tap: <tag> needs the owner\"" "$stub/issue.log" "issue create -R test/provimux --title homebrew tap: v1.1.0-pmx.1 needs the owner"
@@ -1369,7 +1369,7 @@ expect "  ... one read, no wait" "1 " "$(heads) $(sleeps)"
 contains "  ... says HTTP 500" "$tmp/rb.out" "HTTP 500"
 
 
-# --- T-90: the tap's last moment, the optional plan, tap-check's failure, the owner's order -----
+# --- The tap's last moment, the optional plan, tap-check's failure, the owner's order -----
 echo "# tap.sh still: GitHub's latest again, right before a tap push"
 tlatest '{"tag_name": "v'"$TV"'"}'
 expect "latest is still the tag: ok" ok "$(tapsh bash "$here/tap.sh" still "v$TV")"
@@ -1570,12 +1570,12 @@ rg range-diff --no-color --no-notes "$OB..$OM" "$(up_c v1.2.0)..$c2" >"$tmp/plai
 contains "  ... a plain whole-range range-diff drops the README commit (<)" "$tmp/plain-v1.2.0.txt" "$(rg rev-parse --short "$R") < -:"
 contains "  ... and shows R' as not in the old main (>)" "$tmp/plain-v1.2.0.txt" "> 3:  $(rg rev-parse --short "$c2~2")"
 
-# T-115: the header parser tolerates grep's "no match" (1) only; a read error (2) is an error.
+# The header parser tolerates grep's "no match" (1) only; a read error (2) is an error.
 mkdir -p "$tmp/fgrepbin"
 # shellcheck disable=SC2016 # the wrapper's own text
 printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in */logs/range-diff.txt) echo "grep: injected read error" >&2; exit 2 ;; esac; done\nexec %s "$@"\n' "$(command -v grep)" >"$tmp/fgrepbin/grep"
 chmod +x "$tmp/fgrepbin/grep"
-expect "T-115: grep cannot read logs/range-diff.txt (exit 2): error, not an empty list" error "$(PREP_PATH="$tmp/fgrepbin:" prep v1.1.0)"
+expect "grep cannot read logs/range-diff.txt (exit 2): error, not an empty list" error "$(PREP_PATH="$tmp/fgrepbin:" prep v1.1.0)"
 contains "  ... says so" "$tmp/prep-v1.1.0/reasons.txt" "cannot read the range-diff"
 prep v1.1.0 >/dev/null
 expect "upstream changes no README: status test" test "$(prep v1.3.0)"
@@ -1722,7 +1722,7 @@ nlc="$(build "$N3" pick:"$P" pick:"$L1" pick:"$R" 'printf x >"README.md
 " && git add -A && git commit -q --amend -C HEAD' pick:"$E" pick:"$L2")"
 expect "R' also adds a file named README.md<newline>: condition 4" 4 "$(rn "$R" "$nlc~2" "$OM" "$nlc")"
 
-echo "# README commit: T-113, a failing git and history the old checks missed"
+echo "# README commit: a failing git and history the old checks missed"
 # fgit ARGS...: git -C $rp, except that git range-diff fails (status 128) when one of its
 # arguments is $FAIL_RD.
 realgit="$(command -v git)"
@@ -1745,11 +1745,11 @@ treewith() {
     printf '%s\n' "$@"; } | rg mktree
 }
 fsrd() { local o; if o="$(stack_range_diff "$1" "$2" "$3" "$4" "$tmp/srd.txt" fgit 2>"$tmp/srd.err")"; then echo "ok${o:+ $o}"; else echo fail; fi; }
-expect "T-113 1: git range-diff of the segment below the README commit fails: fails" fail "$(FAIL_RD="$OB..$R^" fsrd "$OB" "$OM" "$N3" "$good")"
+expect "README review 1: git range-diff of the segment below the README commit fails: fails" fail "$(FAIL_RD="$OB..$R^" fsrd "$OB" "$OM" "$N3" "$good")"
 contains "  ... for that reason" "$tmp/srd.err" "segment below the README commit failed"
-expect "T-113 1: git range-diff of the segment above fails: fails" fail "$(FAIL_RD="$R..$OM" fsrd "$OB" "$OM" "$N3" "$good")"
+expect "README review 1: git range-diff of the segment above fails: fails" fail "$(FAIL_RD="$R..$OM" fsrd "$OB" "$OM" "$N3" "$good")"
 contains "  ... for that reason" "$tmp/srd.err" "segment above the README commit failed"
-expect "T-113 1: git range-diff of the whole ranges fails (no README commit): fails" fail "$(FAIL_RD="$OB..$nr_old" fsrd "$OB" "$nr_old" "$N3" "$nr_new")"
+expect "README review 1: git range-diff of the whole ranges fails (no README commit): fails" fail "$(FAIL_RD="$OB..$nr_old" fsrd "$OB" "$nr_old" "$N3" "$nr_new")"
 contains "  ... for that reason" "$tmp/srd.err" "git range-diff of"
 expect "  ... and with no failure the same calls pass" "ok $R $(rg rev-parse "$good~2")" "$(FAIL_RD=none fsrd "$OB" "$OM" "$N3" "$good")"
 # Blocker 2: R' adds an empty directory (a root tree entry outside the set); the tip keeps
@@ -1758,13 +1758,13 @@ ex_tree="$(treewith "$(rg rev-parse "$good~2^{tree}")" "040000 tree $etree	empty
 ex="$(mkreadme "$good~3" "$ex_tree")"
 ex_tip="$(cd "$bw" && git commit-tree "$(treewith "$ex_tree" "$(rg ls-tree "$OM" README.md)")" -p "$ex" -m tip)"
 if [[ "$(rg diff-tree -r --no-renames -z --name-only --no-commit-id "$ex^" "$ex" | tr '\0' ' ')" == "README.md README_CN.md README_JA.md " ]]; then ok "  (a recursive diff-tree of that commit names only the three READMEs)"; else bad "  (a recursive diff-tree of that commit names only the three READMEs)"; fi
-expect "T-113 2: R' adds an empty directory outside the set: condition 4" 4 "$(rn "$R" "$ex" "$OM" "$ex_tip")"
+expect "README review 2: R' adds an empty directory outside the set: condition 4" 4 "$(rn "$R" "$ex" "$OM" "$ex_tip")"
 dx_par="$(build "$good~3" 'git rm -q README_CN.md && mkdir README_CN.md && echo x >README_CN.md/x && git add -A && git commit -q -m dir')"
 dx="$(mkreadme "$dx_par" "$(rg rev-parse "$good~2^{tree}")")"
-if (readme_outside "$dx_par" "$dx" git -C "$rp"); then bad "T-113 2: a directory at README_CN.md in the parent: readme_outside refuses"; else ok "T-113 2: a directory at README_CN.md in the parent: readme_outside refuses"; fi
+if (readme_outside "$dx_par" "$dx" git -C "$rp"); then bad "README review 2: a directory at README_CN.md in the parent: readme_outside refuses"; else ok "README review 2: a directory at README_CN.md in the parent: readme_outside refuses"; fi
 if (readme_outside "$good~3" "$good~2" git -C "$rp"); then ok "  ... and accepts the re-applied commit"; else bad "  ... and accepts the re-applied commit"; fi
 if (readme_outside "$good~3" "$OB" git -C "$rp" 2>/dev/null; [[ $? -eq 1 ]]) && ! (readme_entry 0000000000000000000000000000000000000001 README.md git -C "$rp" >/dev/null 2>&1); then
-  ok "T-113 2: an unreadable commit is a failure of readme_entry, not an empty entry"; else bad "T-113 2: an unreadable commit is a failure of readme_entry, not an empty entry"; fi
+  ok "README review 2: an unreadable commit is a failure of readme_entry, not an empty entry"; else bad "README review 2: an unreadable commit is a failure of readme_entry, not an empty entry"; fi
 # Blocker 3: the old stack has a merge that the new base already contains. One rev-list
 # over both ranges would exclude it; each range on its own does not.
 ms="$(build "$OB" 'echo s >side.txt && git add side.txt && git commit -q -m side')"
@@ -1773,7 +1773,7 @@ om3="$(build "$mg" pick:"$L1" pick:"$R" pick:"$E" pick:"$L2")"
 nb3="$(build "$mg" 'echo up >up.txt && git add up.txt && git commit -q -m upstream')"
 cand3="$(build "$nb3" pick:"$om3~3" pick:"$om3~2" pick:"$om3~1" pick:"$om3")"
 expect "  (git rev-list --merges of both ranges at once lists nothing)" "" "$(rg rev-list --merges "$OB..$om3" "$nb3..$cand3")"
-expect "T-113 3: an old-stack merge the new base contains: fails" fail "$(srd "$OB" "$om3" "$nb3" "$cand3")"
+expect "README review 3: an old-stack merge the new base contains: fails" fail "$(srd "$OB" "$om3" "$nb3" "$cand3")"
 contains "  ... says which range" "$tmp/srd.err" "has a merge commit"
 
 echo "# README commit: the resolver refuses outside its conditions (check.sh prepare)"
@@ -1828,16 +1828,16 @@ done
 expect "README.md a symlink at HEAD: fails" fail "$(gd "$(build "$OM" 'rm README.md && ln -s LICENSE README.md && git add -A && git commit -q -m link -m "Provimux-Layer: branding"')")"
 contains "  ... says so" "$tmp/gd.out" "README.md at HEAD must be a regular file"
 expect "a README commit that leaves README.md a symlink: fails" fail "$(gd "$(build "$OB" pick:"$P" pick:"$L1" pick:"$R" 'rm README.md && ln -s LICENSE README.md && git add -A && git commit -q --amend -C HEAD')")"
-# T-113, blocker 2: an extra root tree entry outside the set that a recursive diff-tree
+# README review, blocker 2: an extra root tree entry outside the set that a recursive diff-tree
 # does not show (an empty directory), and a directory at a path of the set.
 gb="$(build "$OB" pick:"$P" pick:"$L1")"
 rx_tree="$(treewith "$(rg rev-parse "$R^{tree}")" "040000 tree $etree	emptydir")"
 rx="$(mkreadme "$gb" "$rx_tree")"
-expect "T-113: a README commit that adds an empty directory (recursive diff-tree shows nothing): fails" fail "$(gd "$rx")"
+expect "README review: a README commit that adds an empty directory (recursive diff-tree shows nothing): fails" fail "$(gd "$rx")"
 contains "  ... names it" "$tmp/gd.out" "changes the root entries emptydir"
 gdir="$(build "$gb" 'git rm -q README_CN.md && mkdir README_CN.md && echo x >README_CN.md/x && git add -A && git commit -q -m dir -m "Provimux-Layer: branding"')"
 rdir_tree="$(rg ls-tree "$gdir^{tree}" | grep -v -E $'\t''(README_CN.md|README_JA.md|README.md)$' | { cat; rg ls-tree "$R^{tree}" | grep -E $'\t''README.md$'; } | rg mktree)"
-expect "T-113: a README commit whose parent has a directory at README_CN.md (it removes it): fails" fail "$(gd "$(mkreadme "$gdir" "$rdir_tree")")"
+expect "README review: a README commit whose parent has a directory at README_CN.md (it removes it): fails" fail "$(gd "$(mkreadme "$gdir" "$rdir_tree")")"
 contains "  ... says so" "$tmp/gd.out" "the parent has a directory at README_CN.md"
 nor_stack="$(rg rev-parse main~3)"
 expect "no README commit, require_readme=0: passes" pass "$(gd "$nor_stack" "$tmp/guard-req0.sh")"
@@ -1898,7 +1898,7 @@ expect "result.json's readme names another commit: refused" "exit 1" "$(rplan)"
 contains "  ... says so" "$tmp/rplan.out" "is not this range-diff's"
 rart "$c1" "$tmp/prep-v1.1.0/candidate.bundle" '.readme = null'
 expect "result.json without readme for a README case: refused" "exit 1" "$(rplan)"
-# T-113 1: git range-diff fails in publish.sh (a git on PATH that fails it for one range).
+# README review 1: git range-diff fails in publish.sh (a git on PATH that fails it for one range).
 mkdir -p "$tmp/fgitbin"
 # shellcheck disable=SC2016 # the wrapper's own text
 printf '#!/usr/bin/env bash\nrd=0 hit=0\nfor a in "$@"; do [ "$a" = range-diff ] && rd=1; [ "$a" = "${FAIL_RD:-}" ] && hit=1; done\n[ $rd$hit = 11 ] && { echo "fatal: injected" >&2; exit 128; }\nexec %s "$@"\n' "$realgit" >"$tmp/fgitbin/git"
@@ -1907,11 +1907,36 @@ rart "$c1" "$tmp/prep-v1.1.0/candidate.bundle"
 expect "  (the same artifact with a working git: plan written)" "exit 0" "$(RPATH="$tmp/fgitbin:" FAIL_RD=none rplan)"
 r_c1="$(rg rev-parse "$c1~2")"
 for seg in "$OB..$R^" "$R..$OM" "$(up_c v1.1.0)..$r_c1^" "$r_c1..$c1"; do
-  expect "T-113 1: publish.sh, git range-diff of $(sed "s/$OB/<old base>/; s/$R/R/g; s/$OM/<old main>/; s/$r_c1/R'/g; s/$c1/<candidate>/; s/$(up_c v1.1.0)/<new base>/" <<<"$seg") fails: refused" "exit 1" "$(RPATH="$tmp/fgitbin:" FAIL_RD="$seg" rplan)"
+  expect "README review 1: publish.sh, git range-diff of $(sed "s/$OB/<old base>/; s/$R/R/g; s/$OM/<old main>/; s/$r_c1/R'/g; s/$c1/<candidate>/; s/$(up_c v1.1.0)/<new base>/" <<<"$seg") fails: refused" "exit 1" "$(RPATH="$tmp/fgitbin:" FAIL_RD="$seg" rplan)"
   if [[ -e "$tmp/rplan/plan.env" ]]; then bad "  ... and no plan"; else ok "  ... and no plan"; fi
   contains "  ... because that range-diff failed" "$tmp/rplan.out" "failed"
 done
 rg worktree remove --force "$bw"
+
+# --- archive-readmes.sh: the READMEs of a release archive, with links that work there ------
+ar="$tmp/ar" && mkdir -p "$ar/.github/provimux/media" "$ar/.github/provimux/design" && git -C "$ar" init -q
+printf 'Its README is [`.github/README.md`](.github/README.md). [LICENSE](LICENSE)\n' >"$ar/README.md"
+cat >"$ar/.github/README.md" <<'MD'
+<img alt="logo" src="provimux/media/logo.svg"> <source srcset="provimux/media/dark.png 2x, provimux/media/dark1.png">
+![a figure](provimux/media/fig.png) [the design](provimux/design/d.md#part) [license](../LICENSE) [a section](#install)
+[out](https://example.com/x) <a href="provimux/SYNC.md">sync</a>
+MD
+for f in LICENSE .github/provimux/media/logo.svg .github/provimux/media/dark.png .github/provimux/media/dark1.png .github/provimux/media/fig.png .github/provimux/design/d.md .github/provimux/SYNC.md; do echo x >"$ar/$f"; done
+git -C "$ar" add -A && git -C "$ar" commit -q -m fixture
+expect "archive-readmes: every link resolves" "exit 0" "$(cd "$ar" && bash "$here/archive-readmes.sh" "$tmp/ar-out" o/r v1.0.0-pmx.1 >"$tmp/ar.out" 2>&1; echo "exit $?")"
+contains "  ... .github/README.md is README_PROVIMUX.md" "$tmp/ar-out/README.md" "](README_PROVIMUX.md)"
+contains "  ... LICENSE stays the shipped LICENSE" "$tmp/ar-out/README.md" "[LICENSE](LICENSE)"
+contains "  ... ../LICENSE becomes the shipped LICENSE" "$tmp/ar-out/README_PROVIMUX.md" "[license](LICENSE)"
+contains "  ... an image is a raw URL at the tag" "$tmp/ar-out/README_PROVIMUX.md" "](https://raw.githubusercontent.com/o/r/v1.0.0-pmx.1/.github/provimux/media/fig.png)"
+contains "  ... src too" "$tmp/ar-out/README_PROVIMUX.md" 'src="https://raw.githubusercontent.com/o/r/v1.0.0-pmx.1/.github/provimux/media/logo.svg"'
+contains "  ... each srcset entry, its descriptor kept" "$tmp/ar-out/README_PROVIMUX.md" 'srcset="https://raw.githubusercontent.com/o/r/v1.0.0-pmx.1/.github/provimux/media/dark.png 2x, https://raw.githubusercontent.com/o/r/v1.0.0-pmx.1/.github/provimux/media/dark1.png"'
+contains "  ... a document is a blob URL, its anchor kept" "$tmp/ar-out/README_PROVIMUX.md" "](https://github.com/o/r/blob/v1.0.0-pmx.1/.github/provimux/design/d.md#part)"
+contains "  ... href too" "$tmp/ar-out/README_PROVIMUX.md" 'href="https://github.com/o/r/blob/v1.0.0-pmx.1/.github/provimux/SYNC.md"'
+contains "  ... an anchor stays" "$tmp/ar-out/README_PROVIMUX.md" "[a section](#install)"
+contains "  ... an absolute URL stays" "$tmp/ar-out/README_PROVIMUX.md" "[out](https://example.com/x)"
+echo '[gone](provimux/design/gone.md)' >>"$ar/.github/README.md"
+expect "archive-readmes: a link to a file the commit lacks fails the run" "exit 1" "$(cd "$ar" && bash "$here/archive-readmes.sh" "$tmp/ar-out2" o/r v1.0.0-pmx.1 >"$tmp/ar2.out" 2>&1; echo "exit $?")"
+contains "  ... and names it" "$tmp/ar2.out" "provimux/design/gone.md names no file of HEAD"
 echo
 echo "$pass passed, $failed failed"
 [[ $failed -eq 0 ]]
