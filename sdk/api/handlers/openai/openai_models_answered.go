@@ -21,7 +21,8 @@ func provimuxFillAnswered(c *gin.Context, accounts map[string][]modelAccount) {
 	client := provimuxCallerRef(c)
 	for model, rows := range accounts {
 		for i := range rows {
-			rows[i].Answered = provimuxAnsweredDays(client, rows[i].credential, rows[i].Account, model)
+			rows[i].answered1, rows[i].answered2 = provimuxAnsweredDays(client, rows[i].credential, rows[i].Account, model)
+			rows[i].Answered = rows[i].answered1
 		}
 	}
 }
@@ -39,35 +40,54 @@ func provimuxCallerRef(c *gin.Context) string {
 	return ""
 }
 
-// provimuxAnsweredDays is the row's `answered`: empty when nothing is recorded, nil (left out) without a marker or
-// without a record (off, or a process Provimux's own main did not start).
-func provimuxAnsweredDays(client, credential, marker, model string) *[]modelAnswered {
+// provimuxAnsweredDays is the row's `answered`, as contract 1 names the answers (pmx.3's names) and as contract 2
+// does: empty when nothing is recorded, nil (left out) without a marker or without a record (off, or a process
+// Provimux's own main did not start). Each list keeps an entry once, at its newest item.
+func provimuxAnsweredDays(client, credential, marker, model string) (contract1, contract2 *[]modelAnswered) {
 	if marker == "" || !coreauth.ProvimuxRecordOn() {
-		return nil
+		return nil, nil
 	}
 	items := coreauth.ProvimuxAnswered(client, credential, marker, model)
-	out := make([]modelAnswered, 0, len(items))
-	for _, item := range items {
-		answered := modelAnswered{On: item.At.UTC().Format("2006-01-02")}
-		if item.Entry != "" {
-			entry := item.Entry
-			answered.Entry = &entry
+	list := func(entryOf func(coreauth.ProvimuxAnsweredItem) string) *[]modelAnswered {
+		out := make([]modelAnswered, 0, len(items))
+		seen := map[string]bool{}
+		for _, item := range items {
+			named := entryOf(item)
+			if seen[named] {
+				continue
+			}
+			seen[named] = true
+			answered := modelAnswered{On: item.At.UTC().Format("2006-01-02")}
+			if named != "" {
+				answered.Entry = &named
+			}
+			out = append(out, answered)
 		}
-		out = append(out, answered)
+		return &out
 	}
-	return &out
+	return list(func(item coreauth.ProvimuxAnsweredItem) string {
+			if item.Contract1Entry == "" { // the two have none together (a Devin id contract 1 does not know is its R3 row's)
+				return item.Entry
+			}
+			return item.Contract1Entry
+		}),
+		list(func(item coreauth.ProvimuxAnsweredItem) string { return item.Entry })
 }
 
-// answeredEntries is the set of entries the rows' `answered` items name: the selection of figures.entries for
-// include=figures (prices-and-cache.md 5), from the same rows the list gives this caller.
+// answeredEntries is the set of entries the rows' `answered` items name as contract 1 names them: the selection of
+// figures.entries for include=figures (prices-and-cache.md 5), from the same rows the list gives this caller.
 func answeredEntries(accounts map[string][]modelAccount) map[string]bool {
 	entries := map[string]bool{}
 	for _, rows := range accounts {
 		for _, row := range rows {
-			if row.Answered == nil {
+			answered := row.answered1
+			if answered == nil {
+				answered = row.Answered
+			}
+			if answered == nil {
 				continue
 			}
-			for _, item := range *row.Answered {
+			for _, item := range *answered {
 				if item.Entry != nil {
 					entries[*item.Entry] = true
 				}
