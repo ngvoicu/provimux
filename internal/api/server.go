@@ -295,7 +295,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 
 	// Create HTTP server
 	s.server = &http.Server{
-		Addr:              fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+		Addr:              provimuxListenAddress(cfg.Host, cfg.Port), // Provimux: IPv6 hosts (upstream "%s:%d")
 		Handler:           wrapUnconsumedRequestBodyHandler(engine),
 		ReadHeaderTimeout: muxSniffDeadline,
 	}
@@ -337,7 +337,10 @@ func (s *Server) Start() error {
 	}
 
 	cfg := s.getConfig()
-	provimuxLogListenerScope(cfg) // Provimux
+	if errAccess := s.provimuxDecideListenerAccess(cfg, listener.Addr()); errAccess != nil { // Provimux
+		_ = listener.Close()
+		return fmt.Errorf("failed to start HTTP server: %w", errAccess)
+	}
 	useTLS := cfg != nil && cfg.TLS.Enable
 	if useTLS {
 		certPath := strings.TrimSpace(cfg.TLS.Cert)
