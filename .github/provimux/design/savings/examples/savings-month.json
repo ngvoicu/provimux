@@ -17,14 +17,19 @@
   "prices": {
     "currency": "USD",
     "rates": "base",
+    "providers_dev": {
+      "url": "https://providers.dev",
+      "dataset_version": "89105175cb0af1aa",
+      "generated_at": "2026-11-20T04:20:11.000Z"
+    },
     "openrouter": {
       "url": "https://openrouter.ai/api/v1/models",
-      "fetched_at": "2026-11-20T07:02:44.130Z",
-      "models": 454,
-      "remote": true
+      "fetched_at": null,
+      "models": 0,
+      "remote": false
     },
     "provimux": {
-      "updated": "2026-11-20",
+      "updated": "",
       "models": 0
     }
   },
@@ -469,9 +474,9 @@
       "requests": 1376,
       "tokens": 334147500,
       "price": {
-        "source": "openrouter",
-        "id": "anthropic/claude-opus-5.5",
-        "match": "normalized",
+        "source": "providers.dev",
+        "id": "claude-subscription/claude-opus-5-5",
+        "match": "entry",
         "basis": "recorded",
         "input_per_mtok": 4.0,
         "output_per_mtok": 20.0,
@@ -486,9 +491,9 @@
       "requests": 540,
       "tokens": 153225000,
       "price": {
-        "source": "openrouter",
-        "id": "openai/gpt-6.2-sol",
-        "match": "normalized",
+        "source": "providers.dev",
+        "id": "openai-codex/gpt-6.2-sol",
+        "match": "entry",
         "basis": "recorded",
         "input_per_mtok": 2.0,
         "output_per_mtok": 10.0,
@@ -503,9 +508,9 @@
       "requests": 213,
       "tokens": 27697500,
       "price": {
-        "source": "openrouter",
-        "id": "anthropic/claude-sonnet-5.5",
-        "match": "exact",
+        "source": "providers.dev",
+        "id": "openrouter/anthropic/claude-sonnet-5.5",
+        "match": "entry",
         "basis": "recorded",
         "input_per_mtok": 2.0,
         "output_per_mtok": 10.0,
@@ -527,9 +532,9 @@
       "requests": 26,
       "tokens": 225000,
       "price": {
-        "source": "openrouter",
-        "id": "anthropic/claude-haiku-5.5",
-        "match": "normalized",
+        "source": "providers.dev",
+        "id": "anthropic/claude-haiku-5-5",
+        "match": "entry",
         "basis": "recorded",
         "input_per_mtok": 0.1,
         "output_per_mtok": 0.5,

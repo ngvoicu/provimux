@@ -86,7 +86,7 @@ Present with a value: only rows whose field equals it (`provider`, `host` and `m
 | `recording.persistent` | the local store is on and this process's last write of a day to it succeeded (before the first write: its last read for the days). The price list copy does not count: a failure to read or write only the copy leaves it as it is |
 | `recording.saved_at` | the last successful write of a day by this process |
 | `recording.folded_days` | days in the range (after filters, any row left) whose value has `folded` |
-| `prices.openrouter` | `fetched_at` and the number of models of the list in use (`02-prices.md` section 2); `remote` from `ProvimuxOpenRouterPrices` |
+| `prices.providers_dev` | the dataset version and date of the summaries that price rows now (`02-prices.md` section 3). `prices.openrouter` and `prices.provimux` are kept, empty, since 2026-12-01 |
 | `prices.rates` | `base`: the estimates use each model's base list rate (`02-prices.md` section 7) |
 | `prices.provimux` | `updated` and the number of entries of the embedded table |
 | `totals`, `breakdowns[].rows[]` | the same `Metrics`, from the same function |
@@ -170,7 +170,7 @@ Not errors, each a 200:
 |---|---|
 | nothing recorded yet | zeros, `cache_hit_rate` null, `recording.since` null: `examples/savings-empty.json` |
 | the store is off | what is in memory, `recording.persistent` false |
-| no price list | every amount 0, `estimate.unpriced_requests` = `requests`, `prices.openrouter.fetched_at` null |
+| no summaries held | every amount of a row without a recorded price 0, those rows in `estimate.unpriced_requests`, `prices.providers_dev.dataset_version` null |
 
 No error body and no log line of this endpoint contains a client key, a base URL or a store value.
 
