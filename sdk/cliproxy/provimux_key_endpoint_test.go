@@ -82,8 +82,8 @@ func TestProvimuxKeyRulesFollowEndpointAcrossReload(t *testing.T) {
 				if got := provimuxRegistered(key); !slices.Equal(got, []string{"shown"}) {
 					t.Errorf("after the reload: registered %v, want [shown] (its own exclusions)", got)
 				}
-				if kind, notAsked := keyModelListKind(cfg, key); kind != "" || notAsked != keyNotAskedFixed {
-					t.Errorf("list kind %q, not asked %q; want not asked: fixed", kind, notAsked)
+				if info, _ := resolveKeyModelList(cfg, key); info.kind != "" || info.notAsked != keyNotAskedFixed {
+					t.Errorf("list kind %q, not asked %q; want not asked: fixed", info.kind, info.notAsked)
 				}
 				if kind := liveModelListKindFor(cfg, key); kind != "" {
 					t.Errorf("live-list kind %q; a fixed key is never fetched", kind)

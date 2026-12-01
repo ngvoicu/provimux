@@ -122,7 +122,7 @@ func (r *recorder) logOnce(key, format string, args ...any) {
 // failed records that a store call of the days failed (their read, meta, a day's write):
 // recording.persistent is false until a round writes every day it has. The error is logged once per
 // streak of failures. The price list copy has its own, listFailed: persistent says only whether the
-// days reach the store (T-127 7a). Under mu.
+// days reach the store (fourth review, note 7a). Under mu.
 func (r *recorder) failed(err error) {
 	if !r.failing {
 		r.failing = true
@@ -355,7 +355,7 @@ func (r *recorder) saveRound(ctx context.Context) {
 
 // saveArrivedList saves, in a round with no day to write, the downloaded list when the store in use
 // now has no copy or an older one: the first download often completes after the round that asked for
-// it, and after a switch of server.kv-store.path the new store may have none (T-124 finding 7). It
+// it, and after a switch of server.kv-store.path the new store may have none (third review, finding 7). It
 // reads that store's copy every such round (one KVMGet, nothing written when it is current); no store
 // call while no list was downloaded. Under mu.
 func (r *recorder) saveArrivedList(ctx context.Context) {
