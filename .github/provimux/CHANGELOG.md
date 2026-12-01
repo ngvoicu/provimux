@@ -10,27 +10,35 @@ To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux
 **Provimux names providers.dev entries and passes no values (contract 2); contract 1 of the figures is frozen.**
 
 - **`GET /v1/models?include=entries` (contract 2).** Each account row gains `expected`, the entry Provimux expects
-  for the model on that account where its routing leaves no doubt (`null` otherwise), and `adds`, what it adds to a
-  request (`{"cache.retention": "1h"}` on a Claude login); the answer says `"contract": 2`. It passes no price,
+  for the model on that account where nothing between the route and the wire can change it (`null` otherwise: a
+  payload rule that can reach the model, a second signer or a `Host` header, an upstream WebSocket, a pool, a request
+  that sends no model, and the executors that choose per request), and `adds`, what Provimux adds to an ordinary
+  conversation turn (`{"cache.retention": "1h"}` where the request takes Claude Code's fingerprint; never to a probe,
+  a title helper or a subagent without the 1-hour opt-in). The answer says `"contract": 2`. It passes no price,
   lifetime or limit: a tool reads them from providers.dev by the entries named. The console's routes
-  (`/v8/management/provimux/model-routes`) carry the same two keys.
+  (`/v8/management/provimux/model-routes`) carry the same two keys, `adds` as `{}` where nothing is added. Reading
+  the list moves no routing.
 - **Contract 1 is frozen.** `include=figures` and `/v8/management/provimux/figures` answer exactly as before in the
-  release that brings contract 2 and in the two releases after it, then go. Their billing kinds, cache prices worked out from
-  rules, `other_rates` and `rely_on_s` are no longer used anywhere else in Provimux.
+  release that brings contract 2 and in the two releases after it, then go. Their billing kinds, cache prices worked
+  out from rules, `other_rates` and `rely_on_s` are no longer used anywhere else in Provimux. A pmx.3 disk copy is read
+  as it is, so an upgrade without network keeps its figures until the next fetch.
 - **Every provider the request map can name is fetched.** The entries and listings of `deepseek`, `moonshotai`,
   `mistral`, `groq`, `cerebras`, `fireworks-ai` and `togetherai` join the twelve, and each summary is held exactly
-  as providers.dev gave it. The disk copy (`model-lists/figures.json`) has a new schema; the old file is replaced at
-  the next fetch.
-- **Model lists tell only published limits.** The Claude-format list gives `max_input_tokens` and `max_tokens` of the
-  entries a model's routes name, and `null` where there is none, in place of the bundled catalog's values or 200,000
-  and 64,000. The Gemini-format list and the Codex client catalog do the same for their window, output limit and
-  (Gemini) kinds of input. providers.dev's listings no longer fill the catalog's or a learned model's fields, and no
-  Kimi plan is inferred. Which models a login offers, and what is sent upstream, are unchanged.
-- **A Devin effort variant's entry comes from providers.dev's Devin listing** (its row's id, alias or variant), not
-  from the bundled catalog.
-- **Savings prices each row by the entry its answers named,** at the price providers.dev publishes for it. OpenRouter's
-  list is no longer downloaded, ids are no longer rewritten to find a price, and no rate stands in for a missing one:
-  such a row is unpriced. Days recorded before keep their counts; their OpenRouter prices are no longer used.
+  as providers.dev gave it. The disk copy (`model-lists/figures.json`) has a new schema.
+- **Model lists tell only published values.** What a client is told of a model's window, output limit, reasoning
+  levels and kinds of input comes from the entries its routes name, by providers.dev's rules, in every format: the
+  Claude format (`max_input_tokens`, `max_tokens`), Gemini (`inputTokenLimit`, `outputTokenLimit`,
+  `supportedInputModalities`), the Codex client catalog (`context_window`, `max_tokens`, `supported_reasoning_levels`,
+  `input_modalities`), Grok Shell (`context_window`, `reasoning_efforts`) and the console's routes. Where none is
+  named, or where any account that serves the name names none, the value is unknown: `null`, no level, or left out.
+  No bundled catalog value, vendor value, Home value, window setting or default (the Claude format's 200,000 and
+  64,000) is told any more. What is sent upstream is unchanged: the catalog, the vendor's list and providers.dev's
+  listing still shape requests as on pmx.3.
+- **Savings prices each row by the entry its answers named,** at the price providers.dev publishes for it, a cache
+  write at the lifetime the usage reports (OpenAI's 30 minutes and 12 hours included). OpenRouter's list is no longer
+  downloaded, ids are no longer rewritten to find a price, and no rate stands in for a missing one: such a row is
+  unpriced, and each unpriced model says why (`unpriced_reasons`). Days recorded before keep their counts; their
+  OpenRouter prices are no longer used.
 
 ## v8.1.8-pmx.3 (2026-12-01)
 
