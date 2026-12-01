@@ -389,7 +389,7 @@ components:
     InputTokens:
       type: object
       description: Mutually exclusive buckets; `total` is their sum.
-      required: [uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, total]
+      required: [uncached, cache_read, cache_write, cache_write_5m, cache_write_1h, cache_write_30m, cache_write_12h, total]
       properties:
         uncached:
           type: integer
@@ -409,6 +409,14 @@ components:
           type: integer
           minimum: 0
           description: The part reported as 1 hour writes.
+        cache_write_30m:
+          type: integer
+          minimum: 0
+          description: The part reported as 30 minute writes (OpenAI).
+        cache_write_12h:
+          type: integer
+          minimum: 0
+          description: The part reported as 12 hour writes (OpenAI).
         total:
           type: integer
           minimum: 0
@@ -585,7 +593,7 @@ components:
       description: US dollars per million tokens.
     ModelPrice:
       type: object
-      required: [provider, model, requests, tokens, price]
+      required: [provider, model, requests, tokens, price, unpriced_reasons]
       properties:
         provider:
           type: string
@@ -603,6 +611,16 @@ components:
             - $ref: "#/components/schemas/Price"
             - type: "null"
           description: Null for a model without a price (unpriced).
+        unpriced_reasons:
+          type: array
+          items:
+            type: string
+          description: |
+            Why requests of this model in the range have no price, one value per reason that applies, sorted:
+            `no_entry` (their answers named no providers.dev entry; days recorded before prices came by entry are
+            among them), `no_price` (the entry they named publishes no price for the tokens they used),
+            `prices_not_held` (no providers.dev summary is held to price them by). Empty when every request is priced.
+            A client treats a value it does not know as an unknown reason.
     Price:
       type: object
       description: The price a model is valued at; of the latest day in the range when days differ.
@@ -616,6 +634,8 @@ components:
         - cache_read_per_mtok
         - cache_write_per_mtok
         - cache_write_1h_per_mtok
+        - cache_write_30m_per_mtok
+        - cache_write_12h_per_mtok
       properties:
         source:
           type: string
@@ -641,14 +661,24 @@ components:
           oneOf:
             - $ref: "#/components/schemas/PerMillion"
             - type: "null"
-          description: Null when the source publishes none; cache reads are then valued at the input price, so no saving is claimed.
+          description: Null when the entry publishes none; a row with cache reads is then unpriced.
         cache_write_per_mtok:
           oneOf:
             - $ref: "#/components/schemas/PerMillion"
             - type: "null"
-          description: Null when the source publishes none; cache writes are then valued at the input price.
+          description: Null when the entry publishes none; a row with writes of no reported lifetime (or 5 minutes) is then unpriced.
         cache_write_1h_per_mtok:
           oneOf:
             - $ref: "#/components/schemas/PerMillion"
             - type: "null"
-          description: Null when the source publishes none; 1 hour writes are then valued as cache_write_per_mtok.
+          description: Null when the entry publishes none (neither an hour's rate nor one for every lifetime); a row with 1 hour writes is then unpriced.
+        cache_write_30m_per_mtok:
+          oneOf:
+            - $ref: "#/components/schemas/PerMillion"
+            - type: "null"
+          description: The 30 minute write price; null where the entry publishes none, and a row with 30 minute writes is then unpriced.
+        cache_write_12h_per_mtok:
+          oneOf:
+            - $ref: "#/components/schemas/PerMillion"
+            - type: "null"
+          description: The 12 hour write price; null where the entry publishes none, and a row with 12 hour writes is then unpriced.
