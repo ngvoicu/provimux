@@ -178,62 +178,86 @@ func provimuxStatusRow(t *testing.T, auth *coreauth.Auth, id string) (row struct
 	return row
 }
 
-// provimuxHeldOutput is the output limit of a row of the held listing of provider, or 0.
-func provimuxHeldOutput(provider, id string) int {
-	doc := provimuxPublished.held()
-	if doc == nil {
-		return 0
-	}
-	for _, row := range doc.Listings[provider].Models {
-		if row.ID == id && row.MaxOutput != nil {
-			return *row.MaxOutput
-		}
-	}
-	return 0
-}
-
-// A listing is held for the entries a route names and is no model's data: a learned model keeps what the vendor's
-// list states (no output limit, no levels here), a catalog model what the catalog states, the status endpoint names
-// no "published" source, and the executors' lookups see the same. With the option off nothing is held.
-func TestProvimuxPublishedListingsAreNotModelData(t *testing.T) {
+// A learned model gets its limits from providers.dev: every field the vendor's list does not state, and
+// only those, and never the thinking block (provimux-test-unstated keeps the output limit from providers.dev and gets no
+// levels from it). A model the catalog has keeps every value the catalog states: providers.dev only fills
+// gaps.
+func TestProvimuxPublishedFillsALearnedModel(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
 	pd := provimuxPD(t)
 	svc, auth := provimuxDevinLogin(t)
+
+	before := provimuxRegisteredModel(auth, "devin/provimux-test-unstated")
+	if before == nil || before.MaxCompletionTokens != 0 || before.Thinking != nil || before.ContextLength != 262144 {
+		t.Fatalf("before: %+v", before)
+	}
+	beforeRow := provimuxStatusRow(t, auth, "devin/provimux-test-unstated")
+	t.Logf("before: context=%d (%s) output=%d (%s) levels=%v (%s) name=%q (%s)", beforeRow.Context, beforeRow.Sources["context"],
+		beforeRow.Output, beforeRow.Sources["output"], beforeRow.Levels, beforeRow.Sources["reasoning_levels"], beforeRow.Name, beforeRow.Sources["display_name"])
+	if beforeRow.Sources["output"] != "" || beforeRow.Sources["reasoning_levels"] != "" {
+		t.Fatalf("before: no source states the output limit or levels: %v", beforeRow.Sources)
+	}
 	catalogSWE := registry.LookupDevinModel("swe-2")
 	if catalogSWE == nil {
 		t.Fatal("swe-2 must be in the catalog")
 	}
+
 	// date-safe: a published page's generated_at, compared only with other documents' (never with a clock).
 	pd.serve(http.StatusOK, `"v1"`, provimuxPDPage("2026-11-23T04:20:11Z", provimuxPDListing("devin",
 		provimuxPDUnstated(32768),
+		map[string]any{"id": "provimux-test-learned", "name": "other", "context_window": 1, "max_output": 2, "input_modalities": []string{"audio"},
+			"output_modalities": []string{"image"}, "reasoning": map[string]any{"levels": []string{"max"}}, "aliases": []string{}},
 		map[string]any{"id": "swe-2", "name": nil, "context_window": nil, "max_output": catalogSWE.MaxCompletionTokens + 1000, "aliases": []string{}})))
 	svc.refreshPublishedLists(t.Context(), svc.cfg)
-	if provimuxHeldOutput("devin", "provimux-test-unstated") != 32768 || modellists.HeldListings() == nil {
-		t.Fatal("premise: the listing is held")
-	}
+
 	after := provimuxRegisteredModel(auth, "devin/provimux-test-unstated")
-	if after == nil || after.MaxCompletionTokens != 0 || after.ContextLength != 262144 || after.Thinking != nil ||
+	afterRow := provimuxStatusRow(t, auth, "devin/provimux-test-unstated")
+	t.Logf("after:  context=%d (%s) output=%d (%s) levels=%v (%s) name=%q (%s)", afterRow.Context, afterRow.Sources["context"],
+		afterRow.Output, afterRow.Sources["output"], afterRow.Levels, afterRow.Sources["reasoning_levels"], afterRow.Name, afterRow.Sources["display_name"])
+	if after == nil || after.MaxCompletionTokens != 32768 || after.ContextLength != 262144 || after.DisplayName != "Provimux Test Unstated" ||
+		after.Thinking != nil ||
 		strings.Join(after.SupportedInputModalities, ",") != "text" {
-		t.Fatalf("a learned model took a listing value: %+v", after)
+		t.Fatalf("after: %+v thinking=%+v", after, after.Thinking)
 	}
-	row := provimuxStatusRow(t, auth, "devin/provimux-test-unstated")
-	for field, source := range row.Sources {
-		if source == "published" {
-			t.Fatalf("%s: a published source: %v", field, row.Sources)
-		}
+	if afterRow.Sources["output"] != "published" || afterRow.Sources["reasoning_levels"] != "" || len(afterRow.Levels) != 0 ||
+		afterRow.Sources["context"] != "live" || afterRow.Sources["display_name"] != "live" || afterRow.Sources["input_modalities"] != "live" {
+		t.Fatalf("after: sources %v", afterRow.Sources)
 	}
-	if model := registry.LookupDevinModel("provimux-test-unstated-high"); model != nil && model.MaxCompletionTokens != 0 {
+	// The executor's lookup sees the same values.
+	if model := registry.LookupDevinModel("provimux-test-unstated-high"); model == nil || model.MaxCompletionTokens != 32768 {
 		t.Fatalf("lookup: %+v", model)
 	}
+	// A learned model whose vendor's list states every field keeps the vendor's values.
+	neon := provimuxRegisteredModel(auth, "devin/provimux-test-learned")
+	if neon == nil || neon.ContextLength != 1048576 || neon.MaxCompletionTokens != 65536 || neon.DisplayName != "Provimux Test Learned" ||
+		strings.Join(neon.Thinking.Levels, ",") != "low,medium,high" || strings.Join(neon.SupportedInputModalities, ",") != "text,image" {
+		t.Fatalf("neon: %+v", neon)
+	}
+	// A model the catalog has: the catalog states its output limit, so providers.dev's differing one is
+	// not taken, in the registration, the status endpoint or the executors' lookups.
 	swe := provimuxRegisteredModel(auth, "devin/swe-2")
+	t.Logf("catalog model devin/swe-2: catalog output=%d, providers.dev output=%d, registered output=%d",
+		catalogSWE.MaxCompletionTokens, catalogSWE.MaxCompletionTokens+1000, swe.MaxCompletionTokens)
 	if swe == nil || swe.MaxCompletionTokens != catalogSWE.MaxCompletionTokens || swe.ContextLength != catalogSWE.ContextLength {
 		t.Fatalf("catalog model: %+v, catalog %+v", swe, catalogSWE)
 	}
+	if row := provimuxStatusRow(t, auth, "devin/swe-2"); row.Sources["output"] != "built-in" || row.Output != catalogSWE.MaxCompletionTokens {
+		t.Fatalf("a catalog model's sources: %v", row.Sources)
+	}
+	if model := registry.LookupDevinModel("swe-2"); model == nil || model.MaxCompletionTokens != catalogSWE.MaxCompletionTokens {
+		t.Fatalf("the executor's lookup: %+v", model)
+	}
+
+	// Option off: the vendor's and the catalog's values alone again.
 	svc.cfg.Models.PublishedLists = new(false)
 	provimuxSetPublishedOn(false)
-	if modellists.HeldListings() != nil {
-		t.Fatal("option off: a listing is still read")
+	svc.provimuxPublishedChanged([]string{"devin"})
+	if off := provimuxRegisteredModel(auth, "devin/provimux-test-unstated"); off == nil || off.MaxCompletionTokens != 0 || off.Thinking != nil {
+		t.Fatalf("option off: %+v", off)
+	}
+	if off := provimuxRegisteredModel(auth, "devin/swe-2"); off == nil || off.MaxCompletionTokens != catalogSWE.MaxCompletionTokens {
+		t.Fatalf("option off, catalog model: %+v", off)
 	}
 }
 
@@ -245,7 +269,7 @@ func TestProvimuxPublished304ChangesNothing(t *testing.T) {
 	dir := t.TempDir()
 	liveModelLists.cache.Store(modellists.NewStore(dir))
 	pd := provimuxPD(t)
-	svc, _ := provimuxDevinLogin(t)
+	svc, auth := provimuxDevinLogin(t)
 	// date-safe: the store's clock is set to it.
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	liveModelListNow = func() time.Time { return now }
@@ -297,8 +321,8 @@ func TestProvimuxPublished304ChangesNothing(t *testing.T) {
 	if again, _ := os.ReadFile(file); string(again) != string(stored) {
 		t.Fatal("304 rewrote the disk copy")
 	}
-	if provimuxHeldOutput("devin", "provimux-test-unstated") != 32768 {
-		t.Fatal("304 changed the held listing")
+	if model := provimuxRegisteredModel(auth, "devin/provimux-test-unstated"); model == nil || model.MaxCompletionTokens != 32768 {
+		t.Fatalf("304 changed the model: %+v", model)
 	}
 	if provimuxPublished.due(now.Add(5 * time.Hour)) {
 		t.Fatal("a 304 also counts as the 6-hour fetch")
@@ -310,7 +334,7 @@ func TestProvimuxPublishedBadListingKeepsOnlyItsType(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
 	pd := provimuxPD(t)
-	svc, _ := provimuxDevinLogin(t)
+	svc, auth := provimuxDevinLogin(t)
 	codex := map[string]any{"id": "gpt-9", "max_output": 1000, "aliases": []string{}}
 	// date-safe: a published page's generated_at, compared only with other documents' (never with a clock).
 	pd.serve(http.StatusOK, `"v1"`, provimuxPDPage("2026-11-23T04:20:11Z", provimuxPDListing("devin", provimuxPDUnstated(32768)),
@@ -326,11 +350,11 @@ func TestProvimuxPublishedBadListingKeepsOnlyItsType(t *testing.T) {
 		// date-safe: a published page's generated_at, compared only with other documents' (never with a clock).
 		pd.serve(http.StatusOK, `"v-`+name+`"`, provimuxPDPage("2026-11-24T04:20:11Z", devin, provimuxPDListing("openai-codex", codex)))
 		svc.refreshPublishedLists(t.Context(), svc.cfg)
-		if provimuxHeldOutput("devin", "provimux-test-unstated") != 32768 {
-			t.Fatalf("%s devin listing: the held one stays", name)
+		if model := provimuxRegisteredModel(auth, "devin/provimux-test-unstated"); model == nil || model.MaxCompletionTokens != 32768 {
+			t.Fatalf("%s devin listing: the held one stays: %+v", name, model)
 		}
-		if got := provimuxHeldOutput("openai-codex", "gpt-9"); got != codex["max_output"].(int) {
-			t.Fatalf("%s devin listing: codex takes the new one: %d", name, got)
+		if row := provimuxPublished.lookup("codex", "gpt-9"); row == nil || *row.MaxOutput != codex["max_output"].(int) {
+			t.Fatalf("%s devin listing: codex takes the new one: %+v", name, row)
 		}
 		if state := provimuxPublishedStateOf(); state.Failure != nil || state.DatasetVersion != "ds-2026-11-24T04:20:11Z" {
 			t.Fatalf("%s: a bad listing is not a failed fetch: %+v", name, state)
@@ -340,8 +364,8 @@ func TestProvimuxPublishedBadListingKeepsOnlyItsType(t *testing.T) {
 	// date-safe: a published page's generated_at, compared only with other documents' (never with a clock).
 	pd.serve(http.StatusOK, `"v-missing"`, provimuxPDPage("2026-11-24T05:00:00Z", provimuxPDListing("openai-codex", codex)))
 	svc.refreshPublishedLists(t.Context(), svc.cfg)
-	if provimuxHeldOutput("devin", "provimux-test-unstated") != 32768 {
-		t.Fatal("missing devin listing: the held one stays")
+	if model := provimuxRegisteredModel(auth, "devin/provimux-test-unstated"); model == nil || model.MaxCompletionTokens != 32768 {
+		t.Fatalf("missing devin listing: %+v", model)
 	}
 }
 
@@ -351,7 +375,7 @@ func TestProvimuxPublishedFailuresKeepTheHeldDocument(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
 	pd := provimuxPD(t)
-	svc, _ := provimuxDevinLogin(t)
+	svc, auth := provimuxDevinLogin(t)
 	// date-safe: the store's clock is set to it.
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	liveModelListNow = func() time.Time { return now }
@@ -387,8 +411,8 @@ func TestProvimuxPublishedFailuresKeepTheHeldDocument(t *testing.T) {
 		if provimuxPublished.due(now.Add(tc.wait-time.Second)) || !provimuxPublished.due(now.Add(tc.wait)) {
 			t.Fatalf("%s: retry not after %s", tc.name, tc.wait)
 		}
-		if provimuxHeldOutput("devin", "provimux-test-unstated") != 32768 {
-			t.Fatalf("%s: the held listing changed", tc.name)
+		if model := provimuxRegisteredModel(auth, "devin/provimux-test-unstated"); model == nil || model.MaxCompletionTokens != 32768 {
+			t.Fatalf("%s: the model changed: %+v", tc.name, model)
 		}
 	}
 	// A success clears the failure and the backoff.
@@ -398,13 +422,13 @@ func TestProvimuxPublishedFailuresKeepTheHeldDocument(t *testing.T) {
 	if state := provimuxPublishedStateOf(); state.Failure != nil || provimuxPublished.failures != 0 {
 		t.Fatalf("after success: %+v", state)
 	}
-	if provimuxHeldOutput("devin", "provimux-test-unstated") != 40000 {
-		t.Fatal("after success: the new listing is held")
+	if model := provimuxRegisteredModel(auth, "devin/provimux-test-unstated"); model == nil || model.MaxCompletionTokens != 40000 {
+		t.Fatalf("after success: %+v", model)
 	}
 }
 
 // providers.dev unreachable at start: the start never waits for it, no list is emptied, and the disk copy
-// of the last run is held before any request.
+// of the last run fills the learned model before any request.
 func TestProvimuxPublishedUnreachableAtStart(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
@@ -447,8 +471,8 @@ func TestProvimuxPublishedUnreachableAtStart(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
 		t.Fatalf("registration waited for providers.dev: %s", elapsed)
 	}
-	if provimuxHeldOutput("devin", "provimux-test-unstated") != 32768 {
-		t.Fatal("the disk copy is held before any answer")
+	if model := provimuxRegisteredModel(auth, "devin/provimux-test-unstated"); model == nil || model.MaxCompletionTokens != 32768 {
+		t.Fatalf("the disk copy fills the learned model before any answer: %+v", model)
 	}
 	if state := provimuxPublishedStateOf(); state.State != "held" || !state.FromCache {
 		t.Fatalf("state from the cache: %+v", state)
@@ -524,21 +548,23 @@ func TestProvimuxPublishedRefreshHook(t *testing.T) {
 	}
 }
 
-// Per field: the vendor's list where the catalog leaves the field empty (as built), else the catalog. The thinking
-// block is never the vendor's. No field is providers.dev's.
-func TestProvimuxVendorOnlyWhereTheCatalogIsEmpty(t *testing.T) {
-	catalog := &ModelInfo{ID: "m", DisplayName: "Catalog", MaxCompletionTokens: 8000}
+// Per field: the vendor's list where the catalog leaves the field empty (as built), else the catalog, else
+// providers.dev filling a gap both leave. The thinking block is never the vendor's.
+func TestProvimuxVendorBeforePublishedOnlyWhereTheCatalogIsEmpty(t *testing.T) {
+	raw := &ModelInfo{ID: "m", DisplayName: "Catalog", MaxCompletionTokens: 8000}
+	filled := &ModelInfo{ID: "m", DisplayName: "Catalog", MaxCompletionTokens: 8000, ContextLength: 200000,
+		SupportedInputModalities: []string{"text", "image"}}
 	vendor := &ModelInfo{ID: "m", DisplayName: "Vendor", MaxCompletionTokens: 4000, ContextLength: 131072,
-		SupportedInputModalities: []string{"text", "image"}, Thinking: &registry.ThinkingSupport{Levels: []string{"medium"}}}
-	merged := fillLiveModelOver(catalog, vendor)
+		Thinking: &registry.ThinkingSupport{Levels: []string{"medium"}}}
+	merged := fillLiveModelOver(raw, filled, vendor)
 	if merged.MaxCompletionTokens != 8000 || merged.ContextLength != 131072 || merged.DisplayName != "Catalog" || merged.Thinking != nil ||
 		strings.Join(merged.SupportedInputModalities, ",") != "text,image" {
 		t.Fatalf("merged = %+v thinking %+v", merged, merged.Thinking)
 	}
 	sources := map[string]string{}
-	provimuxFieldSources(sources, vendor, catalog, false)
+	provimuxFieldSources(sources, vendor, raw, false, filled)
 	if sources["output"] != "built-in" || sources["context"] != "live" || sources["display_name"] != "built-in" ||
-		sources["input_modalities"] != "live" || sources["reasoning_levels"] != "" {
+		sources["input_modalities"] != "published" || sources["reasoning_levels"] != "" {
 		t.Fatalf("sources = %v", sources)
 	}
 }

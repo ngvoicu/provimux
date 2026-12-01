@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -45,11 +46,62 @@ const (
 // config changes it.
 const PublishedURL = "https://providers.dev/api/v1/listings"
 
-// ListingProviders returns the listings Provimux asks for, sorted: those of every provider the request-to-provider
-// map can name (EntryProviders), so a listing is read for the entry an answer named and for nothing else. The list is
-// a constant of Provimux: it says nothing about which accounts a user holds. No login type is mapped to a listing
-// here: which listing a model is read in follows from its entry.
-func ListingProviders() []string { return EntryProviders() }
+// shapingListings maps a login type to the providers.dev listing whose values fill the gaps of the catalog and of a
+// learned model in what the gateway registers to shape the requests it sends (model-lists.md 13.5): the request a
+// model's catalog entry gets when it states no output limit, for one. These values are never told to a client as the
+// model's (prices-and-cache.md 4.0). Which Kimi host is "global" is inferred (4.1), for this shaping alone: a Kimi
+// login names no entry.
+var shapingListings = map[string]string{
+	"claude":      "claude-subscription",
+	"codex":       "openai-codex",
+	"copilot":     "github-copilot",
+	"antigravity": "antigravity",
+	"devin":       "devin",
+	"meta":        "meta-subscription",
+	"kimi":        "kimi-code-plan-global",
+	"xai":         "xai",
+	"gemini":      "google",
+	"aistudio":    "google",
+	"vertex":      "google-vertex",
+}
+
+// ListingProvider returns the listing that shapes the requests of a login type, or "".
+func ListingProvider(loginType string) string {
+	return shapingListings[strings.ToLower(strings.TrimSpace(loginType))]
+}
+
+// LoginTypesOf returns the login types whose shaping listing is provider, sorted.
+func LoginTypesOf(provider string) []string {
+	var out []string
+	for loginType, listing := range shapingListings {
+		if listing == provider {
+			out = append(out, loginType)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ListingProviders returns the listings Provimux asks for, sorted and unique: those of every provider the
+// request-to-provider map can name (EntryProviders), read for the entry a route names, and those that shape the
+// requests of a login type (shapingListings), as pmx.3 asked for them. The list is a constant of Provimux: it says
+// nothing about which accounts a user holds.
+func ListingProviders() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, provider := range EntryProviders() {
+		seen[provider] = true
+		out = append(out, provider)
+	}
+	for _, provider := range shapingListings {
+		if !seen[provider] {
+			seen[provider] = true
+			out = append(out, provider)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
 
 // PublishedRequestURL is the one request Provimux sends to providers.dev, built on base.
 func PublishedRequestURL(base string) string {
