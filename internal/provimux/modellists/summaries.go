@@ -314,6 +314,8 @@ type PublishedPrice struct {
 	// lifetime (OpenAI's two lifetimes).
 	CacheWrite30m *float64
 	CacheWrite12h *float64
+	// CacheWrite5m is the rate keyed by 300 seconds, else the rate keyed by no lifetime (Anthropic's 5 minutes).
+	CacheWrite5m *float64
 }
 
 // PriceOf reads the price of ref at the instant at from the held summary (R4: a copy held at or after next_change.at
@@ -375,6 +377,8 @@ func priceOf(ref string, figures *FiguresDocument, at time.Time) (PublishedPrice
 				price.CacheWrite30m = copyFloat(write.Amount)
 			case *write.LifetimeS == 43200 && price.CacheWrite12h == nil:
 				price.CacheWrite12h = copyFloat(write.Amount)
+			case *write.LifetimeS == 300 && price.CacheWrite5m == nil:
+				price.CacheWrite5m = copyFloat(write.Amount)
 			}
 			if shortest == nil || *write.LifetimeS < *shortest.LifetimeS {
 				shortest = write
@@ -385,7 +389,7 @@ func priceOf(ref string, figures *FiguresDocument, at time.Time) (PublishedPrice
 	if price.CacheWrite == nil && shortest != nil {
 		price.CacheWrite = copyFloat(shortest.Amount)
 	}
-	for _, keyedRate := range []**float64{&price.CacheWrite1h, &price.CacheWrite30m, &price.CacheWrite12h} {
+	for _, keyedRate := range []**float64{&price.CacheWrite1h, &price.CacheWrite30m, &price.CacheWrite12h, &price.CacheWrite5m} {
 		if *keyedRate == nil && unkeyed != nil {
 			*keyedRate = copyFloat(unkeyed)
 		}
