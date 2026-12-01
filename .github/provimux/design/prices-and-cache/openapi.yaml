@@ -371,10 +371,11 @@ components:
             Contract 2 (`include=entries`), present wherever `account` is. What the gateway adds to
             an ordinary conversation turn on this account that selects a value providers.dev
             publishes, by the `id` of the entry's request control; `{}` where it adds nothing. Today
-            `{"cache.retention": "1h"}` where the request takes Claude Code's fingerprint (a Claude
-            login's token, as a login or configured as a key, or a key with Claude Code's
-            fingerprint profile): each breakpoint without a ttl gets the 1-hour cache, streamed or
-            not. Not added to a probe (max_tokens 1, no tools, one user message `quota`, `test`, `.`,
+            `{"cache.retention": "1h"}` where the account takes Claude Code's fingerprint, by the
+            executors' own decision (a Claude OAuth token, or a claude-code-cli fingerprint profile
+            on the account or on the claude-api-key entry its token matches; on a Kimi account, for
+            a request in Claude's Messages format): each breakpoint without a ttl gets the 1-hour
+            cache, streamed or not. Not added to a probe (max_tokens 1, no tools, one user message `quota`, `test`, `.`,
             `probe`, or `Hi` with a cache_control), a title helper, a subagent without the 1-hour
             opt-in (a 1h ttl in its body or the extended-cache-ttl beta), or explicit prompt-cache
             mode: a client can tell each from its own request. It cannot tell two: a client the
