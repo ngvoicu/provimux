@@ -5,10 +5,18 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
-## Unreleased
+## v8.1.8-pmx.3 (2026-12-01)
 
-**An empty client-key list shuts everyone out; the config and logins are readable by their owner only; a new
-install's first start ends with a request that works.**
+In plain words:
+
+- **Removing the last client key now shuts everyone out.** Before, an empty key list let anyone in.
+- **Running without client keys is a choice, and only on this machine:** it needs
+  `access.allow-unauthenticated: true` and a gateway that listens on localhost only.
+- **The config and credential files are private to their owner.** Other users of the machine can no longer read
+  them.
+- **If you installed Provimux before, run this once:** `chmod 600 "$(brew --prefix)/etc/provimux.conf"`.
+
+In detail:
 
 - **Removing the last client key shuts out everyone.** CLIProxyAPI treats an empty `access.api-keys` as "no
   authentication", so removing the last key opened the gateway to everyone who could reach it. In Provimux an empty
