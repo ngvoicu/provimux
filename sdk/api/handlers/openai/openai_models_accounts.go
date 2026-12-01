@@ -26,6 +26,10 @@ type modelAccount struct {
 	// 4.4 as amended on 2026-11-27), by day; present wherever Account is.
 	Answered   *[]modelAnswered `json:"answered,omitempty"`
 	credential string           // the credential's id, never sent
+	// answered1 and answered2 are the row's `answered` as contract 1 (include=accounts, include=figures; as pmx.3
+	// named answers) and contract 2 (include=entries) give it; never sent. They differ only for a Devin request id
+	// whose catalog model and listing row differ. Contract 1's figures are selected from answered1.
+	answered1, answered2 *[]modelAnswered
 	// Host is the host of an API key's base URL, when it has one: an OpenAI-compatible entry's name is the operator's
 	// choice, so the host is what tells the upstream service. Only the host: no credentials, port, path or query.
 	Host string `json:"host,omitempty"`
