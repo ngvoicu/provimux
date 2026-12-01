@@ -54,6 +54,7 @@ func (h *OpenAIAPIHandler) provimuxEntriesAccounts(c *gin.Context, entries bool,
 			if rows[i].Account == "" || rows[i].auth == nil {
 				continue // no marker: the gateway names nothing (models.answered-by off)
 			}
+			rows[i].Answered = rows[i].answered2 // contract 2 names an answer by the reading rules (a Devin id by R3)
 			rows[i].Expected = &modellists.ExpectedEntry{Ref: manager.ProvimuxExpectedEntry(rows[i].auth, model)}
 			adds := coreauth.ProvimuxAdds(rows[i].auth)
 			rows[i].Adds = &adds
