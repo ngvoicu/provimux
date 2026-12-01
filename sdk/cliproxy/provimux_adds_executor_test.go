@@ -10,12 +10,14 @@ import (
 	moejson "github.com/MoeForge/moego/json"
 )
 
-// adds is the executors' own decision (resolveClaudeFingerprintPolicy, linked: provimuxClaudeCodeFingerprintTaken), so
-// what the list states is what is sent. This also fails if the link and the executors' function ever part.
+// The listing and the wire share the Claude executor's cache policy.
 // The review's two cases: a Kimi login with the claude-code-cli fingerprint, asked in Claude's format; and a Claude
 // login whose token is a configured Claude key's that has that fingerprint. Each lists {"cache.retention":"1h"} and
 // sends the 1-hour ttl on an ordinary turn, streamed or not. Without the fingerprint, each lists {} and sends none.
+// Then usage credits: after an answer that says the Claude login draws on credits, it lists {} and the next turns,
+// streamed or not, carry no 1-hour ttl; after an answer within the plan, {"cache.retention":"1h"} and the hour again.
 func TestProvimuxAddsFollowTheExecutor(t *testing.T) {
+	t.Run("a fingerprinted Claude login on usage credits and back", provimuxAddsFollowCredits)
 	for _, c := range []struct {
 		name, login, model string
 		fingerprint        bool
@@ -92,6 +94,345 @@ func TestProvimuxAddsFollowTheExecutor(t *testing.T) {
 				}
 				if sent := strings.Contains(wire, `"ttl":"1h"`); sent != c.fingerprint {
 					t.Fatalf("stream %v: the wire carries the 1-hour ttl: %v, adds states %v", stream, sent, adds)
+				}
+			}
+		})
+	}
+}
+
+// Answer headers in the shape Anthropic sends them: the plan's quota spent, the answer served from credits; and within
+// the plan, credits allowed but not drawn on.
+var (
+	provimuxOnCreditsHeaders = map[string]string{
+		"Anthropic-Ratelimit-Unified-Status":               "rejected",
+		"Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day",
+		"Anthropic-Ratelimit-Unified-7d-Status":            "rejected",
+		"Anthropic-Ratelimit-Unified-7d-Utilization":       "1.0",
+		"Anthropic-Ratelimit-Unified-Overage-Status":       "allowed",
+		"Anthropic-Ratelimit-Unified-Overage-Utilization":  "0.07",
+	}
+	provimuxWithinPlanHeaders = map[string]string{
+		"Anthropic-Ratelimit-Unified-Status":               "allowed",
+		"Anthropic-Ratelimit-Unified-Representative-Claim": "five_hour",
+		"Anthropic-Ratelimit-Unified-5h-Status":            "allowed",
+		"Anthropic-Ratelimit-Unified-7d-Status":            "allowed",
+		"Anthropic-Ratelimit-Unified-Overage-Status":       "allowed",
+	}
+)
+
+func provimuxAddsFollowCredits(t *testing.T) {
+	const model = "provimux-test-claude-login"
+	cfg := strings.Replace(sentMatrixConfig, "api-key: sk-provimux-test-claude-key", "api-key: provimux-test-claude-token\n          fingerprint-profile: claude-code-cli", 1)
+	h := newSentHarness(t, cfg)
+	sentLogins(t, h)
+	listedAdds := func() map[string]string {
+		t.Helper()
+		var listed struct {
+			Data []struct {
+				ID       string `json:"id"`
+				Accounts []struct {
+					Provider string            `json:"provider"`
+					Adds     map[string]string `json:"adds"`
+				} `json:"accounts"`
+			} `json:"data"`
+		}
+		request, _ := http.NewRequest(http.MethodGet, h.server.URL+"/v1/models?include=entries", nil)
+		request.Header.Set("Authorization", "Bearer "+sentClientKey)
+		response, err := h.server.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK || moejson.Unmarshal(body, &listed) != nil {
+			t.Fatalf("include=entries: %d %s", response.StatusCode, body)
+		}
+		for _, m := range listed.Data {
+			if m.ID != model {
+				continue
+			}
+			for _, row := range m.Accounts {
+				if row.Provider == "claude" && row.Adds != nil {
+					return row.Adds
+				}
+			}
+		}
+		t.Fatalf("no claude row with adds for %s", model)
+		return nil
+	}
+	var answer map[string]string
+	var wire string
+	reviewSet(h, reviewRT(func(r *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		wire = string(body)
+		response, err := h.stand.RoundTrip(r)
+		if err == nil && response != nil {
+			for k, v := range answer {
+				response.Header.Set(k, v)
+			}
+		}
+		return response, err
+	}))
+	turn := func(stream bool) bool {
+		t.Helper()
+		wire = ""
+		got := h.post("/v1/messages", fmt.Sprintf(`{"model":%q,"stream":%t,"max_tokens":20,"messages":[{"role":"user","content":"hello"}]}`, model, stream), nil)
+		if got.status != http.StatusOK || wire == "" {
+			t.Fatalf("stream %v: HTTP %d, sent %q", stream, got.status, wire)
+		}
+		return strings.Contains(wire, `"ttl":"1h"`)
+	}
+
+	// Unknown until an answer says: the hour, listed and sent. That answer says credits.
+	answer = provimuxOnCreditsHeaders
+	if adds := listedAdds(); adds["cache.retention"] != "1h" {
+		t.Fatalf("before any answer: adds %v, want the 1-hour cache", adds)
+	}
+	if !turn(false) {
+		t.Fatal("before any answer: the turn went out without the 1-hour ttl")
+	}
+	// On credits: {} and no hour on the wire, streamed or not.
+	if adds := listedAdds(); len(adds) != 0 {
+		t.Fatalf("on credits: adds %v, want {}", adds)
+	}
+	for _, stream := range []bool{false, true} {
+		if turn(stream) {
+			t.Fatalf("on credits, stream %v: the wire carries the 1-hour ttl while adds states {}", stream)
+		}
+	}
+	// One answer within the plan (the last turn's answer is still on credits; this turn's is within it).
+	answer = provimuxWithinPlanHeaders
+	if turn(true) {
+		t.Fatal("the turn after an answer on credits carries the 1-hour ttl")
+	}
+	if adds := listedAdds(); adds["cache.retention"] != "1h" {
+		t.Fatalf("back within the plan: adds %v, want the 1-hour cache", adds)
+	}
+	for _, stream := range []bool{false, true} {
+		if !turn(stream) {
+			t.Fatalf("back within the plan, stream %v: no 1-hour ttl on the wire while adds states it", stream)
+		}
+	}
+}
+
+// adds never states an hour the body will not carry: with a payload rule that can remove or change a cache_control or
+// its ttl (the review's filter), both lists state {} for the fingerprinted Claude login; with a rule beside the
+// breakpoints, the hour, and the wire carries it on every breakpoint. Streamed and not.
+func TestProvimuxAddsWithPayloadRules(t *testing.T) {
+	const model = "provimux-test-claude-login"
+	for _, c := range []struct {
+		name, rules  string
+		hour, noHour bool // noHour: the wire carries no 1-hour ttl at all
+	}{
+		{"the review's filter of the ttls", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - system.1.cache_control.ttl\n        - messages.0.content.1.cache_control.ttl\n", false, true},
+		{"the review's filter of the ttls, colon-prefixed", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - \":system.1.cache_control.ttl\"\n        - \":messages.0.content.1.cache_control.ttl\"\n", false, true},
+		{"an override of a whole message", "payload:\n  override-raw:\n    - models:\n        - name: \"claude-*\"\n      params:\n        \"messages.0\": '{\"role\":\"user\",\"content\":\"provimux-test\"}'\n", false, false},
+		{"a filter beside the breakpoints", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - temperature\n", true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := strings.Replace(sentMatrixConfig, "api-key: sk-provimux-test-claude-key", "api-key: provimux-test-claude-token\n          fingerprint-profile: claude-code-cli", 1) + c.rules
+			h := newSentHarness(t, cfg)
+			sentLogins(t, h)
+			var wire string
+			reviewSet(h, reviewRT(func(r *http.Request) (*http.Response, error) {
+				body, _ := io.ReadAll(r.Body)
+				_ = r.Body.Close()
+				r.Body = io.NopCloser(strings.NewReader(string(body)))
+				wire = string(body)
+				return h.stand.RoundTrip(r)
+			}))
+			for _, stream := range []bool{false, true} {
+				adds := provimuxListedClaudeAdds(t, h, model)
+				if got, want := creditsAddsString(adds), map[bool]string{true: `{"cache.retention":"1h"}`, false: `{}`}[c.hour]; got != want {
+					t.Fatalf("stream %v: adds %s, want %s", stream, got, want)
+				}
+				wire = ""
+				answer := h.post("/v1/messages", fmt.Sprintf(`{"model":%q,"stream":%t,"max_tokens":20,"messages":[{"role":"user","content":"hello"}]}`, model, stream), nil)
+				if answer.status != http.StatusOK || wire == "" {
+					t.Fatalf("stream %v: HTTP %d, sent %q", stream, answer.status, wire)
+				}
+				if c.noHour && strings.Contains(wire, `"ttl":"1h"`) {
+					t.Fatalf("stream %v: the rule removes the hour, the wire carries it: %s", stream, wire)
+				}
+				if c.hour {
+					points := creditsBreakpoints(t, wire)
+					for i, point := range points {
+						if point != "1h" {
+							t.Fatalf("stream %v: adds states the hour, breakpoint %d of %d carries %q: %s", stream, i, len(points), point, wire)
+						}
+					}
+					if len(points) == 0 {
+						t.Fatalf("stream %v: adds states the hour, the wire has no breakpoint: %s", stream, wire)
+					}
+				}
+			}
+		})
+	}
+}
+
+// provimuxListedClaudeAdds reads the adds of the Claude rows under model in contract 2 (include=entries) and in
+// model-routes, and fails unless every one states the same.
+func provimuxListedClaudeAdds(t *testing.T, h *sentHarness, model string) map[string]string {
+	t.Helper()
+	var entries struct {
+		Data []struct {
+			ID       string `json:"id"`
+			Accounts []struct {
+				Provider string             `json:"provider"`
+				Adds     *map[string]string `json:"adds"`
+			} `json:"accounts"`
+		} `json:"data"`
+	}
+	if err := moejson.Unmarshal(reviewGet(t, h, "/v1/models?include=entries", sentClientKey), &entries); err != nil {
+		t.Fatal(err)
+	}
+	var routes struct {
+		Models []struct {
+			ID     string `json:"id"`
+			Routes []struct {
+				Adds *map[string]string `json:"adds"`
+			} `json:"routes"`
+		} `json:"models"`
+	}
+	if err := moejson.Unmarshal(reviewGet(t, h, "/v8/management/provimux/model-routes", namesManagementKey), &routes); err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	var adds map[string]string
+	for _, m := range entries.Data {
+		for _, row := range m.Accounts {
+			if m.ID == model && row.Provider == "claude" && row.Adds != nil {
+				seen, adds = append(seen, "include=entries "+creditsAddsString(*row.Adds)), *row.Adds
+			}
+		}
+	}
+	routed := 0
+	for _, m := range routes.Models {
+		for _, row := range m.Routes {
+			if m.ID == model && row.Adds != nil {
+				seen = append(seen, "model-routes "+creditsAddsString(*row.Adds))
+				routed++
+			}
+		}
+	}
+	if adds == nil || routed == 0 {
+		t.Fatalf("%s: rows with adds missing from a list: %v", model, seen)
+	}
+	for _, s := range seen {
+		if _, got, _ := strings.Cut(s, " "); got != creditsAddsString(adds) {
+			t.Fatalf("%s: the lists state two adds: %v", model, seen)
+		}
+	}
+	return adds
+}
+
+func TestProvimuxPathMayReachCacheControl(t *testing.T) {
+	for path, want := range map[string]bool{
+		"system.1.cache_control.ttl":             true,
+		"messages.0.content.1.cache_control.ttl": true,
+		"messages.0.content.1.cache_control":     true,
+		"tools.0.cache_control.type":             true,
+		"cache_control":                          true,
+		"system":                                 true,
+		"messages":                               true,
+		"messages.0":                             true,
+		"messages.-1":                            true,
+		"messages.0.content":                     true,
+		"messages.0.content.0.content":           true,
+		"tools":                                  true,
+		"*":                                      true,
+		"m*":                                     true,
+		"messages.*.content.0.text":              true,
+		"messages.#.content":                     true,
+		"@this":                                  true,
+		"":                                       true,
+		"messages.0.content.0.text":              false,
+		"tools.0.description":                    false,
+		"system.0.text":                          false,
+		"temperature":                            false,
+		"max_*":                                  true,
+		"thinking.budget_tokens":                 false,
+		"metadata.user_id":                       false,
+		"context_management.edits.0.keep.0.ttl":  true,
+		":system.1.cache_control.ttl":            true,
+		":messages.0.content.1.cache_control.ttl": true,
+		"::system":                        true,
+		":messages.0":                     true,
+		"System.0.Cache_Control":          true,
+		"messages.:0.content":             true,
+		`system.0."cache_control"`:        true,
+		"messages.0.content.0.text|@this": true,
+		".system":                         true,
+		":messages.0.content.0.text":      false,
+		":temperature":                    false,
+	} {
+		if got := provimuxPathMayReachCacheControl(path); got != want {
+			t.Errorf("%q: %v, want %v", path, got, want)
+		}
+	}
+}
+
+// The listing and ordinary turns agree when cloaking is off or its cache TTL is configured.
+func TestProvimuxAddsCloakCacheDefault(t *testing.T) {
+	const model = "provimux-test-claude-login"
+	requests := map[string]string{
+		"a bare client marker": `"tools":[{"name":"colour","input_schema":{"type":"object"},"cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":"Which colour?"}]`,
+		"no client marker":     `"tools":[{"name":"colour","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"Which colour?"}]`,
+	}
+	for _, tc := range []struct {
+		name, mode, cacheTTL string
+		wantHour             bool
+	}{
+		{name: "default cloaking", wantHour: true},
+		{name: "cloak disabled", mode: "never"},
+		{name: "uncloak", mode: "uncloak"},
+		{name: "5m cache default", cacheTTL: "5m"},
+		{name: "1h cache default", cacheTTL: "1h", wantHour: true},
+		{name: "cache TTL applies only to cloaked requests", mode: "never", cacheTTL: "1h"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := strings.Replace(sentMatrixConfig, "api-key: sk-provimux-test-claude-key", "api-key: provimux-test-claude-token\n          fingerprint-profile: claude-code-cli", 1)
+			h := newSentHarness(t, cfg)
+			login := sentLogins(t, h)["claude"]
+			if tc.mode != "" || tc.cacheTTL != "" {
+				updated := login.Clone()
+				updated.Attributes["cloak_mode"] = tc.mode
+				updated.Attributes["cloak_cache_ttl"] = tc.cacheTTL
+				if _, err := h.service.coreManager.Update(t.Context(), updated); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var wire string
+			reviewSet(h, reviewRT(func(r *http.Request) (*http.Response, error) {
+				body, _ := io.ReadAll(r.Body)
+				_ = r.Body.Close()
+				r.Body = io.NopCloser(strings.NewReader(string(body)))
+				wire = string(body)
+				return h.stand.RoundTrip(r)
+			}))
+			wantHour := tc.wantHour
+			for _, stream := range []bool{false, true} {
+				for what, fields := range requests {
+					adds := provimuxListedClaudeAdds(t, h, model)
+					if got, want := creditsAddsString(adds), map[bool]string{true: `{"cache.retention":"1h"}`, false: `{}`}[wantHour]; got != want {
+						t.Fatalf("stream %v, %s: adds %s, want %s", stream, what, got, want)
+					}
+					wire = ""
+					answer := h.post("/v1/messages", fmt.Sprintf(`{"model":%q,"stream":%t,"max_tokens":20,%s}`, model, stream, fields), nil)
+					if answer.status != http.StatusOK || wire == "" {
+						t.Fatalf("stream %v, %s: HTTP %d, sent %q", stream, what, answer.status, wire)
+					}
+					points := creditsBreakpoints(t, wire)
+					if len(points) == 0 {
+						t.Fatalf("stream %v, %s: no breakpoint: %s", stream, what, wire)
+					}
+					for i, point := range points {
+						if wantHour && point != "1h" || !wantHour && point == "1h" {
+							t.Fatalf("stream %v, %s: adds %v, breakpoint %d of %d carries %q: %s", stream, what, adds, i, len(points), point, wire)
+						}
+					}
 				}
 			}
 		})
