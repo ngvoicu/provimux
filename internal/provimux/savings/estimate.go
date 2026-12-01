@@ -46,12 +46,12 @@ func (c counters) tokens() int64 { return c.In + c.Cr + c.Cw + c.Out + c.Unc }
 // amounts is 02-prices.md section 6: the cost and the cost without the cache, in dollars. The saving is
 // withoutCache - cost: net of the cache-write premium, and negative when writes cost more than reads saved. Each
 // bucket is counted at the entry's own rate for it: cache reads at its cache-read price; cache writes at the price of
-// the lifetime the usage reports (1 hour, 12 hours, 30 minutes), and writes of no reported lifetime (and 5 minutes) at
-// its write price. No rate stands in for another: where a bucket holds tokens and the entry publishes no rate for it,
-// ok is false and the row is unpriced. cw5 is not in the formula; unc is in no amount.
+// the lifetime the usage reports (5 minutes, 1 hour, 12 hours, 30 minutes), and only writes of no reported lifetime
+// at its default write price. No rate stands in for another: where a bucket holds tokens and the entry publishes no
+// rate for it, ok is false and the row is unpriced. unc is in no amount.
 func amounts(c counters, p price) (cost, withoutCache float64, ok bool) {
 	u, r, w, o := float64(c.In), float64(c.Cr), float64(c.Cw), float64(c.Out)
-	w1, w12, w30 := float64(c.Cw1h), float64(c.Cw12h), float64(c.Cw30m)
+	w5, w1, w12, w30 := float64(c.Cw5), float64(c.Cw1h), float64(c.Cw12h), float64(c.Cw30m)
 	rate := func(tokens float64, published *float64) (float64, bool) {
 		if tokens == 0 {
 			return 0, true
@@ -64,7 +64,7 @@ func amounts(c counters, p price) (cost, withoutCache float64, ok bool) {
 	parts := []struct {
 		tokens float64
 		rate   *float64
-	}{{r, p.Cr}, {w - w1 - w12 - w30, p.Cw}, {w1, p.Cw1h}, {w12, p.Cw12h}, {w30, p.Cw30m}}
+	}{{r, p.Cr}, {w - w5 - w1 - w12 - w30, p.Cw}, {w5, p.Cw5m}, {w1, p.Cw1h}, {w12, p.Cw12h}, {w30, p.Cw30m}}
 	var cached float64
 	for _, part := range parts {
 		amount, okPart := rate(part.tokens, part.rate)
