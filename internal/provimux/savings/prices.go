@@ -38,6 +38,8 @@ type price struct {
 	// Cw30m and Cw12h are the write prices of 30 minutes and 12 hours (OpenAI's lifetimes).
 	Cw30m *float64 `json:"cw30m,omitempty"`
 	Cw12h *float64 `json:"cw12h,omitempty"`
+	// Cw5m is the write price of 5 minutes (keyed by 300 seconds, or by no lifetime).
+	Cw5m *float64 `json:"cw5m,omitempty"`
 }
 
 // usable is false for a negative price, which is never used, and for a price of a source no longer read.
@@ -45,7 +47,7 @@ func (p price) usable() bool {
 	if p.Src != sourceProvidersDev || p.In < 0 || p.Out < 0 {
 		return false
 	}
-	for _, v := range []*float64{p.Cr, p.Cw, p.Cw1h, p.Cw30m, p.Cw12h} {
+	for _, v := range []*float64{p.Cr, p.Cw, p.Cw1h, p.Cw30m, p.Cw12h, p.Cw5m} {
 		if v != nil && *v < 0 {
 			return false
 		}
@@ -101,7 +103,7 @@ func (b *priceBook) resolvePrice(entry string) (ref priceRef, p price, ok bool) 
 	}
 	p = price{Src: sourceProvidersDev, In: *published.Input, Out: *published.Output,
 		Cr: cleanOptional(published.CacheRead), Cw: cleanOptional(published.CacheWrite), Cw1h: cleanOptional(published.CacheWrite1h),
-		Cw30m: cleanOptional(published.CacheWrite30m), Cw12h: cleanOptional(published.CacheWrite12h)}
+		Cw30m: cleanOptional(published.CacheWrite30m), Cw12h: cleanOptional(published.CacheWrite12h), Cw5m: cleanOptional(published.CacheWrite5m)}
 	if !p.usable() {
 		return priceRef{}, price{}, false
 	}
