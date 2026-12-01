@@ -152,12 +152,45 @@ func GoogleVertexHost(host string) bool {
 	return helps.IsGoogleVertexHost("https://" + host)
 }
 
-// EntryModel is the model id of an entry of provider for the id that was sent, or "" where there is none. Exact,
-// except where the id names the same model another way: OpenRouter's routing suffix is taken off; a Devin request id
-// (an effort variant, with or without devin/) is its model in Devin's catalog, as pmx.3 named it, else the entry its
-// row of providers.dev's Devin listing names; an id neither has has none. An id with spaces around it is not an id the vendor was sent as such: none. No dots for dashes, no dates
-// removed.
+// EntryModel is the model id of an entry of provider for the id that was sent, or "" where there is none (contract
+// 2, and everything that reads an answer's entry: X-Provimux-Entry, the record's entries for include=entries and the
+// console, Savings). Exact, except where the id names the same model another way: OpenRouter's routing suffix is
+// taken off; a Devin request id (an effort variant, with or without devin/) is the entry its row of providers.dev's
+// Devin listing names, by the row's id, alias or variant (row 3 of the reading rules, R3), never Devin's catalog: a
+// row that names no entry, and an id no row has, have none. An id with spaces around it is not an id the vendor was
+// sent as such: none. No dots for dashes, no dates removed.
 func EntryModel(provider, sentModel string) string {
+	if provider == "devin" {
+		id := strings.TrimSpace(sentModel)
+		if id == "" || id != sentModel {
+			return ""
+		}
+		return devinListedModel(id)
+	}
+	return entryModelContract1(provider, sentModel)
+}
+
+// EntryModelContract1 is EntryModel as contract 1 (frozen) names an answer, as pmx.3 did: a Devin request id is its
+// model in Devin's catalog first (an effort variant is its base model), else the entry its listing row names. Every
+// other provider's as EntryModel.
+func EntryModelContract1(provider, sentModel string) string {
+	return entryModelContract1(provider, sentModel)
+}
+
+// devinListedModel is the model of the entry the row of providers.dev's Devin listing names for id (by the row's id,
+// alias or variant, with or without devin/), or "".
+func devinListedModel(id string) string {
+	ref := ListedEntryOf("devin", id)
+	if ref == "" {
+		if bare, ok := strings.CutPrefix(id, "devin/"); ok {
+			ref = ListedEntryOf("devin", bare)
+		}
+	}
+	_, model, _ := strings.Cut(ref, "/")
+	return model
+}
+
+func entryModelContract1(provider, sentModel string) string {
 	id := strings.TrimSpace(sentModel)
 	if id == "" || id != sentModel {
 		return ""
@@ -181,14 +214,7 @@ func EntryModel(provider, sentModel string) string {
 			}
 			return model
 		}
-		ref := ListedEntryOf("devin", id)
-		if ref == "" {
-			if bare, ok := strings.CutPrefix(id, "devin/"); ok {
-				ref = ListedEntryOf("devin", bare)
-			}
-		}
-		_, model, _ := strings.Cut(ref, "/")
-		return model
+		return devinListedModel(id)
 	}
 	return id
 }
