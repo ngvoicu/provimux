@@ -13,7 +13,7 @@ The owner's goal is "every AI request costs as little as it can, and you always 
 | Part | What it is | Document |
 |---|---|---|
 | Recording | a usage plugin that adds every usage record to the totals of its day, in memory, and writes each changed day to the local store as one value | `01-recording.md` |
-| Prices | OpenRouter's public list, kept from the download Provimux already has code for, and a small table of Provimux's own; how a model finds its price; the formulas | `02-prices.md` |
+| Prices | providers.dev's price of the entry each row's answers named (since 2026-12-01; OpenRouter's list and Provimux's table before); the formulas | `02-prices.md` |
 | Endpoint | `GET /v8/management/provimux/savings`: a range of days, totals, breakdowns, the prices used | `03-endpoint.md`, `openapi.yaml` |
 | Console page | who it is for, what it must show and never claim | `04-console-page.md` |
 | Build | files, the code's frame, commits, tests, the reviewer's list | `05-build-tests-review.md` |
@@ -23,16 +23,14 @@ The owner's goal is "every AI request costs as little as it can, and you always 
 | File | Fixes |
 |---|---|
 | `01-recording.md` | what is taken from a usage record, the token rules, the store's keys and growth, restart and crash behaviour, the day and its zone, the client key |
-| `02-prices.md` | the two price sources, the one line that keeps OpenRouter's prices, the table's format, the matching of model ids, prices kept per day, the formulas, what the estimate does not know |
+| `02-prices.md` | the one price source (the entry's), when a row's entry is known, prices kept per day, the formulas, what the estimate does not know |
 | `03-endpoint.md` | parameters, how the answer is built, errors |
 | `04-console-page.md` | the page's purpose, its states, the copy line, the TypeScript types |
 | `05-build-tests-review.md` | files and seams, the frame, commits, the tests of both builds, the reviewer's checks, acceptance |
 | `openapi.yaml` | the contract a build is checked against (OpenAPI 3.1). Its own file: `../pui13/openapi.yaml` is left as it is, under the same rules |
 | `schemas/day.schema.json` | the value stored per day |
-| `schemas/prices-table.schema.json` | Provimux's own price table |
 | `examples/days.json` | three stored days |
 | `examples/savings-month.json`, `examples/savings-empty.json` | complete answers; the first is what `days.json` gives |
-| `examples/prices-table.json` | the table's format, with a model that does not exist |
 
 ## Decisions taken in this design
 
