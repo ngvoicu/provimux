@@ -325,8 +325,11 @@ components:
           description: Days of the range that reached the row limit, so part of them is under model and key `~other`.
     Prices:
       type: object
-      description: Where the prices come from. Both sources are list prices in US dollars.
-      required: [currency, rates, openrouter, provimux]
+      description: |
+        Where the prices come from: providers.dev, by the entry each row's answers named (the price that entry
+        publishes in effect, in US dollars). `openrouter` and `provimux` are kept, empty, for a client that still
+        reads them; no price comes from either.
+      required: [currency, rates, providers_dev, openrouter, provimux]
       properties:
         currency:
           type: string
@@ -334,15 +337,29 @@ components:
         rates:
           type: string
           description: |
-            Which rates of the lists the estimates use. `base`: each model's standard (base) list rate.
-            The higher rates some models publish above a prompt size (long context, OpenRouter's
-            `pricing.overrides`) and fast or priority tiers are not applied, because a daily total
-            has no request sizes: for long prompts the estimate is below what the provider charges.
+            Which rates the estimates use. `base`: each entry's price in effect (`price_at_publication.rates`).
+            The higher rates an entry publishes above a prompt size (its tiers) and fast or priority tiers
+            are not applied, because a daily total has no request sizes: for long prompts the estimate is
+            below what the provider charges.
             The console says "at base list prices". Clients treat a value they do not know as unknown
             rates. Added after the first review.
+        providers_dev:
+          type: object
+          description: The providers.dev dataset whose summaries price rows now.
+          required: [url, dataset_version, generated_at]
+          properties:
+            url:
+              type: string
+            dataset_version:
+              type: [string, "null"]
+              description: Null when no summary is held (providers.dev off, or never reached).
+            generated_at:
+              oneOf:
+                - $ref: "#/components/schemas/Timestamp"
+                - type: "null"
         openrouter:
           type: object
-          description: OpenRouter's public model list, https://openrouter.ai/api/v1/models.
+          description: Deprecated, always empty (models 0, fetched_at null). OpenRouter's list is no longer read.
           required: [url, fetched_at, models, remote]
           properties:
             url:
@@ -361,7 +378,7 @@ components:
               description: False under --local-model, where the list is never downloaded and a saved copy is used if there is one.
         provimux:
           type: object
-          description: Provimux's own table, for models OpenRouter does not list.
+          description: Deprecated, always empty (models 0). Provimux's own table is gone.
           required: [updated, models]
           properties:
             updated:
@@ -603,17 +620,14 @@ components:
         source:
           type: string
           description: |
-            `openrouter` = OpenRouter's public list, `provimux` = Provimux's own table. Clients treat
-            a value they do not know as another source.
+            `providers.dev`. Clients treat a value they do not know as another source.
         id:
           type: string
-          description: The entry the price was taken from, e.g. anthropic/claude-opus-5.5.
+          description: The providers.dev entry the price was taken from, e.g. claude-subscription/claude-opus-5-5.
         match:
           type: string
           description: |
-            How the model was matched to the entry: `exact` (the id is the entry's), `variant` (a
-            routing suffix after ":" was dropped), `normalized` (the documented rewriting of the id),
-            `table` (an entry of Provimux's table, a price or an alias).
+            `entry`: the entry the row's answers named, and nothing else. Nothing is matched by a model's id.
         basis:
           type: string
           description: |
