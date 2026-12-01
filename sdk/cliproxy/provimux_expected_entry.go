@@ -2,12 +2,15 @@ package cliproxy
 
 import (
 	"net/url"
+	"path"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -39,13 +42,16 @@ func init() {
 	coreauth.SetProvimuxExpected(provimuxExpectedEntry, provimuxAddsOf)
 }
 
-// provimuxExpectedEntry is the entry the gateway expects for model on auth, or "".
+// provimuxExpectedEntry is the entry the gateway expects for model on auth, or "". Conservative: "" wherever anything
+// between the route and the wire could change the model sent, the host, the signer, or whether the request names a
+// model at all (TestProvimuxExpectedEntryIsWhatTheAnswerNames and TestProvimuxExpectedEntryReviewCases send each such
+// route and compare).
 func provimuxExpectedEntry(m *coreauth.Manager, auth *coreauth.Auth, model string) string {
-	if provimuxPayloadMayTouchModel(provimuxExpectedConfig.Load()) {
+	if provimuxPayloadMayTouchModel(provimuxExpectedConfig.Load()) || provimuxOverridesTheWire(auth) {
 		return ""
 	}
 	upstream, kind, ok := m.ProvimuxSoleUpstream(auth, model)
-	if !ok {
+	if !ok || provimuxModelMayGoUnnamed(kind, auth, model, upstream) {
 		return ""
 	}
 	if parsed := thinking.ParseSuffix(upstream); parsed.HasSuffix {
@@ -119,18 +125,18 @@ func provimuxExpectedSigner(auth *coreauth.Auth, kind, authKind string) string {
 	return modellists.SignerAPIKey
 }
 
-// provimuxPayloadMayTouchModel reports whether a payload rule of cfg names the body's model: a rule that sets or
-// removes the path "model", or replaces text in it. Such a rule can make one name send two models, so no entry is
-// expected anywhere while it is configured.
+// provimuxPayloadMayTouchModel reports whether a payload rule of cfg can reach the body's model: a rule that sets,
+// removes or replaces text at a path whose first step can select the top-level `model` the way the executor resolves
+// a rule's path (a gjson path, wildcards `*` and `?` included, a query, a modifier or the root). Such a rule can make one
+// name send two models, so no entry is expected anywhere while it is configured, whatever models it is limited to.
 func provimuxPayloadMayTouchModel(cfg *config.Config) bool {
 	if cfg == nil {
 		return false
 	}
-	isModel := func(path string) bool { return strings.EqualFold(strings.Trim(strings.TrimSpace(path), "./"), "model") }
 	for _, rules := range [][]config.PayloadRule{cfg.Payload.Default, cfg.Payload.DefaultRaw, cfg.Payload.Override, cfg.Payload.OverrideRaw} {
 		for _, rule := range rules {
 			for path := range rule.Params {
-				if isModel(path) {
+				if provimuxPathMayReachModel(path) {
 					return true
 				}
 			}
@@ -138,14 +144,14 @@ func provimuxPayloadMayTouchModel(cfg *config.Config) bool {
 	}
 	for _, rule := range cfg.Payload.Filter {
 		for _, path := range rule.Params {
-			if isModel(path) {
+			if provimuxPathMayReachModel(path) {
 				return true
 			}
 		}
 	}
 	for _, rule := range cfg.Payload.Replace {
 		for _, path := range rule.Target.Paths {
-			if isModel(path) {
+			if provimuxPathMayReachModel(path) {
 				return true
 			}
 		}
@@ -153,19 +159,111 @@ func provimuxPayloadMayTouchModel(cfg *config.Config) bool {
 	return false
 }
 
-// provimuxAddsOf is what the gateway adds to a request of auth that selects a value providers.dev publishes, by the
-// control it selects. Today one: the Claude executor gives a breakpoint that carries no ttl the 1-hour cache
-// ("cache.retention": "1h") on a Claude login, on a login's token configured as a key, and on a key whose fingerprint
-// profile is Claude Code's, when the gateway places the request's cache breakpoints (a client other than Claude Code
-// itself) and the request is no subagent's or probe's. A ttl the client wrote stays the client's.
+// provimuxPathMayReachModel reports whether a rule's path can select the top-level `model`: its first step matches
+// "model" as a gjson key pattern, or the path is empty, the root, a modifier, a query or escaped (read as "can").
+func provimuxPathMayReachModel(rulePath string) bool {
+	rulePath = strings.TrimSpace(rulePath)
+	if rulePath == "" || strings.HasPrefix(rulePath, "@") || strings.HasPrefix(rulePath, "..") || strings.HasPrefix(rulePath, "#") {
+		return true
+	}
+	first, _, _ := strings.Cut(rulePath, ".")
+	if strings.ContainsAny(first, `\|#@()!=<>`) {
+		return true
+	}
+	matched, err := path.Match(strings.ToLower(first), "model")
+	return err != nil || matched
+}
+
+// provimuxOverridingHeaders are the headers that, configured on an account, change the host a request is sent to or
+// the credential it is signed with: the map reads both.
+var provimuxOverridingHeaders = map[string]bool{
+	"host": true, "authorization": true, "proxy-authorization": true, "x-api-key": true, "api-key": true, "x-goog-api-key": true,
+}
+
+// provimuxOverridesTheWire reports whether the account's configured headers name a host or a credential header (a
+// second signer, a Host override), or the account sends over an upstream WebSocket (Codex, xAI), where no answer
+// names an entry.
+func provimuxOverridesTheWire(auth *coreauth.Auth) bool {
+	for key := range auth.Attributes {
+		name, ok := strings.CutPrefix(key, "header:")
+		if ok && provimuxOverridingHeaders[strings.ToLower(strings.TrimSpace(name))] {
+			return true
+		}
+	}
+	return provimuxTruthy(auth.Attributes["websockets"]) || provimuxTruthy(auth.Metadata["websockets"])
+}
+
+func provimuxTruthy(value any) bool {
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case string:
+		parsed, err := strconv.ParseBool(strings.TrimSpace(typed))
+		return err == nil && parsed
+	}
+	return false
+}
+
+// provimuxSpeechOnlyModels are the models whose requests the xAI executor sends with no model in their body (its
+// text-to-speech sends the text and a voice): their answers name no entry.
+var provimuxSpeechOnlyModels = map[string]bool{"grok-tts": true, "grok-voice-tts-1.0": true}
+
+// provimuxModelMayGoUnnamed reports whether a request for model can leave without a model the map reads, or for an
+// image model to another host: a speech-only model, a model whose output is audio, an image model (Codex sends some to
+// the paid API's host).
+func provimuxModelMayGoUnnamed(kind string, auth *coreauth.Auth, model, upstream string) bool {
+	for _, id := range []string{model, upstream} {
+		base := strings.ToLower(strings.TrimSpace(id))
+		if i := strings.LastIndex(base, "/"); i >= 0 {
+			base = base[i+1:]
+		}
+		if kind == "xai" && provimuxSpeechOnlyModels[base] {
+			return true
+		}
+	}
+	info := registry.GetGlobalRegistry().GetModelInfo(model, auth.Provider)
+	if info == nil {
+		info = registry.GetGlobalRegistry().GetModelInfo(model, "")
+	}
+	if info == nil {
+		return false
+	}
+	if info.Type == registry.OpenAIImageModelType {
+		return true
+	}
+	for _, modality := range info.SupportedOutputModalities {
+		if strings.EqualFold(modality, "audio") {
+			return true
+		}
+	}
+	return false
+}
+
+// provimuxAddsOf is what the gateway adds to an ordinary conversation turn on auth that selects a value providers.dev
+// publishes, by the control it selects (prices-and-cache.md 5.2, "adds"). Today one: the Claude executor gives each
+// cache breakpoint that carries no ttl the 1-hour cache ("cache.retention": "1h") when the request takes Claude Code's
+// fingerprint: a credential whose token is a Claude login's (sk-ant-oat…, a login or a login's token configured as a
+// key) or a key whose fingerprint profile is Claude Code's. The kinds of request it is not added to are in the
+// contract; TestProvimuxAddsOnTheWire sends each.
 func provimuxAddsOf(auth *coreauth.Auth) map[string]string {
 	if auth == nil || !strings.EqualFold(strings.TrimSpace(auth.Provider), "claude") {
 		return map[string]string{}
 	}
-	if auth.AuthKind() == "oauth" || strings.Contains(auth.Attributes["api_key"], "sk-ant-oat") || provimuxClaudeCodeProfile(auth) {
+	if strings.Contains(provimuxClaudeToken(auth), "sk-ant-oat") || provimuxClaudeCodeProfile(auth) {
 		return map[string]string{"cache.retention": "1h"}
 	}
 	return map[string]string{}
+}
+
+// provimuxClaudeToken is the credential the Claude executor signs with: the key, else the login's access token.
+func provimuxClaudeToken(auth *coreauth.Auth) string {
+	if token := strings.TrimSpace(auth.Attributes["api_key"]); token != "" {
+		return token
+	}
+	if token, ok := auth.Metadata["access_token"].(string); ok {
+		return strings.TrimSpace(token)
+	}
+	return ""
 }
 
 // provimuxClaudeCodeProfile reports whether a Claude key takes Claude Code's request fingerprint: its attribute or
