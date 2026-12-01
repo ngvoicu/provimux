@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/onlymynames"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -81,6 +82,11 @@ type provimuxRoute struct {
 	Reasoning        *provimuxReasoning        `json:"reasoning"`
 	RecordedCooldown *provimuxRecordedCooldown `json:"recorded_cooldown"`
 	Answered         *[]provimuxRouteAnswered  `json:"answered,omitempty"` // what its answers said (answered-by.md 4.4); with account
+	// Expected is the entry the gateway expects for the model on this account where its routing leaves no doubt,
+	// null otherwise; Adds is what it adds to a request that selects a published value (prices-and-cache.md 5.2).
+	// Both with account.
+	Expected *modellists.ExpectedEntry `json:"expected,omitempty"`
+	Adds     map[string]string         `json:"adds,omitempty"`
 }
 
 // ProvimuxModelRoutes handles GET /v8/management/provimux/model-routes.
@@ -182,6 +188,10 @@ func provimuxBuildModelRoutes(manager *coreauth.Manager, only map[string]struct{
 				route.RecordedCooldown = provimuxRecordedCooldownOf(view)
 			}
 			route.Answered = provimuxAnsweredTimes(route.Account, auth.ID, model.ID) // Provimux: answered-by.md 4.4
+			if route.Account != nil {
+				route.Expected = &modellists.ExpectedEntry{Ref: manager.ProvimuxExpectedEntry(auth, model.ID)}
+				route.Adds = coreauth.ProvimuxAdds(auth)
+			}
 			routesByModel[model.ID] = append(routesByModel[model.ID], route)
 		}
 	}
