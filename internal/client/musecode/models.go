@@ -43,9 +43,6 @@ type ModelRoute struct {
 	// ProvimuxValuesOnly: the limits, levels and kinds of input above are the named entries' (prices-and-cache.md
 	// 4.0), so the static catalog fills none of them.
 	ProvimuxValuesOnly bool
-	// ProvimuxOperatorWindow is the max-context-length the operator set explicitly in the configuration for this
-	// route (Home mode; 0 for none). What the operator set is told as they set it.
-	ProvimuxOperatorWindow int
 }
 
 // ModelInput represents a normalized available model entry used to construct
@@ -70,8 +67,6 @@ type ModelInput struct {
 	SupportedOutputModalities []string
 	HasOutputModalities       bool
 	Routes                    []ModelRoute
-	// ProvimuxOperatorWindow: as ModelRoute's, for the model (the smallest of its routes', 0 unless every route has one).
-	ProvimuxOperatorWindow int
 	// ProvimuxValuesOnly: as ModelRoute's.
 	ProvimuxValuesOnly bool
 }
