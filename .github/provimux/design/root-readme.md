@@ -1,4 +1,4 @@
-# The root README commit and the sync (T-100)
+# The root README commit and the sync
 
 Design only. It says how Provimux replaces upstream's root `README.md`, `README_CN.md` and `README_JA.md` with one
 short pointer of its own, and how the sync (`SYNC.md`) still publishes every upstream release with no step by the

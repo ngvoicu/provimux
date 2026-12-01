@@ -66,7 +66,7 @@ The probe test and the benchmark were scratch files and are in no commit.
 
 The owner's answers to the five questions (2026-11-19): 1 option B, the one added line in `sdk/cliproxy/live_model_lists.go`; 2 the new file in `sdk/cliproxy/auth/`; 3 the trailer stays `Provimux-Layer: branding`; 4 (last served in memory) moot, the field was removed; 5 logins keep `name`, `email` and `label`, under the rule below.
 
-**What was removed, and why.** After two critical reviews (T-63, T-67) found blockers in exactly the fields that imitated the router, the chief dropped them (2026-11-19). The endpoints now report only state the router or the fetcher records, without re-deriving their decisions:
+**What was removed, and why.** After two critical reviews found blockers in exactly the fields that imitated the router, the chief dropped them (2026-11-19). The endpoints now report only state the router or the fetcher records, without re-deriving their decisions:
 
 | Removed | Why it could not be made right simply |
 |---|---|

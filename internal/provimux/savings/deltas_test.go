@@ -1,6 +1,6 @@
 package savings
 
-// Deltas since the last save (T-122): the cases of the second review (T-121, findings 1, 5, 6 and 8,
+// Deltas since the last save: the cases of the second review (findings 1, 5, 6 and 8,
 // adapted from its focused_test.go) and the guarantees of the design that replaced the in-memory
 // totals (01-recording.md section 5).
 
@@ -24,7 +24,7 @@ func (s *testStore) setFail(errSet, errGet error) {
 	s.mu.Unlock()
 }
 
-// Finding 1 of T-121: a failed flush before a store switch drops nothing. The deltas A could not take
+// Finding 1 of the second review: a failed flush before a store switch drops nothing. The deltas A could not take
 // are written to the store in use at the next successful round (B); A keeps exactly what it had.
 func TestDeltasFailedFlushBeforeSwitchLosesNothing(t *testing.T) {
 	a, b := openTestStore(t, ""), openTestStore(t, "")
@@ -108,7 +108,7 @@ func notWithin(t *testing.T, ch <-chan struct{}, what string) {
 	}
 }
 
-// Finding 5 of T-121: a query and a save never interleave, whichever starts first, so a request is
+// Finding 5 of the second review: a query and a save never interleave, whichever starts first, so a request is
 // counted once even when the query would read right after Bolt committed.
 func TestDeltasQueryAndSaveDoNotInterleave(t *testing.T) {
 	// The round commits, then pauses before it forgets the delta; a query arrives then.
@@ -158,7 +158,7 @@ func TestDeltasQueryAndSaveDoNotInterleave(t *testing.T) {
 	}
 }
 
-// Finding 6 of T-121: a row is "recorded" only once its price is on disk. While its first write is
+// Finding 6 of the second review: a row is "recorded" only once its price is on disk. While its first write is
 // in flight a query waits for it; after a failed write the row floats with the current list.
 func TestDeltasRecordedOnlyFromDisk(t *testing.T) {
 	id, cr := "anthropic/claude-opus-5.5", 0.1
@@ -225,7 +225,7 @@ func TestDeltasRecordedOnlyFromDisk(t *testing.T) {
 	}
 }
 
-// Finding 8 of T-121: after a switch from a full A to an empty B, B's first request takes a regular
+// Finding 8 of the second review: after a switch from a full A to an empty B, B's first request takes a regular
 // row: the row limit is applied against the store the deltas are written to.
 func TestDeltasFullStoreDoesNotFoldInTheNext(t *testing.T) {
 	a, b := openTestStore(t, ""), openTestStore(t, "")
@@ -579,7 +579,7 @@ func (s *rejectKey) KVSet(ctx context.Context, key string, value []byte, opts kv
 	return s.localStore.KVSet(ctx, key, value, opts)
 }
 
-// T-124 finding 7: after a switch from A (which has the list copy) to a populated B without one, an
+// Third review, finding 7: after a switch from A (which has the list copy) to a populated B without one, an
 // idle round and the clean flush save the list in B, so a restart on B still values its history.
 func TestListFollowsTheStoreInUse(t *testing.T) {
 	cr := 0.1
@@ -616,7 +616,7 @@ func TestListFollowsTheStoreInUse(t *testing.T) {
 	}
 }
 
-// T-124 finding 14: first_day never lags the days. When moving it back fails, the earlier day is not
+// Third review, finding 14: first_day never lags the days. When moving it back fails, the earlier day is not
 // written either and its delta waits; once meta can be written, both are, and period=all and 7d agree.
 func TestFirstDayBeforeTheDay(t *testing.T) {
 	store := openTestStore(t, "")
@@ -652,7 +652,7 @@ func TestFirstDayBeforeTheDay(t *testing.T) {
 	}
 }
 
-// T-124 finding 15: a folded key leaves no id or tail in the day.
+// Third review, finding 15: a folded key leaves no id or tail in the day.
 func TestFoldedKeysLeaveNoIDs(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
@@ -693,7 +693,7 @@ func (s *failListReadOnce) KVMGet(ctx context.Context, keys ...string) ([][]byte
 	return s.rejectKey.KVMGet(ctx, keys...)
 }
 
-// T-127 7a: recording.persistent says only whether the days reach the store. A failed idle read of
+// Fourth review, note 7a: recording.persistent says only whether the days reach the store. A failed idle read of
 // the list copy, or a rejected write of it, is the list's own: with healthy reads afterwards
 // persistent is true without any day write. A rejected day write still makes it false.
 func TestPersistentFollowsOnlyTheDays(t *testing.T) {
