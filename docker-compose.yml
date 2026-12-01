@@ -1,15 +1,15 @@
 services:
-  cli-proxy-api:
-    image: ${CLI_PROXY_IMAGE:-eceasy/cli-proxy-api:latest}
+  provimux:
+    image: ${CLI_PROXY_IMAGE:-ghcr.io/ngvoicu/provimux:latest} # Provimux: its own image
     pull_policy: always
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: .github/provimux/Dockerfile # Provimux: the image with the Provimux build
       args:
         VERSION: ${VERSION:-dev}
         COMMIT: ${COMMIT:-none}
         BUILD_DATE: ${BUILD_DATE:-unknown}
-    container_name: cli-proxy-api
+    container_name: provimux
     # env_file:
     #   - .env
     environment:
