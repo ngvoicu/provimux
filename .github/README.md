@@ -693,16 +693,21 @@ curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
 
 - **What comes back (contract 2).** The list as `include=accounts` gives it, plus `"contract": 2`, and on each row
   that carries an account: `answered` (the entries your own key's answers from it named, newest first), `expected`
-  (the entry Provimux expects for that model on that account where its routing leaves no doubt, else `null`), and
-  `adds` (what Provimux adds to the request, e.g. `{"cache.retention": "1h"}` on a Claude login). No price, lifetime
-  or limit is passed.
+  (the entry Provimux expects for that model on that account where nothing between the route and the wire can change
+  it, else `null`), and `adds` (what Provimux adds to an ordinary conversation turn, e.g. `{"cache.retention": "1h"}`
+  on a Claude login; never to a probe, a title helper or a subagent without the 1-hour opt-in). No price, lifetime or
+  limit is passed.
 - **From an answer to its entry.** Each answer's `X-Provimux-Entry` names it. Before any answer, take the first
   account's `answered`, else its `expected`.
 - **`expected` is never a guess.** It is `null` wherever the executor still decides the host or the model (Antigravity,
-  Devin, Vertex, Copilot, Meta, Kimi), where a payload rule can rewrite the model, and wherever a plugin took part.
-- **The model lists use the same entries.** The Claude-format, Gemini-format and Codex client lists give a model's
-  window and output limit from the entries its routes name, read by providers.dev's rules, and `null` where none is
-  named: no more 200,000 and 64,000 by default, and no limit from the bundled catalog or a vendor's list.
+  Devin, Vertex, Copilot, Meta, Kimi), where a payload rule can reach the model, where the account sets its own `Host`
+  or credential header, over an upstream WebSocket, for a pool, for a request that sends no model, and wherever a
+  plugin took part. Reading the list moves no routing.
+- **The model lists use the same entries.** The Claude, Gemini, Codex client and Grok Shell lists, and the console's
+  routes, give a model's window, output limit, levels and kinds of input from the entries its routes name, read by
+  providers.dev's rules; where none is named, or one account serving the name names none, they say nothing (`null`,
+  no level, or left out): no more 200,000 and 64,000 by default, and no value from the bundled catalog, a vendor's
+  list or Home. What is sent upstream is unchanged.
 - **Nothing changes for a client that does not ask.** Without `include` the OpenAI-format list is byte for byte what
   it was.
 - **Contract 1, frozen.** `GET /v1/models?include=figures` (and `GET /v8/management/provimux/figures` for the
@@ -745,9 +750,10 @@ management key later hides the endpoint (404) but recording continues: the total
 - Everything under `estimate` is an estimate at base list prices (`prices.rates` says `base`): the higher rates some
   models charge above a prompt size (long context) are not applied, so long prompts are valued below what they cost.
   The prices are providers.dev's, for the entry each answer named (`X-Provimux-Entry`): the entry's price in effect,
-  a subscription's at the API list price providers.dev publishes for it. A request whose answer named no entry, or
-  whose entry has no price, is counted and named, and left out of the amounts; so is one with cache reads or writes
-  its entry publishes no rate for. The saving subtracts the cache-write premium and can be negative. The worth of caching includes
+  a subscription's at the API list price providers.dev publishes for it, a cache write at the price of the lifetime
+  the usage reports (OpenAI's 30 minutes and 12 hours included). A request whose answer named no entry, or whose
+  entry publishes no price for its tokens, is counted, named and left out of the amounts, and the model says why
+  (`unpriced_reasons`). The saving subtracts the cache-write premium and can be negative. The worth of caching includes
   subscription requests at list price: there caching saves quota, not money, so it is a worth, not money saved; and
   the value of subscription requests at API prices is not what the subscription saved.
 - **No extra request:** the prices come from the providers.dev entries Provimux already holds (`models.published-lists`).
