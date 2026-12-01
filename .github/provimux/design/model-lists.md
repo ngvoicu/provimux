@@ -931,16 +931,7 @@ The owner's rule of 2026-12-01: Provimux and the clients read providers.dev's da
 | What | Now |
 |---|---|
 | 13.5's overlay and learned-model fields (`provimux_catalog_overlay.go`, `provimuxComposeLearned`), the login types' listings (`kimi` read as `kimi-code-plan-global` among them), the `published` source of the status endpoint, registering again when a listing changes | **kept as on pmx.3, for what is sent**: a learned model whose vendor states no output limit is still sent its listing's `max_output` as `max_tokens` (`TestProvimuxLearnedModelShapesWhatIsSent`) |
-| What a client or the console is told of a model: window, output limit, levels, kinds of input, in every list format and in `model-routes` | **the values of the entries a model's routes name** (`prices-and-cache.md` 4.0), by providers.dev's rules R2, R7 and R8: null, an empty level list, or left out where none is named, where one account names none, or where none states one. Never the registry's (catalog, vendor, 13.5's fills), Home's, or a default; the Claude format's 200,000 and 64,000 are gone. The one exception is what the operator set themselves (13.7) |
+| What a client or the console is told of a model: window, output limit, levels, kinds of input, in every list format and in `model-routes` | **the values of the entries a model's routes name** (`prices-and-cache.md` 4.0), by providers.dev's rules R2, R7 and R8: null, an empty level list, or left out where none is named, where one account names none, or where none states one. Never the registry's (catalog, vendor, 13.5's fills), Home's, an operator's window setting, or a default; the Claude format's 200,000 and 64,000 are gone |
 | The listings asked for | the login types' listings as on pmx.3, and those of every provider the request-to-provider map names (`prices-and-cache.md` 6.2), in the one request |
 
 So the registry still holds 13.5's filled values, and they decide what is sent; they are not a model's values for anyone who reads a list.
-
-### 13.7 What you set yourself is told as you set it (2026-12-01)
-
-The owner's rule, by the chief, of 2026-12-01: an operator's own explicit setting is the operator's choice, not a derivation. It reaches the clients of that operator's gateway, as a user's own setting does in pi-cache-keeper.
-
-- **Which setting:** a `max-context-length` the config sets explicitly. That is `oauth-settings.<channel>[]` for a login type's model, or a key's own model entry. A default, a catalog value or Home's own value is never told this way. The registry's `MaxContextLength` comes only from the config: the catalog has no such field.
-- **Who sees it:** the clients of this gateway only. It shows in the Codex client catalog (`context_window`, `max_context_window`), Muse Code (`limit.context`), and the Claude, Gemini and Grok Shell formats' window. Where it differs from providers.dev's value, it wins.
-- **How it combines:** the model's window is the smallest of its accounts' windows, the operator's where set, else the entry's. It is unknown where an account has neither (R8). In Home mode, the operator must have set one for every route. Output limit, levels and kinds of input stay the entries'.
-- **Tests:** `TestProvimuxOperatorWindowIsTold` (a Codex login's oauth-settings and a Claude key's model entry, read by a Codex client and Muse Code); `TestProvimuxHomeOperatorWindow`; `TestProvimuxApplyValuesOperatorWindow`.

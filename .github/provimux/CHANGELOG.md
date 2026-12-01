@@ -32,8 +32,8 @@ To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux
   `input_modalities`), Grok Shell (`context_window`, `reasoning_efforts`) and the console's routes. Where none is
   named, or where any account that serves the name names none, the value is unknown: `null`, no level, or left out.
   No bundled catalog value, vendor value, Home value or default (the Claude format's 200,000 and 64,000) is told
-  any more. What you set yourself is told as you set it: a `max-context-length` set in the config (`oauth-settings`,
-  or a key's own model) is that model's window for this gateway's clients, over providers.dev's where they differ. What is sent upstream is unchanged: the catalog, the vendor's list and providers.dev's
+  any more, and neither is an operator's own window: a `max-context-length` in the config (`oauth-settings`, or a
+  key's own model) is not told to clients; it still shapes the requests sent upstream. What is sent upstream is unchanged: the catalog, the vendor's list and providers.dev's
   listing still shape requests as on pmx.3.
 - **Savings prices each row by the entry its answers named,** at the price providers.dev publishes for it, a cache
   write at the lifetime the usage reports (OpenAI's 30 minutes and 12 hours included). OpenRouter's list is no longer
