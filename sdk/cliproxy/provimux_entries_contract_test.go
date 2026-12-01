@@ -519,20 +519,94 @@ func TestProvimuxLearnedModelShapesWhatIsSent(t *testing.T) {
 	}
 }
 
-// Contract 1 names a Devin answer as pmx.3 did, with no providers.dev listing held: the model of Devin's catalog the
-// effort variant is (the review's case).
-func TestProvimuxDevinEntryWithoutAListing(t *testing.T) {
-	h := newSentHarness(t, sentMatrixConfig)
-	_ = sentLogins(t, h)
-	modellists.SetListingsHeld(nil)
-	for _, tc := range sentMatrix() {
-		if tc.login != "devin" {
-			continue
-		}
-		answer := h.post(tc.path, tc.body, nil)
-		if answer.status != http.StatusOK || answer.get(logging.ProvimuxEntryHeader) != "devin/swe-2-1" {
-			t.Fatalf("%s: HTTP %d, sent %q, entry %q, want devin/swe-2-1", tc.name, answer.status,
-				answer.get(logging.ProvimuxModelSentHeader), answer.get(logging.ProvimuxEntryHeader))
-		}
+// A Devin answer's identity, by contract: contract 2 (X-Provimux-Entry, include=entries's answered) follows the row of
+// providers.dev's Devin listing (R3) and never Devin's catalog; contract 1 (include=accounts) names it as pmx.3 did,
+// the catalog's model first. The review's two contract-2 fixtures: a listing row whose variant is the id sent and that
+// names no entry gives none; one that names another entry gives that one. With no listing held, contract 2 gives none.
+// Contract 1 gives devin/swe-2-1 in all three.
+func TestProvimuxDevinEntryByContract(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		listing *modellists.ListingEntry
+		held    bool
+		want    string // contract 2's entry, "" none
+	}{
+		{"no listing held", nil, false, ""},
+		{"a listing row naming no entry", nil, true, ""},
+		{"a listing row naming another entry", &modellists.ListingEntry{Provider: "devin", Model: "explicit-declaration"}, true, "devin/explicit-declaration"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newSentHarness(t, sentMatrixConfig)
+			useAnsweredBook(t, newSentClock()) // a record of this case's own
+			_ = sentLogins(t, h)
+			modellists.SetListingsHeld(nil)
+			if c.held {
+				doc := &modellists.Document{Listings: map[string]modellists.Listing{"devin": {Provider: "devin",
+					Models: []modellists.ListingModel{{ID: "swe-2-1", Variants: []string{"swe-2-1-high"}, Entry: c.listing}}}}}
+				modellists.SetListingsHeld(func() *modellists.Document { return doc })
+			}
+			t.Cleanup(func() { modellists.SetListingsHeld(nil) })
+			var model string
+			for _, tc := range sentMatrix() {
+				if tc.login != "devin" {
+					continue
+				}
+				model = tc.model
+				answer := h.post(tc.path, tc.body, nil)
+				if answer.status != http.StatusOK || answer.get(logging.ProvimuxModelSentHeader) != "swe-2-1-high" || answer.get(logging.ProvimuxEntryHeader) != c.want {
+					t.Fatalf("%s: HTTP %d, sent %q, X-Provimux-Entry %q, want %q", tc.name, answer.status,
+						answer.get(logging.ProvimuxModelSentHeader), answer.get(logging.ProvimuxEntryHeader), c.want)
+				}
+				break
+			}
+			answered := func(include string) []any {
+				t.Helper()
+				request, _ := http.NewRequest(http.MethodGet, h.server.URL+"/v1/models?include="+include, nil)
+				request.Header.Set("Authorization", "Bearer "+sentClientKey)
+				response, err := h.server.Client().Do(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = response.Body.Close() }()
+				body, _ := io.ReadAll(response.Body)
+				var list struct {
+					Data []struct {
+						ID       string `json:"id"`
+						Accounts []struct {
+							Provider string `json:"provider"`
+							Answered []any  `json:"answered"`
+						} `json:"accounts"`
+					} `json:"data"`
+				}
+				if response.StatusCode != http.StatusOK || moejson.Unmarshal(body, &list) != nil {
+					t.Fatalf("include=%s: %d %s", include, response.StatusCode, body)
+				}
+				for _, listed := range list.Data {
+					for _, row := range listed.Accounts {
+						if listed.ID == model && row.Provider == "devin" {
+							return row.Answered
+						}
+					}
+				}
+				t.Fatalf("include=%s: no Devin row for %s: %s", include, model, body)
+				return nil
+			}
+			entryOf := func(items []any) any { // this answer's, the one item of this case's record
+				if len(items) != 1 {
+					t.Fatalf("answered: %v", items)
+				}
+				return items[0].(map[string]any)["entry"]
+			}
+			var want2 any
+			if c.want != "" {
+				want2 = c.want
+			}
+			if got := entryOf(answered("entries")); got != want2 {
+				t.Fatalf("contract 2's answered names %v, want %v", got, want2)
+			}
+			if got := entryOf(answered("accounts")); got != "devin/swe-2-1" {
+				t.Fatalf("contract 1's answered names %v, want devin/swe-2-1", got)
+			}
+		})
 	}
 }

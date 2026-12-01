@@ -12,6 +12,9 @@ import (
 type provimuxRouteAnswered struct {
 	Entry *string `json:"entry"`
 	At    string  `json:"at"`
+	// contract1 is the entry contract 1 (frozen) names for the same answers, as pmx.3 did ("" = none); never sent.
+	// The management figures (contract 1) are selected by it.
+	contract1 string
 }
 
 // provimuxAnsweredTimes is the route's `answered`: what the answers of the credential authID (whose marker is marker)
@@ -24,7 +27,7 @@ func provimuxAnsweredTimes(marker *string, authID, model string) *[]provimuxRout
 	items := coreauth.ProvimuxAnsweredAll(authID, *marker, model)
 	out := make([]provimuxRouteAnswered, 0, len(items))
 	for _, item := range items {
-		answered := provimuxRouteAnswered{At: item.At.UTC().Format("2006-01-02T15:04:05.000Z07:00")}
+		answered := provimuxRouteAnswered{At: item.At.UTC().Format("2006-01-02T15:04:05.000Z07:00"), contract1: item.Contract1Entry}
 		if item.Entry != "" {
 			entry := item.Entry
 			answered.Entry = &entry
@@ -45,7 +48,11 @@ func provimuxAnsweredEntries(models []provimuxModel) map[string]bool {
 				continue
 			}
 			for _, item := range *route.Answered {
-				if item.Entry != nil {
+				// contract 1's name; where it has none, the answer's (contract 1 names a Devin id by its listing
+				// row where its catalog does not know it, so the two have none together).
+				if item.contract1 != "" {
+					entries[item.contract1] = true
+				} else if item.Entry != nil {
 					entries[*item.Entry] = true
 				}
 			}
