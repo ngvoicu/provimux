@@ -2,7 +2,7 @@
 
 Per model, every enabled login or key that registered it, in priority order, with the cooldown the auth manager has recorded on it. A *route* is one credential that registered one model.
 
-It reports recorded state only. It does not imitate the router: it says nothing about which route a request would get, whether a route is selectable right now, or which route answered last. Those fields (`available`, `last_served_at`) were in the first build and were removed after two critical reviews found cases where they disagreed with the router (T-63, T-67).
+It reports recorded state only. It does not imitate the router: it says nothing about which route a request would get, whether a route is selectable right now, or which route answered last. Those fields (`available`, `last_served_at`) were in the first build and were removed after two critical reviews found cases where they disagreed with the router.
 
 It is the management-side sibling of `GET /v1/models?include=accounts` (`sdk/api/handlers/openai/openai_models_accounts.go:58-88`). That endpoint is for clients, needs a proxy key and names no credential by design (`:16-25`). This one is for the operator, needs the management key, and names the login the way the credentials page already does.
 
