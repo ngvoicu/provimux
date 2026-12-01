@@ -14,13 +14,32 @@ To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux
   payload rule that can reach the model, a second signer or a `Host` header, an upstream WebSocket, a pool, a request
   that sends no model, and the executors that choose per request), and `adds`, what Provimux adds to an ordinary
   conversation turn (`{"cache.retention": "1h"}` where the executor's own decision gives the account Claude Code's
-  fingerprint: a Claude OAuth token, or a `claude-code-cli` fingerprint profile on the account or on the configured
+  fingerprint and its disguise is on: a Claude OAuth token, or a `claude-code-cli` fingerprint profile on the account or on the configured
   key its token matches, Kimi's Claude-format requests included; never to a probe, a title helper or a subagent
   without the 1-hour opt-in). The answer says `"contract": 2`. It passes no price,
   lifetime or limit: a tool reads them from providers.dev by the entries named. The console's routes
   (`/v8/management/provimux/model-routes`) carry the same two keys, `adds` as `{}` where nothing is added. Reading
   the list moves no routing. A Devin answer is named by its providers.dev listing row (R3) in contract 2 and in
   `X-Provimux-Entry`, and as pmx.3 named it (Devin's catalog first) in contract 1.
+- **On Claude usage credits, no added hour, as Claude Code.** A Claude login (Claude Code's fingerprint) gets the
+  1-hour cache on its ordinary turns only while it is within its plan. When Anthropic's answer says the account draws
+  on usage credits (`Anthropic-Ratelimit-Unified-Status: rejected` with an overage status `allowed` or
+  `allowed_warning`), its next turns go out with no ttl of Provimux's (Anthropic's 5-minute default), streamed or not,
+  and its `adds` is `{}`; the next answer within the plan (`allowed` or `allowed_warning`) brings the hour back.
+  Any other answer, a refusal included (`org_spend_cap_reached`, `rejected` without credits, an unknown status),
+  changes nothing; until the first such answer nothing changes. Answers to `count_tokens` count too. The state is
+  per account the token bills to (a one-way fingerprint of the token), so a login and a key with the same token share
+  it and a new token starts fresh. A route whose configuration sets its own credential header (`Authorization`,
+  `X-Api-Key`, ...) takes no part and keeps the hour, as before. One log line when an account enters or leaves credits.
+- **With cloaking off, no added hour.** The hour is part of Claude Code's disguise: on an account with cloaking off
+  (`cloak` mode `never` or `uncloak`), Provimux adds no hour to any request, whether or not the client placed its own
+  cache markers, and its `adds` is `{}`. Before, such an account got the hour only on a request without markers of
+  its own. Default cloaking is unchanged.
+- **`adds` is `{}` where a payload rule can change a `cache_control`** or its ttl (read conservatively, a
+  colon-prefixed path included), so it never states an hour the body will not carry.
+- **Known limitation: a client's own ttl.** Claude Code's disguise replaces the client's cache marker on the first
+  user message and on the system blocks it moves (on a legacy reminder model such as `claude-sonnet-4-6` the system
+  marker is lost), and a 1h after a breakpoint without the hour is cut to 5 minutes (design 5.2). Unchanged in this release; a fix is planned.
 - **Contract 1 is frozen.** `include=figures` and `/v8/management/provimux/figures` answer exactly as before in the
   release that brings contract 2 and in the two releases after it, then go. Their billing kinds, cache prices worked
   out from rules, `other_rates` and `rely_on_s` are no longer used anywhere else in Provimux. A pmx.3 disk copy is read
