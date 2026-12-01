@@ -140,6 +140,7 @@ func run() (exitStatus int) {
 	var password string
 	var homeJWT string
 	var homeDisableClusterDiscovery bool
+	var homeAllowLAN bool // Provimux: home.allow-lan for a -home-jwt node
 	var tuiMode bool
 	var standalone bool
 	var managementBaseURL string
@@ -176,6 +177,7 @@ func run() (exitStatus int) {
 		password:                    &password,
 		homeJWT:                     &homeJWT,
 		homeDisableClusterDiscovery: &homeDisableClusterDiscovery,
+		homeAllowLAN:                &homeAllowLAN, // Provimux
 		tuiMode:                     &tuiMode,
 		standalone:                  &standalone,
 		managementBaseURL:           &managementBaseURL,
@@ -414,6 +416,7 @@ func run() (exitStatus int) {
 			parsed = &config.Config{}
 		}
 		parsed.Home = homeCfg
+		parsed.Home.AllowLAN = homeAllowLAN // Provimux
 		parsed.Port = config.NormalizeHomePort(parsed.Port)
 		parsed.UsageStatisticsEnabled = true
 		pluginSyncCfg := *parsed
@@ -975,6 +978,7 @@ type serverFlagPointers struct {
 	password                    *string
 	homeJWT                     *string
 	homeDisableClusterDiscovery *bool
+	homeAllowLAN                *bool // Provimux: home.allow-lan for a -home-jwt node
 	tuiMode                     *bool
 	standalone                  *bool
 	managementBaseURL           *string
@@ -1011,6 +1015,7 @@ func newDiscardServerFlagPointers() *serverFlagPointers {
 		password:                    new(string),
 		homeJWT:                     new(string),
 		homeDisableClusterDiscovery: new(bool),
+		homeAllowLAN:                new(bool), // Provimux
 		tuiMode:                     new(bool),
 		standalone:                  new(bool),
 		managementBaseURL:           new(string),
@@ -1047,6 +1052,7 @@ func registerServerFlags(fs *flag.FlagSet, opts *serverFlagPointers) {
 	fs.StringVar(opts.password, "password", "", "")
 	fs.StringVar(opts.homeJWT, "home-jwt", "", "Home control plane JWT for mTLS certificate bootstrap and connection")
 	fs.BoolVar(opts.homeDisableClusterDiscovery, "home-disable-cluster-discovery", false, "Disable Home CLUSTER NODES discovery and keep using the configured -home-jwt address")
+	fs.BoolVar(opts.homeAllowLAN, "home-allow-lan", false, "Let a Home node listen on an address other machines can reach; it answers requests without a client key (home.allow-lan)") // Provimux
 	fs.BoolVar(opts.tuiMode, "tui", false, "Start with terminal management UI")
 	fs.BoolVar(opts.standalone, "standalone", false, "In TUI mode, start an embedded local server")
 	fs.StringVar(opts.managementBaseURL, "management-base-url", "", "Base URL of remote management API for TUI client mode (e.g. https://proxy.example.com)")
