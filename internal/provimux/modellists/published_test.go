@@ -38,7 +38,8 @@ func testModel(id string, maxOutput int) map[string]any {
 
 func TestPublishedRequestURLIsTheSameForEveryUser(t *testing.T) {
 	got := PublishedRequestURL("https://example.test/api/v1/listings")
-	want := "https://example.test/api/v1/listings?limit=40&provider=antigravity%2Cclaude-subscription%2Cdevin%2Cgithub-copilot%2Cgoogle%2Cgoogle-vertex%2Ckimi-code-plan-global%2Cmeta-subscription%2Copenai-codex%2Cxai&view=full"
+	// The listings of every provider the request-to-provider map can name; no Kimi plan is inferred.
+	want := "https://example.test/api/v1/listings?limit=40&provider=anthropic%2Cantigravity%2Ccerebras%2Cclaude-subscription%2Cdeepseek%2Cdevin%2Cfireworks-ai%2Cgithub-copilot%2Cgoogle%2Cgoogle-vertex%2Cgroq%2Cmeta-subscription%2Cmistral%2Cmoonshotai%2Copenai%2Copenai-codex%2Copenrouter%2Ctogetherai%2Cxai&view=full"
 	if got != want {
 		t.Fatalf("url = %s", got)
 	}

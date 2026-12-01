@@ -450,8 +450,7 @@ func filterByLiveModelList(provider string, models []*ModelInfo, list liveModelL
 			continue
 		}
 		if live := described[id]; live != nil && listed && !builtin {
-			// Judged against the catalog as it states the model, without the gaps providers.dev filled.
-			model = fillLiveModelOver(registry.ProvimuxRawOfOverlaid(provider, model), model, live)
+			model = fillLiveModelOver(model, live)
 		}
 		out = append(out, model)
 		seen[id] = struct{}{}
@@ -467,7 +466,7 @@ func filterByLiveModelList(provider string, models []*ModelInfo, list liveModelL
 		if _, listed := list.ids[id]; !listed {
 			continue
 		}
-		out = append(out, provimuxComposeLearned(provider, model))
+		out = append(out, provimuxLearnedModel(model))
 		seen[id] = struct{}{}
 	}
 	return out
@@ -500,14 +499,11 @@ func cloneLiveModel(model *ModelInfo) *ModelInfo {
 // catalog's whole: a catalog model without one is a model whose thinking the router does not
 // handle, and its levels, budgets and flags are read together.
 //
-// model may carry gaps providers.dev filled: the vendor's description fills the fields the catalog
-// itself (raw) leaves empty, and wins there over providers.dev; every other field stays model's. A
-// nil raw is model.
-func fillLiveModelOver(raw, model, live *ModelInfo) *ModelInfo {
-	if raw == nil {
-		raw = model
-	}
-	catalog := raw
+// What it fills is what the gateway registers to shape the requests it sends. A list never tells a
+// client these values as the model's: it gives the values of the entry a route names
+// (modellists.ValuesOf).
+func fillLiveModelOver(model, live *ModelInfo) *ModelInfo {
+	catalog := model
 	fillName := catalog.DisplayName == "" && live.DisplayName != ""
 	fillDescription := catalog.Description == "" && live.Description != ""
 	fillCreated := catalog.Created == 0 && live.Created != 0
