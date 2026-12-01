@@ -86,7 +86,7 @@ type provimuxRoute struct {
 	// null otherwise; Adds is what it adds to a request that selects a published value (prices-and-cache.md 5.2).
 	// Both with account.
 	Expected *modellists.ExpectedEntry `json:"expected,omitempty"`
-	Adds     map[string]string         `json:"adds,omitempty"`
+	Adds     *map[string]string        `json:"adds,omitempty"`
 }
 
 // ProvimuxModelRoutes handles GET /v8/management/provimux/model-routes.
@@ -182,16 +182,17 @@ func provimuxBuildModelRoutes(manager *coreauth.Manager, only map[string]struct{
 				continue
 			}
 			route := base
-			route.Limits = provimuxLimitsOf(model, false)
-			route.Reasoning = provimuxReasoningOf(model.Thinking)
 			if view, ok := cooldowns[model.ID]; ok {
 				route.RecordedCooldown = provimuxRecordedCooldownOf(view)
 			}
 			route.Answered = provimuxAnsweredTimes(route.Account, auth.ID, model.ID) // Provimux: answered-by.md 4.4
 			if route.Account != nil {
 				route.Expected = &modellists.ExpectedEntry{Ref: manager.ProvimuxExpectedEntry(auth, model.ID)}
-				route.Adds = coreauth.ProvimuxAdds(auth)
+				adds := coreauth.ProvimuxAdds(auth)
+				route.Adds = &adds
 			}
+			// Provimux: the route's limits and levels are those of the entries it names, never the registry's.
+			route.Limits, route.Reasoning = provimuxRouteValues(provimuxRouteRefs(route))
 			routesByModel[model.ID] = append(routesByModel[model.ID], route)
 		}
 	}
@@ -215,8 +216,8 @@ func provimuxBuildModelRoutes(manager *coreauth.Manager, only map[string]struct{
 		if info := modelRegistry.GetModelInfo(id, ""); info != nil {
 			entry.DisplayName = provimuxString(info.DisplayName)
 			entry.OwnedBy = provimuxString(info.OwnedBy)
-			entry.Limits = provimuxLimitsOf(info, true)
 		}
+		entry.Limits = provimuxModelLimits(routes) // Provimux: R8 over the routes' entries
 		out = append(out, entry)
 	}
 	return out
