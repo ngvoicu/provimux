@@ -184,7 +184,7 @@ So `not-confirmed` is the answer today on: a stream from an OpenAI-compatible ke
 
 ## 4. The entry of an answer
 
-`X-Provimux-Entry` is `<providers.dev provider>/<model>`. **It is read from the request the gateway sent for this answer, in one place, when the answer is stated. Nothing predicts it**, so no row of a list carries one.
+`X-Provimux-Entry` is `<providers.dev provider>/<model>`. **It is read from the request the gateway sent for this answer, in one place, when the answer is stated.** A list's row never carries an answer's entry. Since contract 2 (`prices-and-cache.md` 5.2) a row may carry, apart, the entry the gateway **expects**: only where none of the decisions of 4.1 is left to the executor, and `null` everywhere else; an answer's own entry is what counts once there is one.
 
 | The answer has | Means | The tool |
 |---|---|---|

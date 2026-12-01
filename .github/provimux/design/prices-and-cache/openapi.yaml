@@ -1,12 +1,18 @@
 openapi: 3.1.0
 info:
-  title: Provimux figures, contract 1
-  version: "1"
+  title: Provimux entries, contract 2; figures, contract 1 (frozen)
+  version: "2"
   description: |
     What Provimux (github.com/ngvoicu/provimux) says about the accounts behind a model: which entry
-    of providers.dev each answer is, what each account's answers have been, and each entry's price,
-    cache lifetimes, input window and output limit, each with its date and source. Design:
+    of providers.dev each answer is, what each account's answers have been, the entry it expects
+    and what it adds to a request (contract 2, `include=entries`), and, frozen, each entry's price,
+    cache lifetimes, input window and output limit (contract 1, `include=figures`). Design:
     ../prices-and-cache.md, and for the statement on each answer ../answered-by.md.
+
+    Contract 2 passes no value of providers.dev: a tool reads the entries it names from
+    providers.dev, by providers.dev's reading rules (https://providers.dev/docs/api/#reading).
+    Contract 1 is frozen since 2026-12-01: it is answered unchanged for the two Provimux releases
+    after the first with contract 2, which say so in their notes, and then removed.
 
     The entry of an answer is read from the request the gateway sent for it: the host it was sent
     to and the model id written into it. Nothing predicts it, so no row of the list promises one.
@@ -116,7 +122,9 @@ paths:
             Comma-separated, in any order, case-insensitive; the parameter may be repeated.
             Absent: the list as stock CLIProxyAPI gives it, byte for byte.
             `accounts`: each model gains `accounts`, each with its marker and what its answers said.
-            `figures`: each model gains `accounts`, and the answer gains `figures`.
+            `figures`: each model gains `accounts`, and the answer gains `figures` (contract 1, frozen).
+            `entries`: each model gains `accounts`, each row with a marker gains `expected` and `adds`,
+            and the answer gains `"contract": 2` (contract 2).
             A value the server does not know is ignored.
             Only this list carries `figures`: `GET /v1/models/{id}` with `include=figures` answers the
             model with `accounts` and without `figures`.
@@ -127,6 +135,8 @@ paths:
               value: accounts
             figures:
               value: figures
+            entries:
+              value: entries
       responses:
         "200":
           description: The models this client key can use.
@@ -262,6 +272,10 @@ components:
         figures:
           $ref: "#/components/schemas/Figures"
           description: Present only when the request asked for `figures`.
+        contract:
+          type: integer
+          const: 2
+          description: Present only when the request asked for `entries`.
     Model:
       type: object
       required: [id, object]
@@ -328,9 +342,34 @@ components:
             outlives a restart where the gateway keeps its marker key.
 
             Present wherever `account` is; empty when nothing is recorded. There is no `entry` on a
-            row: the gateway predicts none.
+            row: `answered` is what answers said; the entry the gateway expects is `expected`.
           items:
             $ref: "#/components/schemas/Answered"
+        expected:
+          oneOf:
+            - $ref: "#/components/schemas/EntryRef"
+            - type: "null"
+          description: |
+            Contract 2 (`include=entries`), present wherever `account` is. The entry the gateway
+            expects for this model on this account where its routing leaves no doubt: the gateway
+            names entries, no payload rule can write the model, the name resolves to one upstream
+            model, the host is fixed, and the executor sends that model to that host as it is (the
+            Claude, Codex, Gemini key, xAI key and OpenAI-compatible executors; not a Codex login
+            with the second sign-in). Null everywhere else: Antigravity, Devin, Vertex, Copilot,
+            Meta, Kimi, AI Studio, and any doubt. An answer still names its own entry; it is what
+            counts once there is one.
+        adds:
+          type: object
+          additionalProperties:
+            type: string
+          description: |
+            Contract 2 (`include=entries`), present wherever `account` is. What the gateway adds to
+            a request on this account that selects a value providers.dev publishes, by the `id` of
+            the entry's request control: today `{"cache.retention": "1h"}` on a Claude login, on a
+            login's token configured as a Claude key, and on a Claude key with Claude Code's
+            fingerprint profile (a breakpoint the client sent without a ttl gets the 1-hour cache,
+            when the gateway places the breakpoints and the request is no subagent's or probe's).
+            Empty where it adds nothing.
     Answered:
       type: object
       required: [entry, "on"]

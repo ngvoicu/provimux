@@ -611,6 +611,13 @@ func TestProvimuxFiguresRefreshHook(t *testing.T) {
 	waitFor(6) // on refresh
 	cancel()
 	<-done
+	// The published round runs on a goroutine of its own: wait until it has stopped, so its last write of the disk
+	// copy is done before the test's folder is removed.
+	for deadline := time.Now().Add(5 * time.Second); provimuxPublished.running.Load() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	provimuxFigures.fetching.Lock()
+	provimuxFigures.fetching.Unlock() //nolint:staticcheck // waits for a fetch still applying its answer
 	requests := server.Requests()
 	if len(requests) != 6 || requests[3].Header.Get("If-None-Match") == "" {
 		t.Fatalf("requests = %d", len(requests))

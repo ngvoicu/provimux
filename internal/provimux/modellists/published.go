@@ -1,8 +1,10 @@
 package modellists
 
-// Published lists: providers.dev's listings (model-lists.md 4.2, 5.2-5.4; step P3).
+// Published lists: providers.dev's listings (model-lists.md 4.2, 5.2-5.4; step P3), read for the entry a route
+// names: a limit its summary lacks (R7 of providers.dev's reading rules), its reasoning levels and kinds of input,
+// and which model a Devin request id is (an alias or a variant of a row).
 //
-// One request, the same for every user: GET /api/v1/listings?view=full&limit=40&provider=<the fixed set
+// One request, the same for every user: GET /api/v1/listings?view=full&limit=40&provider=<every provider
 // of Provimux's map>, with If-None-Match and a User-Agent and nothing else. Since API 1.5.1 a page in
 // full holds at most 40 listings and providers.dev has hundreds, so the one request of section 4.2
 // (every listing) cannot be one page; the documented provider filter keeps it one request, and the
@@ -21,7 +23,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -31,8 +32,9 @@ import (
 const (
 	// PublishedFileName is the disk copy of the last accepted document, beside the live files.
 	PublishedFileName = "published.json"
-	// PublishedSchema is the version of the disk copy.
-	PublishedSchema = 1
+	// PublishedSchema is the version of the disk copy. 2: the listings of the map's providers, with each row's
+	// entry (1 held the listings of the login types).
+	PublishedSchema = 2
 	// FullListingLimit is the largest page providers.dev serves with view=full (API 1.5.1).
 	FullListingLimit = 40
 	// maxPublishedBytes bounds an answer, as the live fetch bounds one (section 5.3).
@@ -43,52 +45,11 @@ const (
 // config changes it.
 const PublishedURL = "https://providers.dev/api/v1/listings"
 
-// listingProviders maps a login type to its providers.dev listing (model-lists.md 4.1). The map lives in
-// Provimux: the API knows providers, not Provimux. Which Kimi host is "global" is inferred (4.1).
-var listingProviders = map[string]string{
-	"claude":      "claude-subscription",
-	"codex":       "openai-codex",
-	"copilot":     "github-copilot",
-	"antigravity": "antigravity",
-	"devin":       "devin",
-	"meta":        "meta-subscription",
-	"kimi":        "kimi-code-plan-global",
-	"xai":         "xai",
-	"gemini":      "google",
-	"aistudio":    "google",
-	"vertex":      "google-vertex",
-}
-
-// ListingProvider returns the providers.dev listing of a login type, or "".
-func ListingProvider(loginType string) string {
-	return listingProviders[strings.ToLower(strings.TrimSpace(loginType))]
-}
-
-// LoginTypesOf returns the login types whose listing is provider, sorted.
-func LoginTypesOf(provider string) []string {
-	var out []string
-	for loginType, listing := range listingProviders {
-		if listing == provider {
-			out = append(out, loginType)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// ListingProviders returns every listing of the map, sorted and unique: the request's filter.
-func ListingProviders() []string {
-	seen := map[string]struct{}{}
-	var out []string
-	for _, provider := range listingProviders {
-		if _, dup := seen[provider]; !dup {
-			seen[provider] = struct{}{}
-			out = append(out, provider)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
+// ListingProviders returns the listings Provimux asks for, sorted: those of every provider the request-to-provider
+// map can name (EntryProviders), so a listing is read for the entry an answer named and for nothing else. The list is
+// a constant of Provimux: it says nothing about which accounts a user holds. No login type is mapped to a listing
+// here: which listing a model is read in follows from its entry.
+func ListingProviders() []string { return EntryProviders() }
 
 // PublishedRequestURL is the one request Provimux sends to providers.dev, built on base.
 func PublishedRequestURL(base string) string {
@@ -112,17 +73,24 @@ type Reasoning struct {
 
 // ListingModel is one row of a listing, the fields Provimux reads. Nil or empty means not stated.
 type ListingModel struct {
-	ID               string     `json:"id"`
-	Name             *string    `json:"name"`
-	ContextWindow    *int       `json:"context_window"`
-	MaxInput         *int       `json:"max_input"`
-	MaxOutput        *int       `json:"max_output"`
-	InputModalities  []string   `json:"input_modalities"`
-	OutputModalities []string   `json:"output_modalities"`
-	Reasoning        *Reasoning `json:"reasoning"`
-	WebSearch        *bool      `json:"web_search"`
-	Aliases          []string   `json:"aliases"`
-	Variants         []string   `json:"variants"`
+	ID               string        `json:"id"`
+	Entry            *ListingEntry `json:"entry"` // the model's entry, or null
+	Name             *string       `json:"name"`
+	ContextWindow    *int          `json:"context_window"`
+	MaxInput         *int          `json:"max_input"`
+	MaxOutput        *int          `json:"max_output"`
+	InputModalities  []string      `json:"input_modalities"`
+	OutputModalities []string      `json:"output_modalities"`
+	Reasoning        *Reasoning    `json:"reasoning"`
+	WebSearch        *bool         `json:"web_search"`
+	Aliases          []string      `json:"aliases"`
+	Variants         []string      `json:"variants"`
+}
+
+// ListingEntry is the entry a listing row names.
+type ListingEntry struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
 }
 
 // Listing is one provider's model list.
