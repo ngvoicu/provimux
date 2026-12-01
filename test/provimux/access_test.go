@@ -6,6 +6,7 @@ package provimux
 import (
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	osexec "os/exec"
@@ -46,7 +47,11 @@ oauth:
 func startAccessGateway(t *testing.T, dir string, cfgText string, mode os.FileMode, port int, wantReady bool) *accessGateway {
 	t.Helper()
 	bin := drainBinary(t)
-	g := &accessGateway{t: t, dir: dir, path: filepath.Join(dir, "config.yaml"), base: fmt.Sprintf("http://127.0.0.1:%d", port),
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if strings.Contains(cfgText, `host: "::1"`) {
+		base = fmt.Sprintf("http://[::1]:%d", port)
+	}
+	g := &accessGateway{t: t, dir: dir, path: filepath.Join(dir, "config.yaml"), base: base,
 		logBuf: &lockedBuffer{}, exited: make(chan struct{}), code: -1}
 	if err := os.WriteFile(g.path, []byte(cfgText), 0o600); err != nil {
 		t.Fatal(err)
@@ -189,8 +194,22 @@ func TestAccessAllowUnauthenticatedOnLoopback(t *testing.T) {
 	}
 }
 
-// On a listener other machines can reach, the setting keeps the gateway from starting, with a clear message, and
-// nothing is ever bound.
+// ::1 is a loopback listener too (it used to fail with "too many colons in address").
+func TestAccessAllowUnauthenticatedOnIPv6Loopback(t *testing.T) {
+	if ln, err := net.Listen("tcp", "[::1]:0"); err != nil {
+		t.Skipf("no IPv6 loopback here: %v", err)
+	} else {
+		_ = ln.Close()
+	}
+	dir := t.TempDir()
+	port := freePort(t)
+	g := startAccessGateway(t, dir, accessConfigYAML("::1", port, "access:\n  allow-unauthenticated: true\n  api-keys: []\n", filepath.Join(dir, "auths")), 0o600, port, true)
+	if got := g.models(""); got != http.StatusOK {
+		t.Fatalf("allow-unauthenticated on ::1, no key: %d, want 200", got)
+	}
+}
+
+// On a listener other machines can reach, the setting keeps the gateway from starting, with a clear message.
 func TestAccessAllowUnauthenticatedOffLoopbackDoesNotStart(t *testing.T) {
 	for _, host := range []string{"", "0.0.0.0"} {
 		t.Run(fmt.Sprintf("host %q", host), func(t *testing.T) {
@@ -206,8 +225,8 @@ func TestAccessAllowUnauthenticatedOffLoopbackDoesNotStart(t *testing.T) {
 				t.Fatal("exit status 0, want a failure")
 			}
 			log := g.logBuf.String()
-			for _, want := range []string{"failed to load config", "access.allow-unauthenticated: true serves requests without a client key",
-				"listens on every interface", "Set server.host: \"127.0.0.1\""} {
+			for _, want := range []string{"access.allow-unauthenticated: true serves requests without a client key",
+				"only on a loopback listener", "Set server.host: \"127.0.0.1\""} {
 				if !strings.Contains(log, want) {
 					t.Fatalf("log does not say %q:\n%s", want, log)
 				}
@@ -216,8 +235,26 @@ func TestAccessAllowUnauthenticatedOffLoopbackDoesNotStart(t *testing.T) {
 	}
 }
 
-// The config is set to 0600 at start (and the log says so); a new auth directory is created 0700; an existing one
-// and its files are set to 0700 and 0600.
+// Decided at start, from the listener really bound: a gateway started on every interface, then reloaded with
+// host 127.0.0.1 and the opt-in, keeps its socket and keeps refusing requests without a key.
+func TestAccessReloadCannotOpenAGatewayOffLoopback(t *testing.T) {
+	dir := t.TempDir()
+	port := freePort(t)
+	auth := filepath.Join(dir, "auths")
+	g := startAccessGateway(t, dir, accessConfigYAML("0.0.0.0", port, "access:\n  api-keys: [\"key-of-ana-0001\"]\n", auth), 0o600, port, true)
+	g.eventually("key-of-ana-0001", http.StatusOK)
+	g.rewrite(accessConfigYAML("127.0.0.1", port, "access:\n  allow-unauthenticated: true\n  api-keys: []\n", auth))
+	g.eventually("key-of-ana-0001", http.StatusUnauthorized) // the reload is applied
+	if got := g.models(""); got != http.StatusUnauthorized {
+		t.Fatalf("no key after the reload: %d, want 401", got)
+	}
+	if !strings.Contains(g.logBuf.String(), "needs a restart") {
+		t.Fatal("the log does not say the opt-in needs a restart")
+	}
+}
+
+// The config is set to 0600 at start (and the log says so); a new auth folder is created 0700; in an existing one
+// only the files Provimux writes are set to 0600, and an unrelated helper keeps its mode.
 func TestAccessConfigAndAuthDirOwnerOnlyAtStart(t *testing.T) {
 	dir := t.TempDir()
 	port := freePort(t)
@@ -240,23 +277,31 @@ func TestAccessConfigAndAuthDirOwnerOnlyAtStart(t *testing.T) {
 	if err := os.Mkdir(auth2, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cred := filepath.Join(auth2, "notes.txt")
-	if err := os.WriteFile(cred, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
+	modes := map[string]os.FileMode{"login.json": 0o644, "helper.sh": 0o755, "notes.txt": 0o644}
+	for name, perm := range modes {
+		path := filepath.Join(auth2, name)
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, perm); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Chmod(auth2, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(cred, 0o644); err != nil {
-		t.Fatal(err)
-	}
 	g2 := startAccessGateway(t, dir2, accessConfigYAML("127.0.0.1", port2, "access:\n  api-keys: [\"key-of-ana-0001\"]\n", auth2), 0o600, port2, true)
 	g2.eventually("key-of-ana-0001", http.StatusOK)
-	if a, c := fileMode(t, auth2), fileMode(t, cred); a != 0o700 || c != 0o600 {
-		t.Fatalf("existing auth dir %04o and file %04o, want 0700 and 0600", a, c)
+	for name, want := range map[string]os.FileMode{"login.json": 0o600, "helper.sh": 0o755, "notes.txt": 0o644} {
+		if got := fileMode(t, filepath.Join(auth2, name)); got != want {
+			t.Errorf("%s: %04o, want %04o", name, got, want)
+		}
 	}
-	if !strings.Contains(g2.logBuf.String(), "made readable by its owner only") {
-		t.Fatal("the log does not say the auth directory was made owner-only")
+	if got := fileMode(t, auth2); got != 0o755 {
+		t.Errorf("existing auth dir %04o, want it kept at 0755", got)
+	}
+	if !strings.Contains(g2.logBuf.String(), "readable by their owner only (0600)") {
+		t.Fatal("the log does not say the login file was made owner-only")
 	}
 }
 
