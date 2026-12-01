@@ -6,13 +6,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	log "github.com/sirupsen/logrus"
 )
@@ -160,33 +161,48 @@ func (c *testClock) Set(t time.Time) {
 	c.mu.Unlock()
 }
 
-// testPrices is a settable OpenRouter list.
+// testPrices is a settable set of entry prices, as the held providers.dev summaries would give them.
 type testPrices struct {
-	mu        sync.Mutex
-	list      map[string]registry.ProvimuxOpenRouterPrice
-	fetchedAt time.Time
-	remote    bool
-	calls     atomic.Int32
+	mu    sync.Mutex
+	list  map[string]modellists.PublishedPrice
+	since time.Time // the dataset's date
+	calls atomic.Int32
 }
 
-func (p *testPrices) get() (map[string]registry.ProvimuxOpenRouterPrice, time.Time, bool) {
+func (p *testPrices) get(ref string, _ time.Time) (modellists.PublishedPrice, bool) {
 	p.calls.Add(1)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.list, p.fetchedAt, p.remote
+	price, ok := p.list[ref]
+	return price, ok
 }
 
-// kept is the list as the registry keeps it, read without asking for a download.
-func (p *testPrices) kept() (map[string]registry.ProvimuxOpenRouterPrice, time.Time, bool) {
+func (p *testPrices) dataset() (string, time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.list, p.fetchedAt, p.remote
+	if p.list == nil {
+		return "", time.Time{}
+	}
+	return "ds-test", p.since
 }
 
-func (p *testPrices) set(list map[string]registry.ProvimuxOpenRouterPrice, at time.Time) {
+func (p *testPrices) set(list map[string]modellists.PublishedPrice, at time.Time) {
 	p.mu.Lock()
-	p.list, p.fetchedAt = list, at
+	p.list, p.since = list, at
 	p.mu.Unlock()
+}
+
+// pp is an entry's price in effect: input, output and, when not nil, cache read.
+func pp(in, out float64, cacheRead *float64) modellists.PublishedPrice {
+	return modellists.PublishedPrice{Input: fptr(in), Output: fptr(out), CacheRead: cacheRead}
+}
+
+// testEntryOf is the entry a test record's answer named: "anthropic/<model>", or none for a model named "no-entry".
+func testEntryOf(_ context.Context, record coreusage.Record) string {
+	if record.Model == "" || record.Model == "no-entry" {
+		return ""
+	}
+	return "anthropic/" + strings.ToLower(record.Model)
 }
 
 type testEnv struct {
@@ -203,7 +219,7 @@ func newTestEnv(t testing.TB, store *testStore) *testEnv {
 	env := &testEnv{
 		// date-safe: the test clock starts here.
 		clock:  &testClock{now: time.Date(2026, 11, 20, 11, 14, 7, 512_000_000, bucharest)},
-		prices: &testPrices{remote: true},
+		prices: &testPrices{},
 		store:  store,
 	}
 	env.r = newRecorder(options{
@@ -215,11 +231,11 @@ func newTestEnv(t testing.TB, store *testStore) *testEnv {
 			}
 			return env.store, nil
 		},
-		openRouter:     env.prices.get,
-		openRouterKept: env.prices.kept,
-		interval:       time.Hour,
-		flushTimeout:   200 * time.Millisecond,
-		table:          &priceTable{V: 1, Updated: "2026-11-20", byPair: map[string]tableEntry{}},
+		priceOf:      env.prices.get,
+		dataset:      env.prices.dataset,
+		entryOf:      testEntryOf,
+		interval:     time.Hour,
+		flushTimeout: 200 * time.Millisecond,
 	})
 	return env
 }

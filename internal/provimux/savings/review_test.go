@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
@@ -119,12 +120,12 @@ func TestReviewQueryOverlappingTheFirstSave(t *testing.T) {
 func TestReviewStoreOffPricesFloat(t *testing.T) {
 	env := newTestEnv(t, nil)
 	cr := 0.1
-	id := "anthropic/claude-opus-5.5"
-	env.prices.set(map[string]registry.ProvimuxOpenRouterPrice{id: {Input: 2, Output: 10, CacheRead: &cr}}, testNow)
+	id := "anthropic/claude-opus-5-5"
+	env.prices.set(map[string]modellists.PublishedPrice{id: pp(2, 10, &cr)}, testNow)
 	env.record(claudeRecord("claude-opus-5-5", "client-key-off-0000001", 1000, 100000, 0, 200))
 	env.round()
 	before := env.query(t, "period=today")
-	env.prices.set(map[string]registry.ProvimuxOpenRouterPrice{id: {Input: 4, Output: 10, CacheRead: &cr}}, testNow.Add(time.Hour))
+	env.prices.set(map[string]modellists.PublishedPrice{id: pp(4, 10, &cr)}, testNow.Add(time.Hour))
 	env.round()
 	after := env.query(t, "period=today")
 	for name, a := range map[string]*Response{"before": before, "after": after} {
@@ -137,22 +138,19 @@ func TestReviewStoreOffPricesFloat(t *testing.T) {
 	}
 }
 
-// Finding 7: a list whose first download completes after the last write is saved by an idle round
-// (or the clean stop), so a restart still values the recorded day.
+// Finding 7, as prices come from providers.dev: a price that arrives after the last write values the recorded day
+// at once (it is floating until a round writes it), and a restart values it the same from the summaries held.
 func TestReviewFirstListAfterIdleIsSaved(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
 	cr := 0.1
 	env.record(claudeRecord("claude-opus-5-5", "client-key-idle-0000001", 1000, 100000, 0, 200))
-	env.round() // asks for the list; the download has not completed
-	env.prices.set(map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 2, Output: 10, CacheRead: &cr}}, testNow)
+	env.round() // no summary held yet: unpriced
+	list := map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(2, 10, &cr)}
+	env.prices.set(list, testNow)
 	before := env.query(t, "period=today")
-	env.round() // idle: no day to write
-	env.r.flush(context.Background())
-	if _, found, err := store.inner.KVGet(context.Background(), openRouterListKey); err != nil || !found {
-		t.Fatalf("the arrived list was not saved: found=%v err=%v", found, err)
-	}
-	restarted := newTestEnv(t, store) // no list downloaded in the new process
+	restarted := newTestEnv(t, store)
+	restarted.prices.set(list, testNow)
 	after := restarted.query(t, "period=today")
 	if before.Totals.Estimate.PricedRequests != 1 || after.Totals.Estimate.PricedRequests != 1 ||
 		after.Totals.Estimate.SavedByCachingUSD != before.Totals.Estimate.SavedByCachingUSD {
@@ -164,7 +162,7 @@ func TestReviewFirstListAfterIdleIsSaved(t *testing.T) {
 func TestReviewRowLimitCountsDistinctCombinations(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
-	env.prices.set(map[string]registry.ProvimuxOpenRouterPrice{"anthropic/claude-opus-5.5": {Input: 2, Output: 10}}, testNow)
+	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(2, 10, nil)}, testNow)
 	for i := 0; i < 1999; i++ {
 		env.record(claudeRecord("claude-opus-5-5", fmt.Sprintf("key-%04d", i), 10, 0, 0, 2))
 	}
@@ -187,19 +185,19 @@ func TestReviewRowLimitCountsDistinctCombinations(t *testing.T) {
 	}
 }
 
-// Finding 2: a dated snapshot is priced as itself when the list publishes it.
+// Finding 2, as prices come from providers.dev: a row is priced by its own entry only. A dated snapshot whose entry
+// providers.dev does not hold is unpriced; nothing falls back to a product without the date.
 func TestReviewDatedModelIDs(t *testing.T) {
-	book := bookWith(testList(t), nil)
-	ref, p, ok := book.resolvePrice("codex", "gpt-4o-2024-05-13")
-	if !ok || ref.ID != "openai/gpt-4o-2024-05-13" || ref.Match != matchNormalized || p.In != 5 || p.Out != 15 {
-		t.Fatalf("got %+v %+v %v", ref, p, ok)
-	}
-	if cost, _ := amounts(counters{In: 100_000, Out: 20_000}, p); roundMoney(cost) != 0.8 {
-		t.Fatalf("cost %v, want 0.80", cost)
-	}
-	// A date the list does not publish still falls back to the product without it.
-	if ref, _, ok = book.resolvePrice("claude", "claude-opus-4-5-20251101"); !ok || ref.ID != "anthropic/claude-opus-4.5" {
-		t.Fatalf("fallback: %+v", ref)
+	env := newTestEnv(t, nil)
+	// date-safe: a model id that holds a date; nothing compares it with a clock.
+	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/gpt-4o-2024-05-13": pp(5, 15, nil), "anthropic/claude-opus-4.5": pp(5, 25, nil)}, testNow)
+	// date-safe: a model id that holds a date; nothing compares it with a clock.
+	env.record(claudeRecord("gpt-4o-2024-05-13", "", 100_000, 0, 0, 20_000))
+	// date-safe: a model id that holds a date; nothing compares it with a clock.
+	env.record(claudeRecord("claude-opus-4-5-20251101", "", 100_000, 0, 0, 20_000))
+	a := env.query(t, "period=today")
+	if roundMoney(a.Totals.Estimate.CostUSD) != 0.8 || a.Totals.Estimate.PricedRequests != 1 || a.Totals.Estimate.UnpricedRequests != 1 {
+		t.Fatalf("cost %v, priced %d, unpriced %d", a.Totals.Estimate.CostUSD, a.Totals.Estimate.PricedRequests, a.Totals.Estimate.UnpricedRequests)
 	}
 }
 

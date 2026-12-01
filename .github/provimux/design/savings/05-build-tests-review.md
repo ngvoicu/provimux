@@ -1,5 +1,7 @@
 # Building it: files, seams, commits, tests, and what the reviewer checks
 
+**Since 2026-12-01** prices come from providers.dev by each row's entry (`02-prices.md`): the OpenRouter list, its one line in `openrouter_models.go`, `provimux_openrouter_prices.go`, `modelid.go`, `prices.json` and its schema are gone, and so are their tests below.
+
 Two builds: the backend in provimux, then the page in provimux-ui. The page can be built against `examples/savings-month.json` before the backend ships; it appears only against a Provimux that has the endpoint.
 
 ## 1. The rules they must fit
