@@ -609,10 +609,13 @@ func TestMuseCodeModelsSupportsHomeModeOAuthSettingsHotReloadAndPluginIntercepto
 	}
 
 	// Provimux: Home holds no providers.dev entry, so no model's limits, reasoning levels or image input are told,
-	// whatever Home, the OAuth settings or the static catalog state (prices-and-cache.md 4.0).
+	// whatever Home or the static catalog state (prices-and-cache.md 4.0). What the operator set themselves is told as
+	// they set it (section 5): the OAuth settings' window, where every Home route of the model has one. gpt-6.1-sol's
+	// codex-pro route has none, so its window is unknown.
+	operatorWindows := map[string]int64{"gpt-free-model": 600000, "gpt-plus-alias": 750000, "my-claude-alias": 350000}
 	for id, entry := range entries {
 		mc := entry.Get("metadata.muse-code")
-		if mc.Get("limit.context").Int() != 0 || mc.Get("limit.output").Int() != 0 || mc.Get("variants").Exists() ||
+		if mc.Get("limit.context").Int() != operatorWindows[id] || mc.Get("limit.output").Int() != 0 || mc.Get("variants").Exists() ||
 			mc.Get("reasoning").Bool() || mc.Get("attachment").Bool() {
 			t.Fatalf("%s tells a value no entry named: %s", id, entry.Raw)
 		}
