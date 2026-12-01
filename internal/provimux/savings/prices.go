@@ -35,6 +35,9 @@ type price struct {
 	Cr   *float64 `json:"cr,omitempty"`
 	Cw   *float64 `json:"cw,omitempty"`
 	Cw1h *float64 `json:"cw1h,omitempty"`
+	// Cw30m and Cw12h are the write prices of 30 minutes and 12 hours (OpenAI's lifetimes).
+	Cw30m *float64 `json:"cw30m,omitempty"`
+	Cw12h *float64 `json:"cw12h,omitempty"`
 }
 
 // usable is false for a negative price, which is never used, and for a price of a source no longer read.
@@ -42,7 +45,7 @@ func (p price) usable() bool {
 	if p.Src != sourceProvidersDev || p.In < 0 || p.Out < 0 {
 		return false
 	}
-	for _, v := range []*float64{p.Cr, p.Cw, p.Cw1h} {
+	for _, v := range []*float64{p.Cr, p.Cw, p.Cw1h, p.Cw30m, p.Cw12h} {
 		if v != nil && *v < 0 {
 			return false
 		}
@@ -70,6 +73,19 @@ type priceRef struct {
 type priceBook struct {
 	priceOf func(ref string, at time.Time) (modellists.PublishedPrice, bool)
 	at      time.Time
+	held    bool // a providers.dev dataset is held to price by
+}
+
+// unpricedReason is why a row with entry (none: "") that got no price has none.
+func (b *priceBook) unpricedReason(entry string) string {
+	switch {
+	case entry == "":
+		return unpricedNoEntry
+	case b == nil || !b.held:
+		return unpricedPricesNotHeld
+	default:
+		return unpricedNoPrice
+	}
 }
 
 // resolvePrice is the price of an entry, or none: no entry, no summary held for it, a billing of not_applicable, or no
@@ -84,7 +100,8 @@ func (b *priceBook) resolvePrice(entry string) (ref priceRef, p price, ok bool) 
 		return priceRef{}, price{}, false
 	}
 	p = price{Src: sourceProvidersDev, In: *published.Input, Out: *published.Output,
-		Cr: cleanOptional(published.CacheRead), Cw: cleanOptional(published.CacheWrite), Cw1h: cleanOptional(published.CacheWrite1h)}
+		Cr: cleanOptional(published.CacheRead), Cw: cleanOptional(published.CacheWrite), Cw1h: cleanOptional(published.CacheWrite1h),
+		Cw30m: cleanOptional(published.CacheWrite30m), Cw12h: cleanOptional(published.CacheWrite12h)}
 	if !p.usable() {
 		return priceRef{}, price{}, false
 	}

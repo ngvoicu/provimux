@@ -62,8 +62,9 @@ func sampleOf(ctx context.Context, record coreusage.Record, location *time.Locat
 	s.n.Rsn = nonNegative(b.Output.ReasoningTokens)
 	s.n.Unc = nonNegative(b.UnclassifiedTokens)
 	cw5, cw1h := deref(detail.CacheCreation5mTokens), deref(detail.CacheCreation1hTokens)
-	if cw5+cw1h <= s.n.Cw {
-		s.n.Cw5, s.n.Cw1h = cw5, cw1h
+	cw30m, cw12h := deref(detail.CacheCreation30mTokens), deref(detail.CacheCreation12hTokens)
+	if cw5+cw1h+cw30m+cw12h <= s.n.Cw {
+		s.n.Cw5, s.n.Cw1h, s.n.Cw30m, s.n.Cw12h = cw5, cw1h, cw30m, cw12h
 	}
 
 	if costs := detail.CostDetails; costs != nil {
