@@ -33,16 +33,19 @@ web console &nbsp;·&nbsp; **[providers.dev](https://providers.dev)**
 brew install ngvoicu/tap/provimux
 ```
 
-Open `$(brew --prefix)/etc/provimux.conf` and set `management.secret-key` to a secret you choose. Start the service,
-open the console on the same machine, and sign in with that secret.
+Before the first start, open `$(brew --prefix)/etc/provimux.conf` and set two things: `management.secret-key`, a
+secret you choose for the console, and at least one client key of your own under `access.api-keys` (the file ships
+with none, and while the list is empty every request is refused). Then start the service and check that the gateway
+accepts your client key:
 
 ```bash
 brew services start provimux
+curl -fsS http://127.0.0.1:8317/v1/models -H "Authorization: Bearer <your client key>"
 ```
 
 The console is at `http://127.0.0.1:8317/management.html` (on the same machine; from another machine, use the
-server's address, see [For a team](#for-a-team)). Docker, release archives and building from source:
-[Install](#install).
+server's address, see [For a team](#for-a-team)); sign in with your management key. Step by step, Docker, release
+archives and building from source: [Install](#install).
 
 ## What Provimux adds
 
@@ -145,15 +148,51 @@ macOS (Apple silicon and Intel) and Linux (x64 and Arm), from the tap [ngvoicu/h
 brew install ngvoicu/tap/provimux
 ```
 
-Open `$(brew --prefix)/etc/provimux.conf` and set `management.secret-key` to a secret you choose. Start the service,
-open the console on the same machine, and sign in with that secret.
+The formula needs Homebrew 6.0.12 or newer; an older one stops with that message before installing anything (`brew
+update` brings it up to date).
+
+The config is `$(brew --prefix)/etc/provimux.conf`, created from `config.example.yaml` on first install, readable by
+you alone, and never overwritten. Before the first start, set two things in it:
+
+1. **The management key**, `management.secret-key`: a secret you choose. You sign in to the console with it; while it
+   is empty, the management API and the console are off.
+2. **At least one client key**, under `access.api-keys`: the key your tools send. The file ships with none, and while
+   the list is empty every request to the API is refused (401). `openssl rand -hex 24` makes one. A config from an
+   earlier install may still hold the template's three placeholder keys, `your-api-key-1` to `your-api-key-3`:
+   replace all three, because a single one left keeps the API off ("Example API key detected" in the console).
+
+```yaml
+management:
+  secret-key: "a-secret-you-choose"
+access:
+  api-keys:
+    - "a-long-random-key-of-your-own"
+```
+
+Start the service and check that the gateway accepts your client key:
 
 ```bash
 brew services start provimux
+curl -fsS http://127.0.0.1:8317/v1/models -H "Authorization: Bearer a-long-random-key-of-your-own"
 ```
 
-The config is `$(brew --prefix)/etc/provimux.conf`, created from `config.example.yaml` on first install and never
-overwritten. While `management.secret-key` is empty, the management API and the console are off.
+`{"data":[],"object":"list"}` means it does: the list fills once you add a provider key ([Your
+accounts](#your-accounts)). `curl` printing an error 401 means the key is not in `access.api-keys`, 403 that a
+placeholder key is still there. Then open the console on the same machine, `http://127.0.0.1:8317/management.html`,
+and sign in with your management key.
+
+**The config is yours alone.** It holds your provider keys, your client keys and the management key. Homebrew
+creates it readable by its owner only (mode 0600), and Provimux keeps it so: at every start and every save it sets
+the file back to 0600, with a line in the log when it changed it, and it keeps the auth folder at 0700 and the files
+in it at 0600. A config from an earlier install was readable by every user of the machine (0644) until Provimux next
+starts. Check and fix yours now with one command; the line it prints starts with `-rw-------`:
+
+```bash
+chmod 600 "$(brew --prefix)/etc/provimux.conf" && ls -l "$(brew --prefix)/etc/provimux.conf"
+```
+
+If other people have accounts on that machine, consider replacing the keys the file held. With Docker or a release
+archive, the same command on your `config.yaml` (`chmod 600 config.yaml`) does it.
 
 ### Docker
 
@@ -215,6 +254,20 @@ repository includes the Provimux options.
 
 ### Restarts and upgrades
 
+To upgrade a Homebrew install, then see which version runs:
+
+```bash
+brew update
+brew upgrade ngvoicu/tap/provimux
+brew services restart provimux
+grep 'Provimux Version' "$(brew --prefix)/var/log/provimux.log" | tail -n 1
+```
+
+`brew upgrade` installs the new version and leaves the running service on the old one; `brew services restart`
+switches. That restart drains: the old process takes no new connections, lets the answers in flight finish (up to 25
+seconds, below), then exits, and the new version starts; a client that retries reaches it. Your config, logins and
+history stay as they are.
+
 A restart no longer cuts the answers being written. On a stop or restart (`brew services restart provimux`,
 `docker stop`, a systemd stop, Ctrl+C), Provimux lets the HTTP answers in flight finish for up to 25 seconds and
 then exits; with nothing in flight it exits at once. This holds for existing installs too, with nothing to edit:
@@ -238,6 +291,54 @@ Homebrew leaves launchd's own limit, about 5 seconds on macOS 27. `docker stop` 
 seconds: give it more with `docker stop -t 40`, `docker run --stop-timeout 40`, or `stop_grace_period: 40s` in
 Compose.
 
+### Uninstall
+
+```bash
+brew services stop provimux
+brew uninstall ngvoicu/tap/provimux
+```
+
+That removes the program. What it made stays, so that a reinstall finds it:
+
+| What | Where (the defaults) |
+|---|---|
+| The config: provider keys, client keys, the management key | `$(brew --prefix)/etc/provimux.conf` |
+| The console Provimux downloaded, and the model lists and prices it keeps | `$(brew --prefix)/etc/static/`, `$(brew --prefix)/etc/model-lists/` (beside the config) |
+| The service log | `$(brew --prefix)/var/log/provimux.log` |
+| Logins (one credential file each), Savings history and the rest of the state (`kv.db`, `kv.db.affinity`, `kv.db.affinity-key`, `provimux-answered.v1`), and a `logs/` folder when there are request or error logs | the auth folder, `oauth.auth-dir` in the config: `~/.cli-proxy-api` |
+
+To delete them too (each `rm` asks before it removes):
+
+```bash
+rm -i "$(brew --prefix)/etc/provimux.conf" "$(brew --prefix)/var/log/provimux.log"
+rm -ri "$(brew --prefix)/etc/static" "$(brew --prefix)/etc/model-lists"
+```
+
+Delete the auth folder (`rm -ri ~/.cli-proxy-api`) only when nothing else uses it (next section); otherwise delete only
+the login files you made through Provimux.
+
+### The auth folder, if you also run CLIProxyAPI
+
+Provimux's default auth folder, `~/.cli-proxy-api`, is CLIProxyAPI's default too. When CLIProxyAPI (or another build
+of it) runs on the same machine under the same user with its default, both use the folder: each sees the other's
+logins, and their state files sit side by side. To tell, list the programs with files open in it (a running gateway
+keeps its `kv.db` open), and look for `auth-dir` in the other install's config:
+
+```bash
+lsof +D ~/.cli-proxy-api 2>/dev/null | awk 'NR > 1 { print $1, $2 }' | sort -u
+```
+
+Any program there besides `provimux` shares the folder. To give Provimux one of its own, set it in
+`provimux.conf`, then restart and sign in to your logins again (or, with Provimux stopped, copy the login files you
+want to keep into the new folder):
+
+```yaml
+oauth:
+  auth-dir: "~/.provimux"
+```
+
+Provimux creates the new folder readable by you alone. The old folder keeps what Provimux wrote there before.
+
 ### Your accounts
 
 Add API keys under `api-keys` in your config: `claude` (Anthropic), `codex` (OpenAI), `gemini`, `vertex`, `xai`,
@@ -253,10 +354,13 @@ Logins: see [Subscription logins](#subscription-logins).
 Your API keys behind one endpoint, open to everyone you choose. Run Provimux on a server the team can
 reach, with [Homebrew](#homebrew), a [release archive](#release-archives) or the [Docker image](#docker) each release
 publishes (`ghcr.io/ngvoicu/provimux`), and point everyone's tools at `http://<your-server>:8317`. It listens on every
-interface by default (`server.host: ""`); `server.host: "127.0.0.1"` keeps it to the machine itself.
+interface by default (`server.host: ""`), and says so in the log at start; `server.host: "127.0.0.1"` keeps it to the
+machine itself.
 
 - **One client key per person**, under `access.api-keys`. Each person's tools send their key as
-  `Authorization: Bearer <key>`, and removing it from the list shuts out only that person.
+  `Authorization: Bearer <key>`. Removing a key from the list shuts out only that person, and removing the last key
+  shuts out everyone: an empty list refuses every request (401). The change applies when the file is saved, without a
+  restart.
   [Savings](#savings-cost-estimates-by-model-and-client-key-and-what-prompt-caching-was-worth) shows each key by its last 4 characters
   (for keys of 16 characters or more), so give every key a different ending.
 
@@ -265,6 +369,17 @@ interface by default (`server.host: ""`); `server.host: "127.0.0.1"` keeps it to
     api-keys:
       - "replace-with-a-long-random-key-1"
       - "replace-with-a-long-random-key-2"
+  ```
+
+- **No client keys, on your own machine only.** `access.allow-unauthenticated: true` answers requests without a
+  client key. Provimux accepts it only with a loopback `server.host` (`127.0.0.1`, `::1` or `localhost`); with any
+  other host, the default included, it refuses to start and says why.
+
+  ```yaml
+  server:
+    host: "127.0.0.1"
+  access:
+    allow-unauthenticated: true
   ```
 
 - **The console from other machines.** Until `management.allow-remote: true`, the management API and the console
@@ -311,7 +426,8 @@ build 1.
 Releases are automatic. When CLIProxyAPI publishes a release, a workflow moves Provimux onto it, builds and tests it,
 and when the check passes publishes `v<base>-pmx.1` on its own: the release archives, the Docker image and the Homebrew
 formula. A release that fails a check waits for the owner, and the reason is in an issue.
-[.github/provimux/SYNC.md](provimux/SYNC.md) describes the whole process.
+[.github/provimux/SYNC.md](provimux/SYNC.md) describes the whole process, and
+[.github/provimux/CHANGELOG.md](provimux/CHANGELOG.md) lists Provimux's own changes.
 
 The startup banner and the `X-CPA-VERSION` response header show the Provimux version, with the CLIProxyAPI release it
 is based on. The version sent to providers is CLIProxyAPI's (`8.0.79` in this example), so providers see the same
