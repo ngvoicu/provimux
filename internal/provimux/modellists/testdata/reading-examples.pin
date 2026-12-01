@@ -1,0 +1,8 @@
+# The worked examples of providers.dev's reading rules that reader_examples_test.go runs, pinned: the reader they
+# belong to, and the checksum of testdata/reading-examples.json. Until providers-dev-reading is published the reader is
+# the site's reference reader at a commit; from then, a package version and its examples.json.
+reader=providers.dev@fe76ca694375bfc6ba99381c353a26e1d084531e
+api=1.22.0
+sha256=90d6b75bc4b027a2b7f2ee47a6661bcb0536b5b8523c07083242b443ec4e0368
+# Taken with (from the repository root):
+# curl -fsS https://raw.githubusercontent.com/ngvoicu/providers.dev/fe76ca694375bfc6ba99381c353a26e1d084531e/public/reading-examples.json -o internal/provimux/modellists/testdata/reading-examples.json
