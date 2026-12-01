@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -20,14 +21,22 @@ import (
 // caller's own answers from that account named (answered-by.md 4.4), else the entry the gateway expects for it there
 // (contract 2's expected). An account that names neither makes every value of the model unknown (R8: a limit is
 // unknown where one of the entries that may serve states none, and an account with no entry states none). With
-// providers.dev off (models.published-lists false, Home mode) every value is unknown.
+// providers.dev off (models.published-lists false, Home mode) every value is unknown but the operator's own window.
 
 // ProvimuxModelValues returns the reader of a model's values for the caller of c.
+//
+// What the operator set themselves is told as they set it: a max-context-length the configuration sets explicitly
+// for a model on an account (oauth-settings, or a key's own model entry) is that account's window for the model, in
+// place of its entry's, for this gateway's clients alone. It is never a default or a catalog value (the registry
+// holds MaxContextLength only from the configuration). The model's window is then the smallest of its accounts'
+// windows, unknown where an account has neither its own setting nor an entry stating one (R8); every other value is
+// still the entries' alone.
 func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string) modellists.ModelValues {
 	unknown := func(string) modellists.ModelValues { return modellists.ModelValues{} }
-	if h == nil || h.AuthManager == nil || !registry.ProvimuxPublishedListsInForce() {
+	if h == nil || h.AuthManager == nil {
 		return unknown
 	}
+	inForce := registry.ProvimuxPublishedListsInForce()
 	client := ""
 	if c != nil {
 		if key, exists := c.Get("userApiKey"); exists {
@@ -39,8 +48,10 @@ func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string
 	type route struct {
 		auth     *coreauth.Auth
 		priority int
+		operator int // the window the operator set for the model on this account, 0 for none
 	}
 	routes := map[string][]route{}
+	operatorSet := map[string]bool{}
 	modelRegistry := registry.GetGlobalRegistry()
 	for _, auth := range h.AuthManager.List() {
 		if auth == nil || auth.Disabled {
@@ -48,9 +59,15 @@ func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string
 		}
 		for _, model := range modelRegistry.GetModelsForClient(auth.ID) {
 			if model != nil && model.ID != "" {
-				routes[model.ID] = append(routes[model.ID], route{auth: auth, priority: auth.Priority()})
+				routes[model.ID] = append(routes[model.ID], route{auth: auth, priority: auth.Priority(), operator: model.MaxContextLength})
+				if model.MaxContextLength > 0 {
+					operatorSet[model.ID] = true
+				}
 			}
 		}
+	}
+	if !inForce && len(operatorSet) == 0 {
+		return unknown
 	}
 	recordOn := coreauth.ProvimuxRecordOn()
 	manager := h.AuthManager
@@ -67,32 +84,78 @@ func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string
 			return list[i].auth.AuthKind() < list[j].auth.AuthKind()
 		})
 		var refs []string
-		for _, one := range list {
-			marker := one.auth.ProvimuxAccountMarker()
-			if marker == "" {
-				return modellists.ModelValues{} // the gateway names nothing for this account (models.answered-by off)
+		allNamed := inForce
+		perAccount := make([][]string, len(list))
+		for i, one := range list {
+			if !inForce {
+				break
 			}
+			marker := one.auth.ProvimuxAccountMarker()
 			var named []string
-			if recordOn {
-				for _, item := range coreauth.ProvimuxAnswered(client, one.auth.ID, marker, modelID) {
-					if item.Entry != "" {
-						named = append(named, item.Entry)
+			if marker != "" { // "": the gateway names nothing for this account (models.answered-by off)
+				if recordOn {
+					for _, item := range coreauth.ProvimuxAnswered(client, one.auth.ID, marker, modelID) {
+						if item.Entry != "" {
+							named = append(named, item.Entry)
+						}
+					}
+				}
+				if len(named) == 0 {
+					if expected := manager.ProvimuxExpectedEntry(one.auth, modelID); expected != "" {
+						named = []string{expected}
 					}
 				}
 			}
 			if len(named) == 0 {
-				if expected := manager.ProvimuxExpectedEntry(one.auth, modelID); expected != "" {
-					named = []string{expected}
-				}
-			}
-			if len(named) == 0 {
 				// R8: an account the name may be served by that names no entry makes every value of the name unknown.
-				return modellists.ModelValues{}
+				allNamed = false
 			}
+			perAccount[i] = named
 			refs = append(refs, named...)
 		}
-		return modellists.ValuesOf(refs)
+		var out modellists.ModelValues
+		if allNamed && len(list) > 0 {
+			out = modellists.ValuesOf(refs)
+		}
+		if !operatorSet[modelID] {
+			return out
+		}
+		// The operator's own window wins over the entry's on the accounts it is set for.
+		var windows []int
+		fromListing := false
+		for i, one := range list {
+			if one.operator > 0 {
+				windows = append(windows, one.operator)
+				continue
+			}
+			if len(perAccount[i]) == 0 {
+				return withoutWindow(out)
+			}
+			own := modellists.ValuesOf(perAccount[i])
+			if own.Window == nil {
+				return withoutWindow(out)
+			}
+			windows = append(windows, *own.Window)
+			fromListing = fromListing || slices.Contains(own.FromListing, "window")
+		}
+		if len(windows) == 0 {
+			return withoutWindow(out)
+		}
+		window := slices.Min(windows)
+		out.Window = &window
+		out.FromListing = slices.DeleteFunc(slices.Clone(out.FromListing), func(field string) bool { return field == "window" })
+		if fromListing {
+			out.FromListing = append(out.FromListing, "window")
+			sort.Strings(out.FromListing)
+		}
+		return out
 	}
+}
+
+func withoutWindow(values modellists.ModelValues) modellists.ModelValues {
+	values.Window = nil
+	values.FromListing = slices.DeleteFunc(slices.Clone(values.FromListing), func(field string) bool { return field == "window" })
+	return values
 }
 
 // ProvimuxWithClaudeLimits returns a Claude-format list whose models carry max_input_tokens and max_tokens as the
