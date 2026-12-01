@@ -11,7 +11,7 @@ Provimux holds providers.dev's entry summaries as received (`../prices-and-cache
 | From the summary | Read as | Reading rule |
 |---|---|---|
 | `price_at_publication.rates`, `meter` `text.input`, `text.output`, `text.cache_read`, a rate keyed by no lifetime, in USD per 1,000,000 tokens | input, output, cache read | row 6 |
-| the same, `meter` `text.cache_write` | cache write: the rate keyed by no lifetime, else the rate of the shortest lifetime; 1 hour cache write: the rate keyed by 3,600 seconds, else the rate keyed by no lifetime | row 7, R5 |
+| the same, `meter` `text.cache_write` | a write of a lifetime the usage reports (1 hour, 30 minutes, 12 hours): the rate keyed by that many seconds (3,600, 1,800, 43,200), else the rate keyed by no lifetime; a write of no reported lifetime (and 5 minutes): the rate keyed by no lifetime, else the rate of the shortest lifetime | row 7, R5 |
 | `price_at_publication.next_change` | its `rates` from its `at` on | R4 |
 | `pricing.billing` | `not_applicable`: no price. `reference` (a subscription counted at the API list price of `price_from`) and `per_use`: the entry's own rates | row 10 |
 
@@ -41,6 +41,8 @@ Input: the row's entry. Output: the entry's price, its source (`providers.dev`),
 | `e` names an entry with no summary held, with `billing: not_applicable`, or without an input or output rate | none: unpriced |
 | no `e` (the answer named no entry), or a folded row | none: unpriced |
 
+An unpriced model says why in the answer (`models[].unpriced_reasons`, one value per reason among its rows): `no_entry` (no `e`), `no_price` (an entry whose summary is held publishes no price for the tokens used: no input or output rate, or none for a bucket the row holds, section 6), `prices_not_held` (an entry, and no providers.dev dataset held).
+
 A model served by a subscription is valued at the API list price providers.dev publishes for its entry (`billing: reference`, `price_from`): the question the page answers is what these tokens would have cost on an API key. Where providers.dev publishes none, the row is unpriced; no price of another entry stands in.
 
 ## 5. A day keeps the prices it was valued with
@@ -61,10 +63,10 @@ So an entry whose summary arrives later is valued back to its first day, marked 
 
 ## 6. Formulas
 
-Per row of a day, with the counters `U` = `in`, `R` = `cr`, `W` = `cw`, `W1` = `cw1h`, `O` = `out`, and the price `pi` input, `po` output, `pr` cache read, `pw` cache write, `pw1` 1 hour cache write, in dollars per million tokens:
+Per row of a day, with the counters `U` = `in`, `R` = `cr`, `W` = `cw`, `W1` = `cw1h`, `W30` = `cw30m`, `W12` = `cw12h`, `O` = `out`, and the price `pi` input, `po` output, `pr` cache read, `pw` cache write, `pw1`, `pw30`, `pw12` the write of 1 hour, 30 minutes and 12 hours, in dollars per million tokens:
 
 ```
-cost               = ( U*pi + R*pr + (W - W1)*pw + W1*pw1 + O*po ) / 1,000,000
+cost               = ( U*pi + R*pr + (W - W1 - W30 - W12)*pw + W1*pw1 + W30*pw30 + W12*pw12 + O*po ) / 1,000,000
 cost_without_cache = ( (U + R + W)*pi + O*po ) / 1,000,000
 saved_by_caching   = cost_without_cache - cost
                    = ( R*(pi - pr) - (W - W1)*(pw - pi) - W1*(pw1 - pi) ) / 1,000,000
@@ -72,8 +74,9 @@ saved_by_caching   = cost_without_cache - cost
 
 - **Saved by caching is net of the cache-write premium.** Writing a cache costs more than plain input (1.25 times for 5 minutes, 2 times for 1 hour at Anthropic's list prices [ran, in the list]); that premium is subtracted. A row that wrote and never read has a negative saving, and the page shows it as it is.
 - `O` includes reasoning tokens; they are billed as output. `unc` tokens are in no amount.
-- **No rate stands in for another.** A bucket that holds tokens (`R`, `W - W1`, `W1`) needs the entry's rate for it; where the entry publishes none, the row is unpriced (in `estimate.unpriced_requests`), never valued at the input price or another lifetime's.
-- `cw5` is not in the formula: 5 minute writes and writes without a reported lifetime are both `W - W1`, at `pw`.
+- **A write is priced at the lifetime the usage reports.** One million 12-hour write tokens on `openai/gpt-6.2-sol` (30 minutes at $2.50, 12 hours at $5.00) cost $5.00 (`TestACacheWriteIsPricedAtItsReportedLifetime`).
+- **No rate stands in for another.** A bucket that holds tokens (`R`, `W - W1 - W30 - W12`, `W1`, `W30`, `W12`) needs the entry's rate for it; where the entry publishes none, the row is unpriced (in `estimate.unpriced_requests`), never valued at the input price or another lifetime's.
+- `cw5` is not in the formula: 5 minute writes and writes without a reported lifetime are both `W - W1 - W30 - W12`, at `pw`.
 - Amounts are computed per row and day in `float64`, summed over the range, and rounded to 6 decimals when written to the response. No estimate is ever stored.
 
 Over any set of rows (the totals, a breakdown row):
