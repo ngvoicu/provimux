@@ -426,7 +426,20 @@ func (s *Store) ReadFigures(now time.Time) (*FiguresDocument, error) {
 	if err == nil {
 		err = json.Unmarshal(data, &doc)
 	}
-	if err == nil {
+	if err == nil && doc.Schema == figuresSchemaContract1 {
+		// pmx.3's copy: contract 1's records, no summaries. Held as they are, so an upgrade without network keeps
+		// the figures it had; the next accepted fetch replaces them with the summaries.
+		var records struct {
+			Entries map[string]Figures `json:"entries"`
+		}
+		if err = json.Unmarshal(data, &records); err == nil {
+			doc.Entries, doc.Summaries = records.Entries, map[string]json.RawMessage{}
+			err = doc.checkContract1(now)
+		}
+		if err == nil {
+			return &doc, nil
+		}
+	} else if err == nil {
 		err = doc.check(now)
 	}
 	if err != nil {
@@ -434,6 +447,44 @@ func (s *Store) ReadFigures(now time.Time) (*FiguresDocument, error) {
 		return nil, err
 	}
 	return doc.withContract1(), nil
+}
+
+// figuresSchemaContract1 is the disk schema of pmx.3 and before: contract 1's records under "entries".
+const figuresSchemaContract1 = 1
+
+// checkContract1 is pmx.3's check of its disk copy: dates, pages, and every record under its own ref, of a provider
+// the request asks for.
+func (d *FiguresDocument) checkContract1(now time.Time) error {
+	switch {
+	case strings.TrimSpace(d.DatasetVersion) == "":
+		return errors.New("no dataset version")
+	case d.GeneratedAt.IsZero() || d.FetchedAt.IsZero():
+		return errors.New("no dates")
+	case d.GeneratedAt.After(now.Add(FiguresMaxAhead)):
+		return ErrAhead
+	case len(d.Pages) == 0 || len(d.Pages) > FiguresMaxPages:
+		return errors.New("no pages")
+	case len(d.Entries) == 0:
+		return errors.New("no entries")
+	}
+	refs := 0
+	for _, page := range d.Pages {
+		for _, ref := range page.Refs {
+			if _, ok := d.Entries[ref]; !ok {
+				return fmt.Errorf("page %d names %q, which is not held", page.Offset, ref)
+			}
+		}
+		refs += len(page.Refs)
+	}
+	if refs != len(d.Entries) {
+		return errors.New("entries outside the pages")
+	}
+	for ref, entry := range d.Entries {
+		if ref != EntryRef(entry.Provider, entry.Model) || !isFigureProvider(entry.Provider) || entry.Model == "" {
+			return fmt.Errorf("entry %q is not valid", ref)
+		}
+	}
+	return nil
 }
 
 // removeFiguresLeftovers removes the temporary files of an interrupted write of figures.json.
