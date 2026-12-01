@@ -1,4 +1,4 @@
-# Provimux release (PMX-09, PMX-10, PMX-13): a tag v<base>-pmx.<n> builds the same
+# Provimux release: a tag v<base>-pmx.<n> builds the same
 # 10 archives as CLIProxyAPI's release.yaml, under Provimux names, and the
 # linux/amd64 and linux/arm64 images; publishes the GitHub release; then pushes the
 # images to ghcr.io/<owner>/provimux and updates Formula/provimux.rb in
@@ -271,8 +271,10 @@ jobs:
             -ldflags="${LDFLAGS}" \
             -o "$archive_dir/$binary_name" ./cmd/server/
 
-          cp LICENSE README.md config.example.yaml "$archive_dir/"
-          cp .github/README.md "$archive_dir/README_PROVIMUX.md"
+          cp LICENSE config.example.yaml "$archive_dir/"
+          # The READMEs with links that work in the archive: the release tag (a dry run: the commit).
+          readme_ref="$GITHUB_SHA"; [[ "$GITHUB_REF" == refs/tags/* ]] && readme_ref="$GITHUB_REF_NAME"
+          bash .github/provimux/archive-readmes.sh "$archive_dir" "$GITHUB_REPOSITORY" "$readme_ref"
           if [[ "$ARCHIVE_FORMAT" == "zip" ]]; then
             powershell -NoProfile -Command "Compress-Archive -Path '${archive_dir}/*' -DestinationPath 'dist/${archive_name}' -Force"
           else
@@ -367,8 +369,10 @@ jobs:
             '
 
           sudo chown -R "$(id -u):$(id -g)" dist
-          cp LICENSE README.md config.example.yaml "$archive_dir/"
-          cp .github/README.md "$archive_dir/README_PROVIMUX.md"
+          cp LICENSE config.example.yaml "$archive_dir/"
+          # The READMEs with links that work in the archive: the release tag (a dry run: the commit).
+          readme_ref="$GITHUB_SHA"; [[ "$GITHUB_REF" == refs/tags/* ]] && readme_ref="$GITHUB_REF_NAME"
+          bash .github/provimux/archive-readmes.sh "$archive_dir" "$GITHUB_REPOSITORY" "$readme_ref"
           tar -C "$archive_dir" -czf "dist/$archive_name" provimux LICENSE README.md README_PROVIMUX.md config.example.yaml
           echo "BINARY=$PWD/$archive_dir/provimux" >> "$GITHUB_ENV"
       - name: Check banner
@@ -444,8 +448,10 @@ jobs:
             exit 1
           fi
 
-          cp LICENSE README.md config.example.yaml "$archive_dir/"
-          cp .github/README.md "$archive_dir/README_PROVIMUX.md"
+          cp LICENSE config.example.yaml "$archive_dir/"
+          # The READMEs with links that work in the archive: the release tag (a dry run: the commit).
+          readme_ref="$GITHUB_SHA"; [[ "$GITHUB_REF" == refs/tags/* ]] && readme_ref="$GITHUB_REF_NAME"
+          bash .github/provimux/archive-readmes.sh "$archive_dir" "$GITHUB_REPOSITORY" "$readme_ref"
           tar -C "$archive_dir" -czf "dist/$archive_name" provimux LICENSE README.md README_PROVIMUX.md config.example.yaml
           echo "BINARY=$PWD/$archive_dir/provimux" >> "$GITHUB_ENV"
       - name: Check banner
@@ -597,8 +603,10 @@ jobs:
 
           echo "Packaging ${archive_name}"
           cp "dist/${TARGET}/bin/provimux" "$archive_dir/provimux"
-          cp LICENSE README.md config.example.yaml "$archive_dir/"
-          cp .github/README.md "$archive_dir/README_PROVIMUX.md"
+          cp LICENSE config.example.yaml "$archive_dir/"
+          # The READMEs with links that work in the archive: the release tag (a dry run: the commit).
+          readme_ref="$GITHUB_SHA"; [[ "$GITHUB_REF" == refs/tags/* ]] && readme_ref="$GITHUB_REF_NAME"
+          bash .github/provimux/archive-readmes.sh "$archive_dir" "$GITHUB_REPOSITORY" "$readme_ref"
           tar -C "$archive_dir" -czf "dist/$archive_name" provimux LICENSE README.md README_PROVIMUX.md config.example.yaml
       - uses: actions/upload-artifact@v4
         with:
