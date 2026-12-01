@@ -337,6 +337,7 @@ func (s *Server) Start() error {
 	}
 
 	cfg := s.getConfig()
+	provimuxLogListenerScope(cfg) // Provimux
 	useTLS := cfg != nil && cfg.TLS.Enable
 	if useTLS {
 		certPath := strings.TrimSpace(cfg.TLS.Cert)
