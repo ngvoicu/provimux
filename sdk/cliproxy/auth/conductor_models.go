@@ -532,6 +532,12 @@ func (m *Manager) preparedExecutionModelsWithAliasForRequest(ctx context.Context
 }
 
 func (m *Manager) executionModelCandidatesWithAlias(auth *Auth, routeModel string) ([]string, bool, OAuthModelAliasResult, *apiKeyModelRoutingSnapshot) {
+	return m.executionModelCandidatesWithAliasAt(auth, routeModel, true)
+}
+
+// executionModelCandidatesWithAliasAt is executionModelCandidatesWithAlias; with advance false (Provimux: a read of the
+// model list) a pool is given in its stored order and its rotation counter is not moved.
+func (m *Manager) executionModelCandidatesWithAliasAt(auth *Auth, routeModel string, advance bool) ([]string, bool, OAuthModelAliasResult, *apiKeyModelRoutingSnapshot) {
 	routing := m.loadAPIKeyModelRouting()
 	if result, published := m.publishedModelExecutionAliasResult(auth, routeModel); published {
 		if result.UpstreamModel == "" {
@@ -557,7 +563,10 @@ func (m *Manager) executionModelCandidatesWithAlias(auth *Auth, routeModel strin
 			if len(pool) == 1 {
 				candidates = pool
 			} else {
-				offset := m.nextModelPoolOffset(auth, openAICompatModelPoolKey(auth, upstreamModel), len(pool))
+				offset := 0
+				if advance {
+					offset = m.nextModelPoolOffset(auth, openAICompatModelPoolKey(auth, upstreamModel), len(pool))
+				}
 				candidates = rotateStrings(pool, offset)
 			}
 		} else {

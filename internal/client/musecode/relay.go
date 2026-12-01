@@ -61,6 +61,7 @@ type Handler struct {
 	cfg              *config.Config
 	homeModelsLoader HomeModelsLoader
 	modelListWriter  ModelListWriter
+	provimuxValues   ProvimuxValuesLoader // Provimux: the values of the entries a model's routes name
 }
 
 // NewHandler constructs a Muse Code endpoint relay handler.

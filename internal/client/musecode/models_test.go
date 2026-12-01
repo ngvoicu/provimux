@@ -11,6 +11,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -586,7 +587,8 @@ func TestHandleModelsLocalRegistryMultiProviderAndMethodValidation(t *testing.T)
 		t.Fatalf("expected both Meta and shared multi-provider model; got %s", rec.Body.String())
 	}
 	shared := entries["shared-local-model"].Get("metadata.muse-code")
-	if shared.Get("attachment").Bool() || shared.Get("reasoning").Bool() || shared.Get("limit.context").Int() != 128000 {
+	// Provimux: no entry is named for the model, so the catalog tells no limit (prices-and-cache.md 4.0).
+	if shared.Get("attachment").Bool() || shared.Get("reasoning").Bool() || shared.Get("limit.context").Int() != 0 {
 		t.Fatalf("multi-provider local model did not merge conservatively: %s", shared.Raw)
 	}
 
@@ -642,8 +644,9 @@ func TestHandleModelsHomeModeHookAndFallback(t *testing.T) {
 	if !entries["claude-opus-4-6"].Exists() {
 		t.Fatalf("missing claude-opus-4-6 in Home hook response: %s", recOK.Body.String())
 	}
-	if !entries["claude-opus-4-6"].Get("metadata.muse-code.reasoning").Bool() {
-		t.Fatalf("expected claude-opus-4-6 enriched with static reasoning metadata")
+	// Provimux: no entry is named, so the static catalog's reasoning is not told (prices-and-cache.md 4.0).
+	if entries["claude-opus-4-6"].Get("metadata.muse-code.reasoning").Bool() {
+		t.Fatalf("claude-opus-4-6 tells the static catalog's reasoning: %s", entries["claude-opus-4-6"].Raw)
 	}
 }
 
@@ -678,5 +681,27 @@ func TestBuildModelsResponseInfersCopilotAndDevinOwnership(t *testing.T) {
 		if got := entries[tc.id].Get("owned_by").String(); got != tc.wantOwnedBy {
 			t.Fatalf("%s owned_by = %q, want %q", tc.id, got, tc.wantOwnedBy)
 		}
+	}
+}
+
+// Provimux: what the Muse Code catalog tells of a model is its named entries' values; the registry's and the static
+// catalog's are not told, and with an entry's values the catalog carries them.
+func TestProvimuxMuseCodeCatalogTellsTheEntrysValues(t *testing.T) {
+	window, output := 400000, 64000
+	inputs := []ModelInput{{ID: "claude-opus-4-6", OwnedBy: "anthropic", Type: "claude", ContextLength: 999,
+		Routes: []ModelRoute{{Provider: "claude", ContextLength: 999, MaxCompletionTokens: 9,
+			Thinking: &registry.ThinkingSupport{Levels: []string{"high"}}, SupportedInputModalities: []string{"text", "image"}}}}}
+	provimuxApplyValues(inputs, func(string) modellists.ModelValues {
+		return modellists.ModelValues{Window: &window, MaxOutput: &output, Levels: []string{"low", "medium"}, LevelsKnown: true,
+			InputKinds: []string{"text"}, InputKindsKnown: true}
+	})
+	entry := BuildModelsResponse(inputs).Data[0].Metadata.MuseCode
+	if entry.Limit == nil || entry.Limit.Context != 400000 || entry.Limit.Output != 64000 || entry.Attachment || !entry.Reasoning {
+		t.Fatalf("named values: %+v", entry)
+	}
+	unknown := []ModelInput{{ID: "claude-opus-4-6", OwnedBy: "anthropic", Type: "claude"}}
+	provimuxApplyValues(unknown, nil)
+	if entry = BuildModelsResponse(unknown).Data[0].Metadata.MuseCode; entry.Limit != nil || entry.Reasoning || entry.Attachment {
+		t.Fatalf("unknown values told: %+v", entry)
 	}
 }
