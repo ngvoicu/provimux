@@ -1,6 +1,7 @@
 package musecode
 
 import (
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"net/http"
 	"sort"
 	"strings"
@@ -39,6 +40,9 @@ type ModelRoute struct {
 	ExplicitInputModalities   bool
 	SupportedOutputModalities []string
 	HasOutputModalities       bool
+	// ProvimuxValuesOnly: the limits, levels and kinds of input above are the named entries' (prices-and-cache.md
+	// 4.0), so the static catalog fills none of them.
+	ProvimuxValuesOnly bool
 }
 
 // ModelInput represents a normalized available model entry used to construct
@@ -63,6 +67,8 @@ type ModelInput struct {
 	SupportedOutputModalities []string
 	HasOutputModalities       bool
 	Routes                    []ModelRoute
+	// ProvimuxValuesOnly: as ModelRoute's.
+	ProvimuxValuesOnly bool
 }
 
 // Response represents the /muse-code/models response envelope.
@@ -184,6 +190,7 @@ func (h *Handler) HandleModels(c *gin.Context) {
 	var homeEnabled bool
 	var homeLoader HomeModelsLoader
 	var listWriter ModelListWriter
+	var valuesLoader ProvimuxValuesLoader
 
 	if h != nil {
 		h.mu.RLock()
@@ -191,6 +198,7 @@ func (h *Handler) HandleModels(c *gin.Context) {
 		authManager := h.authManager
 		homeLoader = h.homeModelsLoader
 		listWriter = h.modelListWriter
+		valuesLoader = h.provimuxValues
 		h.mu.RUnlock()
 		homeEnabled = (authManager != nil && authManager.HomeEnabled()) || (cfg != nil && cfg.Home.Enabled)
 	}
@@ -210,6 +218,12 @@ func (h *Handler) HandleModels(c *gin.Context) {
 		inputs = ModelInputsFromGlobalRegistry(registry.GetGlobalRegistry())
 	}
 
+	// Provimux: what the catalog tells of a model is its entries' values (prices-and-cache.md 4.0).
+	var values func(string) modellists.ModelValues
+	if valuesLoader != nil {
+		values = valuesLoader(c)
+	}
+	provimuxApplyValues(inputs, values)
 	payload := BuildModelsResponse(inputs)
 	body, errMarshal := MarshalCompact(payload)
 	if errMarshal != nil {
@@ -566,6 +580,7 @@ func buildModelEntry(input ModelInput, availableIDs map[string]struct{}) ModelEn
 				ExplicitInputModalities:   input.ExplicitInputModalities,
 				SupportedOutputModalities: input.SupportedOutputModalities,
 				HasOutputModalities:       input.HasOutputModalities,
+				ProvimuxValuesOnly:        input.ProvimuxValuesOnly,
 			},
 		}
 	}
@@ -804,7 +819,7 @@ func resolveSingleRoute(modelID string, route ModelRoute) resolvedRoute {
 		inputModalities = normalizeModalities(route.SupportedInputModalities)
 	case len(route.SupportedInputModalities) > 0:
 		inputModalities = normalizeModalities(route.SupportedInputModalities)
-	case staticInfo != nil && len(staticInfo.SupportedInputModalities) > 0:
+	case staticInfo != nil && len(staticInfo.SupportedInputModalities) > 0 && !route.ProvimuxValuesOnly:
 		inputModalities = normalizeModalities(staticInfo.SupportedInputModalities)
 	}
 	if len(inputModalities) == 0 {
@@ -837,7 +852,7 @@ func resolveSingleRoute(modelID string, route ModelRoute) resolvedRoute {
 		route.ContextLength,
 		route.InputTokenLimit,
 	)
-	if contextLimit <= 0 && staticInfo != nil {
+	if contextLimit <= 0 && staticInfo != nil && !route.ProvimuxValuesOnly {
 		contextLimit = firstPositive(
 			staticInfo.MaxContextLength,
 			staticInfo.ContextLength,
@@ -848,7 +863,7 @@ func resolveSingleRoute(modelID string, route ModelRoute) resolvedRoute {
 		route.MaxCompletionTokens,
 		route.OutputTokenLimit,
 	)
-	if outputLimit <= 0 && staticInfo != nil {
+	if outputLimit <= 0 && staticInfo != nil && !route.ProvimuxValuesOnly {
 		outputLimit = firstPositive(
 			staticInfo.MaxCompletionTokens,
 			staticInfo.OutputTokenLimit,
@@ -856,7 +871,7 @@ func resolveSingleRoute(modelID string, route ModelRoute) resolvedRoute {
 	}
 
 	thinkingSupport := route.Thinking
-	if !route.ExplicitThinking && thinkingSupport == nil && staticInfo != nil {
+	if !route.ExplicitThinking && thinkingSupport == nil && staticInfo != nil && !route.ProvimuxValuesOnly {
 		thinkingSupport = staticInfo.Thinking
 	}
 

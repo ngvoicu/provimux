@@ -1,6 +1,7 @@
 package openai
 
 import (
+	codexmodels "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/models"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -61,24 +62,15 @@ func (h *OpenAIAPIHandler) provimuxEntriesAccounts(c *gin.Context, entries bool,
 	return accounts
 }
 
-// provimuxCodexLimits writes, on each model of a Codex client catalog, the window and the output limit of the entries
-// its routes name: context_window and max_context_window null where unknown (Codex then uses its own default), and
-// max_tokens left out where unknown. The template's and the registry's numbers are not told as the model's. The
-// reasoning levels and kinds of input stay the catalog's: they decide what Codex sends, which the gateway shapes.
-func provimuxCodexLimits(response map[string]any, values func(string) modellists.ModelValues) {
+// provimuxCodexLimits writes, on each model of a Codex client catalog, the window, output limit, reasoning levels and
+// kinds of input of the entries its routes name (codexmodels.ProvimuxApplyPublished), never the template's or the
+// registry's.
+func provimuxCodexLimits(response map[string]any, values func(string) modellists.ModelValues, clientVersion string) {
 	models, _ := response["models"].([]map[string]any)
 	for _, entry := range models {
 		slug, _ := entry["slug"].(string)
 		v := values(slug)
-		if v.Window != nil {
-			entry["context_window"], entry["max_context_window"] = *v.Window, *v.Window
-		} else {
-			entry["context_window"], entry["max_context_window"] = nil, nil
-		}
-		if v.MaxOutput != nil {
-			entry["max_tokens"] = *v.MaxOutput
-		} else {
-			delete(entry, "max_tokens")
-		}
+		codexmodels.ProvimuxApplyPublished(entry, codexmodels.ProvimuxPublishedLimits{Window: v.Window, MaxOutput: v.MaxOutput,
+			Levels: v.Levels, LevelsKnown: v.LevelsKnown, InputKinds: v.InputKinds, InputKindsKnown: v.InputKindsKnown}, clientVersion)
 	}
 }
