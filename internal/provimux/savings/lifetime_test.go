@@ -80,3 +80,48 @@ func TestUnpricedReasons(t *testing.T) {
 		t.Fatalf("reasons without a dataset %v", got)
 	}
 }
+
+// A write the usage reports at 5 minutes is priced only at the entry's 5-minute rate (keyed by 300 seconds, or by no
+// lifetime): the review's summary publishes only a 1-hour write rate, so one million 5-minute write tokens leave the row
+// unpriced, never valued at the hour's rate. Writes of no reported lifetime still take the default rate (here the
+// shortest lifetime's, R5), and 1-hour writes the hour's.
+func TestAFiveMinuteWriteNeedsItsOwnRate(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "anthropic-only-1h-write.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ref = "anthropic/claude-fable-5-2"
+	modellists.SetFiguresHeld(func() *modellists.FiguresDocument {
+		return &modellists.FiguresDocument{Summaries: map[string]json.RawMessage{ref: raw}}
+	})
+	t.Cleanup(func() { modellists.SetFiguresHeld(nil) })
+	// date-safe: a fixed instant the summary's price is read at; nothing compares it with today.
+	at := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
+	_, p, ok := (&priceBook{at: at, priceOf: modellists.PriceOf}).resolvePrice(ref)
+	if !ok || p.Cw1h == nil || *p.Cw1h != 16 || p.Cw5m != nil {
+		t.Fatalf("fixture: the entry publishes a 1-hour write rate of 16 and no 5-minute one: %+v", p)
+	}
+	write := func(usage string) counters {
+		t.Helper()
+		return sampleOf(t.Context(), coreusage.Record{Provider: "claude", Detail: helps.ParseClaudeUsage([]byte(usage))}, time.UTC, at).n
+	}
+	fiveMinutes := write(`{"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":1000000,"cache_creation":{"ephemeral_5m_input_tokens":1000000}}}`)
+	if fiveMinutes.Cw5 != 1_000_000 {
+		t.Fatalf("fixture: the usage reports 5-minute writes: %+v", fiveMinutes)
+	}
+	if cost, _, priced := amounts(fiveMinutes, p); priced {
+		t.Fatalf("1M 5-minute write tokens priced at %v with no 5-minute rate", cost)
+	}
+	if cost, _, priced := amounts(write(`{"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":1000000,"cache_creation":{"ephemeral_1h_input_tokens":1000000}}}`), p); !priced || !near(cost, 16) {
+		t.Fatalf("1M 1-hour write tokens: priced %v, cost %v, want 16", priced, cost)
+	}
+	if cost, _, priced := amounts(write(`{"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":1000000}}`), p); !priced || !near(cost, 16) {
+		t.Fatalf("1M write tokens of no reported lifetime: priced %v, cost %v, want the default 16", priced, cost)
+	}
+	withFive := p
+	five := 10.0
+	withFive.Cw5m = &five
+	if cost, _, priced := amounts(fiveMinutes, withFive); !priced || !near(cost, 10) {
+		t.Fatalf("with a 5-minute rate of 10: priced %v, cost %v", priced, cost)
+	}
+}
