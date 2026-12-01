@@ -1,12 +1,14 @@
 package config
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/owneronly"
 	"github.com/sirupsen/logrus"
 	logtest "github.com/sirupsen/logrus/hooks/test"
 )
@@ -95,5 +97,34 @@ func TestProvimuxOwnerOnlyConfigOnSave(t *testing.T) {
 	}
 	if got := modeOf(t, created); got != 0o600 {
 		t.Fatalf("a created config: mode %04o, want 0600", got)
+	}
+}
+
+// Provimux: a config whose mode cannot be changed (owned by another user) is not passed over in silence: an error
+// names the file, says it stays readable by others, and gives the command its owner runs.
+func TestProvimuxOwnerOnlyConfigRefusedChangeLogsError(t *testing.T) {
+	skipOwnerOnlyOnWindows(t)
+	hook := logtest.NewGlobal()
+	defer hook.Reset()
+	path := filepath.Join(t.TempDir(), "provimux.conf")
+	if err := os.WriteFile(path, []byte("config-version: 8\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defer owneronly.SetChmodErrorForTests(&fs.PathError{Op: "chmod", Path: path, Err: fs.ErrPermission})()
+	ProvimuxOwnerOnlyConfigFile(path)
+	entry := hook.LastEntry()
+	if entry == nil || entry.Level != logrus.ErrorLevel {
+		t.Fatalf("log %+v, want an error", entry)
+	}
+	for _, want := range []string{path, "readable by other users (mode 0644)", "could not be made", "chmod 600"} {
+		if !strings.Contains(entry.Message, want) {
+			t.Fatalf("error %q does not say %q", entry.Message, want)
+		}
+	}
+	if got := modeOf(t, path); got != 0o644 {
+		t.Fatalf("mode %04o", got)
 	}
 }
