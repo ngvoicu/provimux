@@ -138,6 +138,8 @@ func (s *Service) Run(ctx context.Context) error {
 
 	// Provimux: put back the session-affinity bindings of the last run, before anything is served.
 	s.provimuxAffinityStart(ctx)
+	// Provimux: Savings reads the entry each answer named, to price its row by it.
+	provimuxSavingsEntries(s.coreManager)
 
 	// handlers no longer depend on legacy clients; pass nil slice initially
 	s.server = api.NewServer(cfg, s.coreManager, s.accessManager, s.configPath, s.serverOptions...)
