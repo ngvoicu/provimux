@@ -1,6 +1,6 @@
 package savings
 
-// Regressions of the critical review of Savings (T-112), one test per backend finding (T-116).
+// Regressions of the first critical review of Savings, one test per backend finding.
 
 import (
 	"context"
