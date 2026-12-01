@@ -183,8 +183,9 @@ and sign in with your management key.
 
 **The config is yours alone.** It holds your provider keys, your client keys and the management key. Homebrew
 creates it readable by its owner only (mode 0600), and Provimux keeps it so: at every start and every save it sets
-the file back to 0600, with a line in the log when it changed it, and it keeps the auth folder at 0700 and the files
-in it at 0600. A config from an earlier install was readable by every user of the machine (0644) until Provimux next
+the file back to 0600, with a line in the log when it changed it (and an error that says how to fix it when it
+cannot), creates a new auth folder at 0700, and sets the login and state files it writes there to 0600; other files
+in that folder keep their modes. A config from an earlier install was readable by every user of the machine (0644) until Provimux next
 starts. Check and fix yours now with one command; the line it prints starts with `-rw-------`:
 
 ```bash
@@ -254,17 +255,18 @@ repository includes the Provimux options.
 
 ### Restarts and upgrades
 
-To upgrade a Homebrew install, then see which version runs:
+To upgrade a Homebrew install, then check that the service answers:
 
 ```bash
 brew update
 brew upgrade ngvoicu/tap/provimux
 brew services restart provimux
-grep 'Provimux Version' "$(brew --prefix)/var/log/provimux.log" | tail -n 1
+curl -fsS http://127.0.0.1:8317/v1/models -H "Authorization: Bearer <your client key>"
 ```
 
-`brew upgrade` installs the new version and leaves the running service on the old one; `brew services restart`
-switches. That restart drains: the old process takes no new connections, lets the answers in flight finish (up to 25
+The last command prints the model list (JSON) only when the new process is up and accepts your key; an error means
+it is not (the service log, `$(brew --prefix)/var/log/provimux.log`, says why). `brew upgrade` installs the new
+version and leaves the running service on the old one; `brew services restart` switches. That restart drains: the old process takes no new connections, lets the answers in flight finish (up to 25
 seconds, below), then exits, and the new version starts; a client that retries reaches it. Your config, logins and
 history stay as they are.
 
@@ -307,15 +309,22 @@ That removes the program. What it made stays, so that a reinstall finds it:
 | The service log | `$(brew --prefix)/var/log/provimux.log` |
 | Logins (one credential file each), Savings history and the rest of the state (`kv.db`, `kv.db.affinity`, `kv.db.affinity-key`, `provimux-answered.v1`), and a `logs/` folder when there are request or error logs | the auth folder, `oauth.auth-dir` in the config: `~/.cli-proxy-api` |
 
-To delete them too (each `rm` asks before it removes):
+To delete what is Provimux's alone (`rm -i` asks before it removes each file):
 
 ```bash
 rm -i "$(brew --prefix)/etc/provimux.conf" "$(brew --prefix)/var/log/provimux.log"
-rm -ri "$(brew --prefix)/etc/static" "$(brew --prefix)/etc/model-lists"
 ```
 
-Delete the auth folder (`rm -ri ~/.cli-proxy-api`) only when nothing else uses it (next section); otherwise delete only
-the login files you made through Provimux.
+The folders `etc/static/` and `etc/model-lists/` belong to whatever config sits in `$(brew --prefix)/etc`: another
+gateway with its config there, such as CLIProxyAPI's own formula (`cliproxyapi.conf`), uses the same `static/`. Look
+first, and delete them by hand only when no other gateway's config is there:
+
+```bash
+ls "$(brew --prefix)/etc"/*.conf "$(brew --prefix)/etc/static" "$(brew --prefix)/etc/model-lists"
+```
+
+Delete the auth folder only when nothing else uses it (next section); otherwise delete only the login files you made
+through Provimux.
 
 ### The auth folder, if you also run CLIProxyAPI
 
@@ -372,8 +381,9 @@ machine itself.
   ```
 
 - **No client keys, on your own machine only.** `access.allow-unauthenticated: true` answers requests without a
-  client key. Provimux accepts it only with a loopback `server.host` (`127.0.0.1`, `::1` or `localhost`); with any
-  other host, the default included, it refuses to start and says why.
+  client key. Provimux checks it at start against the address it really binds: only a loopback one (`127.0.0.1`,
+  `::1` or `localhost`); on any other, the default included, it refuses to start and says why. A reload that changes
+  the setting is logged as needing a restart and changes nothing until then.
 
   ```yaml
   server:
@@ -382,6 +392,8 @@ machine itself.
     allow-unauthenticated: true
   ```
 
+- **Home mode.** A Home node answers requests without a client key, so it starts on a listener other machines can
+  reach only with `home.allow-lan: true` (`-home-allow-lan` with `-home-jwt`); on loopback nothing changes.
 - **The console from other machines.** Until `management.allow-remote: true`, the management API and the console
   answer only requests from the server itself. Every request, local or remote, needs the management key,
   `management.secret-key` (hashed on startup; while it is empty the management API is off), and five wrong keys from
