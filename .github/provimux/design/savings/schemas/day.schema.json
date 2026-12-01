@@ -53,7 +53,8 @@
         "cw": { "type": "number", "minimum": 0, "description": "Cache write. Absent when the source publishes none." },
         "cw1h": { "type": "number", "minimum": 0, "description": "1 hour cache write. Absent when the source publishes none." },
         "cw30m": { "type": "number", "minimum": 0, "description": "30 minute cache write (OpenAI). Absent when the entry publishes none." },
-        "cw12h": { "type": "number", "minimum": 0, "description": "12 hour cache write (OpenAI). Absent when the entry publishes none." }
+        "cw12h": { "type": "number", "minimum": 0, "description": "12 hour cache write (OpenAI). Absent when the entry publishes none." },
+        "cw5m": { "type": "number", "minimum": 0, "description": "5 minute cache write (the rate keyed by 300 seconds, or by no lifetime). Absent when the entry publishes none: 5 minute writes are then unpriced." }
       }
     },
     "row": {
