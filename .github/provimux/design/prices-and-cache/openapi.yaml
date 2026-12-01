@@ -351,25 +351,36 @@ components:
             - type: "null"
           description: |
             Contract 2 (`include=entries`), present wherever `account` is. The entry the gateway
-            expects for this model on this account where its routing leaves no doubt: the gateway
-            names entries, no payload rule can write the model, the name resolves to one upstream
-            model, the host is fixed, and the executor sends that model to that host as it is (the
-            Claude, Codex, Gemini key, xAI key and OpenAI-compatible executors; not a Codex login
-            with the second sign-in). Null everywhere else: Antigravity, Devin, Vertex, Copilot,
-            Meta, Kimi, AI Studio, and any doubt. An answer still names its own entry; it is what
-            counts once there is one.
+            expects for this model on this account where its routing leaves no doubt. It never names
+            an entry other than the one the answer then names, and is null wherever the answer may
+            name none. Stated only where: the gateway names entries; no payload rule can reach the
+            body's `model` (wildcard paths included); the account's configured headers set no Host
+            and no credential header; the account sends over HTTP, not an upstream WebSocket; the
+            name resolves to one upstream model (no pool); the request names a model (not speech, not
+            audio output, not an image model); the host is fixed; and the executor sends that model
+            to that host as it is (the Claude, Codex, Gemini key, xAI key and OpenAI-compatible
+            executors; not a Codex login with the second sign-in). Null everywhere else: Antigravity,
+            Devin, Vertex, Copilot, Meta, Kimi, AI Studio, and any doubt. Reading the list moves no
+            routing. An answer still names its own entry; it is what counts once there is one.
+            ../prices-and-cache.md 5.2 has the whole rule.
         adds:
           type: object
           additionalProperties:
             type: string
           description: |
             Contract 2 (`include=entries`), present wherever `account` is. What the gateway adds to
-            a request on this account that selects a value providers.dev publishes, by the `id` of
-            the entry's request control: today `{"cache.retention": "1h"}` on a Claude login, on a
-            login's token configured as a Claude key, and on a Claude key with Claude Code's
-            fingerprint profile (a breakpoint the client sent without a ttl gets the 1-hour cache,
-            when the gateway places the breakpoints and the request is no subagent's or probe's).
-            Empty where it adds nothing.
+            an ordinary conversation turn on this account that selects a value providers.dev
+            publishes, by the `id` of the entry's request control; `{}` where it adds nothing. Today
+            `{"cache.retention": "1h"}` where the request takes Claude Code's fingerprint (a Claude
+            login's token, as a login or configured as a key, or a key with Claude Code's
+            fingerprint profile): each breakpoint without a ttl gets the 1-hour cache, streamed or
+            not. Not added to a probe (max_tokens 1, no tools, one user message `quota`, `test`, `.`,
+            `probe`, or `Hi` with a cache_control), a title helper, a subagent without the 1-hour
+            opt-in (a 1h ttl in its body or the extended-cache-ttl beta), or explicit prompt-cache
+            mode: a client can tell each from its own request. It cannot tell two: a client the
+            gateway confirms as Claude Code itself gets nothing added, and with cloaking off for the
+            account a request carrying its own breakpoints gets nothing added. A ttl the client wrote
+            stays the client's. ../prices-and-cache.md 5.2 lists the signals.
     Answered:
       type: object
       required: [entry, "on"]
