@@ -35,7 +35,8 @@ func (m *Manager) ProvimuxSoleUpstream(auth *Auth, routeModel string) (model, ki
 	if kind = hooks.kind(exec); kind == "" {
 		return "", "", false
 	}
-	candidates, pooled, alias, _ := m.executionModelCandidatesWithAlias(auth, routeModel)
+	// A read of the list: the pool's rotation is not moved.
+	candidates, pooled, alias, _ := m.executionModelCandidatesWithAliasAt(auth, routeModel, false)
 	if pooled || len(candidates) != 1 || alias.ForceMapping || strings.TrimSpace(candidates[0]) == "" {
 		return "", "", false
 	}
