@@ -183,11 +183,18 @@ management:
 
 # Client authentication for the proxy API. These are not upstream provider keys.
 access:
-  # API keys for authentication
-  api-keys:
-    - "your-api-key-1"
-    - "your-api-key-2"
-    - "your-api-key-3"
+  # Provimux: answer requests without a client key. Allowed only when server.host is a
+  # loopback address (127.0.0.1, ::1, localhost); with any other host the gateway refuses
+  # to start. Default: false.
+  # allow-unauthenticated: false
+
+  # Client keys, one per person: their tools send it as "Authorization: Bearer <key>".
+  # While this list is empty, every request to the API is refused (401). Add at least one
+  # key of your own before the first request (openssl rand -hex 24 makes one), in this form:
+  #   api-keys:
+  #     - "a-long-random-key-of-your-own"
+  # Removing a key shuts out only that person; removing the last one shuts out everyone.
+  api-keys: []
 
 # Optional credential concurrency and observation contracts.
 
