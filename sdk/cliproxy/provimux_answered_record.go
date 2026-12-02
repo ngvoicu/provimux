@@ -60,14 +60,12 @@ type provimuxAnsweredRow struct {
 	credential, marker, name string
 }
 
-// provimuxAnsweredItem is one outcome: the entry ("" = none), the entry contract 1 names for the same answers (as
-// pmx.3 did; it differs only for a Devin request id whose catalog model and listing row differ), the time of the last
-// answer that had it, and the sequence of that answer's note (the order of the list).
+// provimuxAnsweredItem is one outcome: the entry ("" = none), the time of the last answer that had it, and the
+// sequence of that answer's note (the order of the list).
 type provimuxAnsweredItem struct {
-	entry     string
-	contract1 string
-	at        time.Time
-	seq       uint64
+	entry string
+	at    time.Time
+	seq   uint64
 }
 
 // provimuxAnsweredBook is the record: memory, and the folder its file is kept in.
@@ -99,7 +97,7 @@ func init() {
 		return provimuxAnswered.read(client, all, coreauth.ProvimuxCredentialRef(authID), marker, name)
 	})
 	logging.SetProvimuxAnsweredWritten(func(statement logging.AuthStatement) {
-		provimuxAnswered.noteEntries(statement.Provimux.Client, coreauth.ProvimuxCredentialRef(statement.Provimux.Credential), statement.Provimux.Account, statement.Provimux.Name, statement.Provimux.Entry, statement.Provimux.Contract1Entry)
+		provimuxAnswered.note(statement.Provimux.Client, coreauth.ProvimuxCredentialRef(statement.Provimux.Credential), statement.Provimux.Account, statement.Provimux.Name, statement.Provimux.Entry)
 	})
 }
 
@@ -122,11 +120,6 @@ func provimuxAnsweredName(authID, called string) string {
 // note records one written answer's outcome for its client, in memory, and wakes the writer when what the lists
 // show changed.
 func (b *provimuxAnsweredBook) note(client, credential, marker, name, entry string) {
-	b.noteEntries(client, credential, marker, name, entry, entry)
-}
-
-// noteEntries is note with contract 1's entry of the same answer, where it may differ.
-func (b *provimuxAnsweredBook) noteEntries(client, credential, marker, name, entry, contract1 string) {
 	if credential == "" || marker == "" || name == "" {
 		return
 	}
@@ -143,7 +136,7 @@ func (b *provimuxAnsweredBook) noteEntries(client, credential, marker, name, ent
 		clients = map[string][]provimuxAnsweredItem{}
 		b.rows[row] = clients
 	}
-	items, changed := provimuxAnsweredAdd(clients[client], provimuxAnsweredItem{entry: entry, contract1: contract1, at: now, seq: b.seq}, now)
+	items, changed := provimuxAnsweredAdd(clients[client], provimuxAnsweredItem{entry: entry, at: now, seq: b.seq}, now)
 	clients[client] = items
 	b.dirty = true
 	b.mu.Unlock()
@@ -169,7 +162,7 @@ func provimuxAnsweredAdd(items []provimuxAnsweredItem, item provimuxAnsweredItem
 	found := false
 	out = make([]provimuxAnsweredItem, 0, provimuxAnsweredMaxItems+1)
 	for _, old := range items {
-		if old.entry == item.entry && old.contract1 == item.contract1 {
+		if old.entry == item.entry {
 			// The item takes the newest note's time as it is: the day and time shown are the last answer's by
 			// sequence, also when the clock was set back between the two.
 			found = true
@@ -206,9 +199,8 @@ func (b *provimuxAnsweredBook) read(client string, all bool, credential, marker,
 		latest := map[string]provimuxAnsweredItem{}
 		for _, list := range clients {
 			for _, item := range list {
-				key := item.entry + "\x00" + item.contract1
-				if have, ok := latest[key]; !ok || item.seq > have.seq {
-					latest[key] = item
+				if have, ok := latest[item.entry]; !ok || item.seq > have.seq {
+					latest[item.entry] = item
 				}
 			}
 		}
@@ -223,7 +215,7 @@ func (b *provimuxAnsweredBook) read(client string, all bool, credential, marker,
 	out := make([]coreauth.ProvimuxAnsweredItem, 0, len(items))
 	for _, item := range items {
 		if now.Sub(item.at) <= provimuxAnsweredKept && len(out) < provimuxAnsweredMaxItems {
-			out = append(out, coreauth.ProvimuxAnsweredItem{Entry: item.entry, Contract1Entry: item.contract1, At: item.at})
+			out = append(out, coreauth.ProvimuxAnsweredItem{Entry: item.entry, At: item.at})
 		}
 	}
 	return out
@@ -297,12 +289,9 @@ type provimuxAnsweredStoredRow struct {
 }
 
 type provimuxAnsweredStoredItem struct {
-	Entry *string `json:"entry"`
-	// Contract1: contract 1's entry where it differs from entry ("" = none); left out where it is the same, as in
-	// every file before it (pmx.3's), so an older build reads the file as it did.
-	Contract1 *string   `json:"contract1,omitempty"`
-	At        time.Time `json:"at"`
-	Seq       uint64    `json:"seq"`
+	Entry *string   `json:"entry"`
+	At    time.Time `json:"at"`
+	Seq   uint64    `json:"seq"`
 }
 
 // writeLocked writes the whole record to its file, atomically, when memory changed since the last write. Items past
@@ -327,10 +316,6 @@ func (b *provimuxAnsweredBook) writeLocked() {
 				if item.entry != "" {
 					entry := item.entry
 					kept.Entry = &entry
-				}
-				if item.contract1 != item.entry {
-					contract1 := item.contract1
-					kept.Contract1 = &contract1
 				}
 				out.Items = append(out.Items, kept)
 			}
@@ -377,6 +362,7 @@ func provimuxAnsweredLoad(place string, now time.Time) (map[provimuxAnsweredRow]
 	for _, kept := range stored.Rows {
 		row := provimuxAnsweredRow{credential: kept.Credential, marker: kept.Marker, name: kept.Name}
 		var items []provimuxAnsweredItem
+		newest := map[string]int{} // an entry once, at its newest item (a file of pmx.4's predecessors may hold it twice)
 		for _, item := range kept.Items {
 			seq = max(seq, item.Seq)
 			if now.Sub(item.At) > provimuxAnsweredKept {
@@ -386,11 +372,14 @@ func provimuxAnsweredLoad(place string, now time.Time) (map[provimuxAnsweredRow]
 			if item.Entry != nil {
 				entry = *item.Entry
 			}
-			contract1 := entry
-			if item.Contract1 != nil {
-				contract1 = *item.Contract1
+			if at, ok := newest[entry]; ok {
+				if item.Seq > items[at].seq {
+					items[at] = provimuxAnsweredItem{entry: entry, at: item.At.UTC(), seq: item.Seq}
+				}
+				continue
 			}
-			items = append(items, provimuxAnsweredItem{entry: entry, contract1: contract1, at: item.At.UTC(), seq: item.Seq})
+			newest[entry] = len(items)
+			items = append(items, provimuxAnsweredItem{entry: entry, at: item.At.UTC(), seq: item.Seq})
 		}
 		if len(items) == 0 || row.credential == "" || row.marker == "" || row.name == "" {
 			continue

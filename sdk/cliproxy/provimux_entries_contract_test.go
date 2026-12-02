@@ -159,7 +159,7 @@ func TestProvimuxAddsOnTheWire(t *testing.T) {
 }
 
 // GET /v1/models?include=entries: contract 2. Every row with a marker has expected and adds; the answer says contract
-// 2 and carries no figures and no value; include=accounts is unchanged.
+// 2 and carries no figures and no value; include=accounts is the plain account list, and include=figures is ignored.
 func TestProvimuxEntriesInclude(t *testing.T) {
 	h := newSentHarness(t, sentMatrixConfig)
 	logins := sentLogins(t, h)
@@ -227,9 +227,15 @@ func TestProvimuxEntriesInclude(t *testing.T) {
 	if row := rows["swe-2-1 "+logins["devin"].ProvimuxAccountMarker()]; row == nil || row["expected"] != nil {
 		t.Fatalf("the Devin login's row: %v", row)
 	}
-	if accounts := get("/v1/models?include=accounts"); strings.Contains(string(accounts), `"expected"`) || strings.Contains(string(accounts), `"adds"`) ||
-		strings.Contains(string(accounts), `"contract"`) {
-		t.Fatalf("include=accounts changed: %s", accounts)
+	// include=accounts is the owner patches' plain account list: provider, kind, priority and host, nothing of contract 2.
+	accounts := get("/v1/models?include=accounts")
+	for _, key := range []string{`"account"`, `"answered"`, `"expected"`, `"adds"`, `"contract"`, `"figures"`} {
+		if strings.Contains(string(accounts), key) {
+			t.Fatalf("include=accounts carries %s: %s", key, accounts)
+		}
+	}
+	if plain := get("/v1/models?include=figures"); strings.Contains(string(plain), `"accounts"`) || strings.Contains(string(plain), `"figures"`) {
+		t.Fatalf("include=figures is no longer served, and is ignored as an unknown value: %s", plain)
 	}
 	for _, query := range []string{"include=ENTRIES", "include=accounts,entries", "include=entries&include=accounts"} {
 		if other := get("/v1/models?" + query); string(other) != string(body) {
@@ -519,11 +525,10 @@ func TestProvimuxLearnedModelShapesWhatIsSent(t *testing.T) {
 	}
 }
 
-// A Devin answer's identity, by contract: contract 2 (X-Provimux-Entry, include=entries's answered) follows the row of
-// providers.dev's Devin listing (R3) and never Devin's catalog; contract 1 (include=accounts) names it as pmx.3 did,
-// the catalog's model first. The review's two contract-2 fixtures: a listing row whose variant is the id sent and that
-// names no entry gives none; one that names another entry gives that one. With no listing held, contract 2 gives none.
-// Contract 1 gives devin/swe-2-1 in all three.
+// A Devin answer's identity: X-Provimux-Entry and include=entries's answered follow the row of providers.dev's Devin
+// listing (R3) and never Devin's catalog. The review's two fixtures: a listing row whose variant is the id sent and that
+// names no entry gives none; one that names another entry gives that one. With no listing held, none. The plain
+// account list (include=accounts) names nothing.
 func TestProvimuxDevinEntryByContract(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -602,10 +607,10 @@ func TestProvimuxDevinEntryByContract(t *testing.T) {
 				want2 = c.want
 			}
 			if got := entryOf(answered("entries")); got != want2 {
-				t.Fatalf("contract 2's answered names %v, want %v", got, want2)
+				t.Fatalf("answered names %v, want %v", got, want2)
 			}
-			if got := entryOf(answered("accounts")); got != "devin/swe-2-1" {
-				t.Fatalf("contract 1's answered names %v, want devin/swe-2-1", got)
+			if got := answered("accounts"); got != nil {
+				t.Fatalf("include=accounts, the plain account list, has answered: %v", got)
 			}
 		})
 	}
