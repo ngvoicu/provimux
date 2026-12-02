@@ -5,11 +5,26 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
-## Unreleased
+## v8.1.8-pmx.4 (2026-12-02)
 
-**Provimux names providers.dev entries and passes no values (contract 2); contract 1 of the figures is removed.**
-Tools read contract 2 only: pi-provimux and pi-cache-keeper read providers.dev by the entries it names.
+In plain words:
 
+- **Provimux no longer hands out its own prices or limits.** Clients read providers.dev's values through the new
+  model list, which names the providers.dev entry each model is served as. The old list format (contract 1) is gone.
+- **Savings follows introductory prices and prices each request once, when it is answered.** A request whose price
+  was not known at that moment stays unpriced; it is never guessed later.
+- **A route says "unknown" where a payload rule can change the cache,** instead of promising a cache lifetime the
+  rule could override.
+- **On Claude usage credits Provimux adds no 1-hour cache,** as Claude Code does; the hour comes back once the
+  account is within its plan again.
+- **Needs:** pi-provimux 105.0.13 or later; pi-cache-keeper 0.12.1 or later. pi-provimux 105.0.12 and earlier get
+  no values from this release.
+- **Upgrade:** `brew upgrade provimux`, then `brew services restart provimux`; for Pi,
+  `pi update --extension npm:pi-provimux`.
+
+In detail:
+
+- **Tools read contract 2 only:** pi-provimux and pi-cache-keeper read providers.dev by the entries Provimux names.
 - **`GET /v1/models?include=entries` (contract 2).** Each account row gains `expected`, the entry Provimux expects
   for the model on that account where nothing between the route and the wire can change it (`null` otherwise: a
   payload rule that can reach the model, a second signer or a `Host` header, an upstream WebSocket, a pool, a request
