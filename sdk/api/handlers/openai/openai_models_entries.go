@@ -13,8 +13,8 @@ import (
 // prices-and-cache.md 5.2). Each model gains `accounts`: the rows of include=accounts, and on each row that carries an
 // account marker that marker, `answered` (the entries the caller's answers from it named), `expected` (the entry the
 // gateway expects for the model on that account, where its routing leaves no doubt; null otherwise) and `adds` (what
-// the gateway adds to a request that selects a value providers.dev publishes, by the control it selects). The answer
-// gains `"contract": 2`. It passes no price, lifetime or limit: a tool reads
+// the gateway adds to a request that selects a value providers.dev publishes, by the control it selects; null where
+// a payload rule can change it). The answer gains `"contract": 2`. It passes no price, lifetime or limit: a tool reads
 // those from providers.dev by the entries the rows name. Without the value the list is what it was, byte for byte.
 
 // includeEntriesParam is the /v1/models query value of contract 2.
@@ -57,7 +57,7 @@ func (h *OpenAIAPIHandler) provimuxEntriesAccounts(c *gin.Context) map[string][]
 			rows[i].Account = marker
 			rows[i].Answered = provimuxAnsweredDays(client, auth.ID, marker, model)
 			rows[i].Expected = &modellists.ExpectedEntry{Ref: manager.ProvimuxExpectedEntry(auth, model)}
-			adds := coreauth.ProvimuxAdds(auth)
+			adds := coreauth.ProvimuxAdds(auth) // nil: unknown, written as null
 			rows[i].Adds = &adds
 		}
 	}
