@@ -47,14 +47,15 @@ info:
 
     What contract 2 promises:
     - Every property listed as required is always present. A value that is not known is null,
-      never left out: `expected` null is "no doubtless entry".
+      never left out: `expected` null is "no doubtless entry", `adds` null is "unknown".
     - No property is removed, and none changes its type, unit or meaning. Properties and enum
       values may be added: a client ignores properties it does not know and treats an enum value it
       does not know as unknown.
     - No value of providers.dev is passed: no price, lifetime, window or limit.
     - `expected` never names an entry other than the one the answer then names, and is null
       wherever the answer may name none.
-    - `adds` names only what the gateway itself adds.
+    - `adds` names only what the gateway itself adds, and is null, never `{}`, where a payload
+      rule of the configuration can change a request's cache fields.
     - An answer names its entry and its account itself. Once the answer is written (its headers;
       on the Responses WebSocket, its turn's response.created), the record keeps what it said: the
       entry, or null where the account was named and no entry. It is then the newest item of
@@ -317,27 +318,38 @@ components:
             routing. An answer still names its own entry; it is what counts once there is one.
             ../prices-and-cache.md 5.2 has the whole rule.
         adds:
-          type: object
+          type: [object, "null"]
           additionalProperties:
             type: string
           description: |
             Contract 2 (`include=entries`), present wherever `account` is. What the gateway adds to
             an ordinary conversation turn on this account that selects a value providers.dev
-            publishes, by the `id` of the entry's request control; `{}` where it adds nothing. Today
-            `{"cache.retention": "1h"}` exactly where the account takes Claude Code's fingerprint
-            (a Claude OAuth token, or a claude-code-cli fingerprint profile on the account or on the
-            claude-api-key entry its token matches; on a Kimi account, for a request in Claude's
-            Messages format), Claude Code's disguise (cloaking) is on for it, it is not drawing on
-            usage credits, and no payload rule can reach a cache marker, by the executors' own
-            decision: each breakpoint without a ttl gets the 1-hour cache, streamed or not. `{}`
-            everywhere else; with cloaking off (`cloak` mode `never` or `uncloak`) no hour is added
-            to any request. Not added to a probe (max_tokens 1, no tools, one user message `quota`, `test`, `.`,
-            `probe`, or `Hi` with a cache_control), a title helper, a subagent without the 1-hour
-            opt-in (a 1h ttl in its body or the extended-cache-ttl beta), or explicit prompt-cache
-            mode: a client can tell each from its own request. It cannot tell one: a client the
-            gateway confirms as Claude Code itself gets nothing added. A ttl the client wrote is not
-            always sent as written (a known limitation). ../prices-and-cache.md 5.2 lists the
-            signals and the limitation.
+            publishes, by the `id` of the entry's request control. `{}`: it adds nothing. `null`:
+            unknown, because a payload rule of the configuration can change a request's cache
+            fields (Claude's `cache_control` or its ttl; OpenAI's and Codex's
+            `prompt_cache_options`, its `ttl` and `mode`, `prompt_cache_retention`, a breakpoint's
+            marker; read conservatively, whatever models the rule is limited to). Such a rule runs
+            last and can write a lifetime the client never asked for. A tool takes null as unknown
+            and refuses a paid action that depends on it.
+
+            Today the gateway adds one value: `{"cache.retention": "1h"}` exactly where the account
+            takes Claude Code's fingerprint (a Claude OAuth token, or a claude-code-cli fingerprint
+            profile on the account or on the claude-api-key entry its token matches; on a Kimi
+            account, for a request in Claude's Messages format), Claude Code's disguise (cloaking)
+            is on for it, and it is not drawing on usage credits, by the executors' own decision:
+            each breakpoint without a ttl gets the 1-hour cache, streamed or not. `{}` everywhere
+            else; with cloaking off (`cloak` mode `never` or `uncloak`) no hour is added to any
+            request. Not added to a probe (max_tokens 1, no tools, one user message `quota`,
+            `test`, `.`, `probe`, or `Hi` with a cache_control), a title helper, a subagent without
+            the 1-hour opt-in (a 1h ttl in its body or the extended-cache-ttl beta), or explicit
+            prompt-cache mode: a client can tell each from its own request. It cannot tell one: a
+            client the gateway confirms as Claude Code itself gets nothing added.
+
+            The hour is what the gateway adds to the breakpoints the client left without a ttl, not
+            always what the body carries: a ttl the client wrote is not always sent as written (a
+            known limitation), and with the default cloaking a client's own `5m` on its first tool
+            left both listings saying `1h` and the wire with no hour at all.
+            ../prices-and-cache.md 5.2 lists the signals and the limitation.
     Answered:
       type: object
       required: [entry, "on"]

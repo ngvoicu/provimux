@@ -83,8 +83,8 @@ type provimuxRoute struct {
 	RecordedCooldown *provimuxRecordedCooldown `json:"recorded_cooldown"`
 	Answered         *[]provimuxRouteAnswered  `json:"answered,omitempty"` // what its answers said (answered-by.md 4.4); with account
 	// Expected is the entry the gateway expects for the model on this account where its routing leaves no doubt,
-	// null otherwise; Adds is what it adds to a request that selects a published value (prices-and-cache.md 5.2).
-	// Both with account.
+	// null otherwise; Adds is what it adds to a request that selects a published value ({}: nothing; null: unknown, a
+	// payload rule can change it; prices-and-cache.md 5.2). Both with account.
 	Expected *modellists.ExpectedEntry `json:"expected,omitempty"`
 	Adds     *map[string]string        `json:"adds,omitempty"`
 }
