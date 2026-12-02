@@ -328,7 +328,8 @@ components:
             unknown, because a payload rule of the configuration can change a request's cache
             fields (Claude's `cache_control` or its ttl; OpenAI's and Codex's
             `prompt_cache_options`, its `ttl` and `mode`, `prompt_cache_retention`, a breakpoint's
-            marker; read conservatively, whatever models the rule is limited to). Such a rule runs
+            marker; matched as whole path components, never inside another key, and read
+            conservatively otherwise, whatever models the rule is limited to). Such a rule runs
             last and can write a lifetime the client never asked for. A tool takes null as unknown
             and refuses a paid action that depends on it.
 
