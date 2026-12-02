@@ -1,12 +1,9 @@
 package cliproxy
 
 import (
-	"maps"
 	"net/http"
-	"reflect"
-	"slices"
 	"strings"
-	"unsafe" // go:linkname, and the configuration an executor holds
+	_ "unsafe" // go:linkname
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -29,9 +26,9 @@ import (
 //   - Whether an entry's protocol matches is the executors' own comparison: their selector, linked by name, asked
 //     with the name "*" (which it matches whatever the model), no client format and no headers, so only the protocol
 //     decides. The client's format, its headers and the entry's conditions on the body are read as matching.
-//   - A reload commits the configuration first and replaces the executors after: the statement must hold under the
-//     committed configuration and under every configuration the account's serving executor holds; where they differ,
-//     null.
+//   - The statement is computed from the committed configuration. It is as fresh as the list it is read from: a reload
+//     commits the configuration before it replaces the executors, so for an instant a list can state the new
+//     configuration while a request still leaves under the old one.
 
 //go:linkname provimuxPayloadSelectorMatches github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps.payloadModelSelectorMatches
 func provimuxPayloadSelectorMatches(entry config.PayloadModelRule, model, protocol, fromProtocol string, headers http.Header) bool
@@ -66,32 +63,17 @@ var provimuxPayloadProtocols = map[string][]string{
 // request it is not added to are in the contract; TestProvimuxAddsOnTheWire and TestProvimuxAddsFollowTheExecutor send
 // them.
 //
-// {} says the gateway adds nothing; nil (written as null) says it is unknown: a cache-reaching payload rule can apply
-// to the account's requests (provimuxPayloadMayReachCache), or the configurations in force give two answers.
+// {} says the gateway adds nothing; nil (written as null) says it is unknown: a cache-reaching payload rule of the
+// committed configuration can apply to the account's requests (provimuxPayloadMayReachCache).
 func provimuxAddsOf(m *coreauth.Manager, auth *coreauth.Auth, _ string) map[string]string {
 	if auth == nil {
 		return map[string]string{}
 	}
-	exec := m.ProvimuxServingExecutor(auth)
 	kind := ""
-	if exec != nil {
+	if exec := m.ProvimuxServingExecutor(auth); exec != nil {
 		kind = provimuxBuiltinKind(exec)
 	}
-	configs := []*config.Config{provimuxExpectedConfig.Load()}
-	for _, cfg := range provimuxExecutorConfigs(exec) {
-		if !slices.Contains(configs, cfg) {
-			configs = append(configs, cfg)
-		}
-	}
-	var stated map[string]string
-	for i, cfg := range configs {
-		adds := provimuxAddsUnder(cfg, auth, kind)
-		if adds == nil || i > 0 && !maps.Equal(adds, stated) {
-			return nil
-		}
-		stated = adds
-	}
-	return stated
+	return provimuxAddsUnder(provimuxExpectedConfig.Load(), auth, kind)
 }
 
 // provimuxAddsUnder is what auth, served by an executor of kind, adds under cfg; nil where unknown.
@@ -174,49 +156,4 @@ func provimuxProtocolReaches(protocol string, protocols []string) bool {
 		}
 	}
 	return false
-}
-
-// provimuxConfigType is the type of the configuration an executor holds.
-var provimuxConfigType = reflect.TypeOf((*config.Config)(nil))
-
-// provimuxExecutorConfigs are the configurations exec holds, read from its fields (the built-in executors keep the one
-// they were built with in a field; the Codex and xAI executors in each of the two they wrap): during a reload, those
-// of an executor not yet replaced are the previous configuration. Nil where none is found (an executor not the
-// gateway's own). TestProvimuxExecutorConfigsAreTheirs pins the layout for every built-in executor.
-func provimuxExecutorConfigs(exec coreauth.ProviderExecutor) []*config.Config {
-	if exec == nil {
-		return nil
-	}
-	var found []*config.Config
-	var walk func(v reflect.Value, depth int)
-	walk = func(v reflect.Value, depth int) {
-		if depth > 6 { // the executor, a wrapped executor, an embedded one, their fields
-			return
-		}
-		switch v.Kind() {
-		case reflect.Pointer:
-			if v.IsNil() {
-				return
-			}
-			if v.Type() == provimuxConfigType {
-				cfg := (*config.Config)(unsafe.Pointer(v.Pointer()))
-				if !slices.Contains(found, cfg) {
-					found = append(found, cfg)
-				}
-				return
-			}
-			if v.Elem().Kind() == reflect.Struct {
-				walk(v.Elem(), depth+1)
-			}
-		case reflect.Struct:
-			for i := 0; i < v.NumField(); i++ {
-				switch field := v.Field(i); field.Kind() {
-				case reflect.Pointer, reflect.Struct:
-					walk(field, depth+1)
-				}
-			}
-		}
-	}
-	walk(reflect.ValueOf(exec), 0)
-	return found
 }
