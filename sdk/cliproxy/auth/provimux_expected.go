@@ -70,16 +70,14 @@ func (m *Manager) ProvimuxExpectedEntry(auth *Auth, model string) string {
 }
 
 // ProvimuxAdds is what the gateway adds to a request of auth that selects a published value, by the providers.dev
-// control it selects (today "cache.retention": "1h" on a Claude login); empty, never nil, where it adds nothing.
+// control it selects (today "cache.retention": "1h" on a Claude login): empty where it adds nothing, nil where that is
+// unknown (a payload rule of the configuration can change a request's cache fields). Written as {} and null.
 func ProvimuxAdds(auth *Auth) map[string]string {
 	hooks := provimuxExpected.Load()
 	if hooks == nil || auth == nil {
 		return map[string]string{}
 	}
-	if adds := hooks.adds(auth); adds != nil {
-		return adds
-	}
-	return map[string]string{}
+	return hooks.adds(auth)
 }
 
 // ProvimuxEntryOfAttempt is the entry an answer of auth names when the attempt ctx belongs to sent it (answered-by.md
