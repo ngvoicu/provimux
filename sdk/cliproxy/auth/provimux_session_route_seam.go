@@ -64,12 +64,17 @@ func ProvimuxResultObservers(m *Manager) int {
 	return len(*observers)
 }
 
-// provimuxKeyDelimiter is the separator upstream joins a binding key's parts with (selector.go, cacheKey).
-const provimuxKeyDelimiter = "::"
+// provimuxKeyDelimiter is the separator upstream joins a binding key's parts with (selector.go, cacheKey), and
+// provimuxScopeDelimiter the one before them when the request has a caller scope (sessionAffinityCacheKey, 8.1.10).
+const (
+	provimuxKeyDelimiter   = "::"
+	provimuxScopeDelimiter = "\x00"
+)
 
 // provimuxSeamKey is a binding's key in upstream's cache, and its parts as received, kept apart.
 type provimuxSeamKey struct {
-	Key        string // provider::session::model, exactly as Pick made it: only ever handed to upstream's cache
+	Key        string // [scope\x00]provider::session::model, exactly as Pick made it: only ever handed to upstream's cache
+	Scope      string // the caller scope Pick read (a client key's scope); upstream keeps one binding per scope
 	Provider   string // the provider part: a scheduling provider, or "mixed"
 	Session    string // the bounded session identity
 	ModelKey   string // canonicalModelKey of the route model
@@ -125,10 +130,11 @@ func provimuxSeamResultKey(res Result) (provimuxSeamKey, bool) {
 	}
 	provider = strings.TrimSpace(provider)
 	modelKey := canonicalModelKey(routeModel)
+	scope := sessionMetadataString(metadata, cliproxyexecutor.CallerScopeMetadataKey) // as Pick reads it
 	if provider == "" || session == "" || modelKey == "" {
 		return provimuxSeamKey{}, false
 	}
-	if provimuxSeamAmbiguous(provider, session, modelKey) {
+	if provimuxSeamAmbiguous(provider, session, modelKey) || strings.Contains(scope, provimuxScopeDelimiter) {
 		return provimuxSeamKey{}, false
 	}
 	// The metadata's parent is also where Pick puts an alias of the same conversation (a prompt_cache_key's
@@ -141,7 +147,8 @@ func provimuxSeamResultKey(res Result) (provimuxSeamKey, bool) {
 	socket := sessionMetadataString(metadata, cliproxyexecutor.ExecutionSessionMetadataKey) != "" ||
 		sessionMetadataString(metadata, cliproxyexecutor.PinnedAuthMetadataKey) != ""
 	return provimuxSeamKey{
-		Key:        provider + provimuxKeyDelimiter + session + provimuxKeyDelimiter + modelKey,
+		Key:        sessionAffinityCacheKey(provider, session, modelKey, scope),
+		Scope:      scope,
 		Provider:   provider,
 		Session:    session,
 		ModelKey:   modelKey,

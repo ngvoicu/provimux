@@ -20,10 +20,23 @@ func sessionRouteStart(t *testing.T) {
 // (The stub of the commit before session-route does nothing.)
 func sessionRouteObserved(t *testing.T, manager *coreauth.Manager) {
 	t.Helper()
+	// Since 8.1.10 upstream keeps a binding per client key: the fixture's two keys naming fixture-pi-0001 are two
+	// conversations, each its own entry under its own scope. The first key's fell back from high to low.
+	fellBack, other := false, false
+	scopes := map[string]bool{}
 	for _, entry := range sessionroute.Book(manager).Entries() {
-		if entry.Session == "affinity:fixture-pi-0001" && entry.Current == "session-route-fixture-low" && entry.Previous == "session-route-fixture-high" && len(entry.Scopes) == 2 {
-			return
+		if entry.Session != "affinity:fixture-pi-0001" || len(entry.Scopes) != 1 || entry.Scopes[0] != entry.Scope || entry.Current != "session-route-fixture-low" {
+			continue
 		}
+		scopes[entry.Scope] = true
+		if entry.Previous == "session-route-fixture-high" {
+			fellBack = true
+		} else {
+			other = true
+		}
+	}
+	if fellBack && other && len(scopes) == 2 {
+		return
 	}
 	t.Fatalf("the book did not observe the fixture's turns: %+v", sessionroute.Book(manager).Entries())
 }
