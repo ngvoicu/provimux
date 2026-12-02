@@ -348,8 +348,10 @@ func TestProvimuxSessionRouteResultKeys(t *testing.T) {
 		t.Fatalf("a derived key the cache does not hold noted %+v", entries)
 	}
 
-	// Keys lost on a binding made under the result's own provider: the derived key is upstream's, and it is noted.
-	if _, errPick := f.affinity.Pick(context.Background(), stripped.Provider, provimuxSRModel, cliproxyexecutor.Options{Headers: header}, []*Auth{mustAuth(t, f.m, stripped.AuthID)}); errPick != nil {
+	// Keys lost on a binding made under the result's own provider (and, since 8.1.10, the request's caller scope): the
+	// derived key is upstream's, and it is noted.
+	scoped := cliproxyexecutor.Options{Headers: header, Metadata: map[string]any{cliproxyexecutor.CallerScopeMetadataKey: "scope-lost"}}
+	if _, errPick := f.affinity.Pick(context.Background(), stripped.Provider, provimuxSRModel, scoped, []*Auth{mustAuth(t, f.m, stripped.AuthID)}); errPick != nil {
 		t.Fatal(errPick)
 	}
 	book = NewProvimuxSessionBook(f.m)
