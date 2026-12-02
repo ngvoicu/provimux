@@ -1,0 +1,195 @@
+{
+  "object": "list",
+  "contract": 2,
+  "data": [
+    {
+      "id": "opus",
+      "object": "model",
+      "created": 1769904000,
+      "owned_by": "anthropic",
+      "accounts": [
+        {
+          "provider": "claude",
+          "kind": "oauth",
+          "priority": 5,
+          "account": "a.jvwtubr4vdp5dfnhj7jm",
+          "answered": [
+            {
+              "entry": "claude-subscription/claude-opus-5-5",
+              "on": "2026-11-26"
+            }
+          ],
+          "expected": "claude-subscription/claude-opus-5-5",
+          "adds": {
+            "cache.retention": "1h"
+          }
+        },
+        {
+          "provider": "claude",
+          "kind": "apikey",
+          "priority": 1,
+          "host": "api.anthropic.com",
+          "account": "a.vymubsbmffkad6cmardq",
+          "answered": [
+            {
+              "entry": "anthropic/claude-opus-5-5",
+              "on": "2026-11-24"
+            }
+          ],
+          "expected": "anthropic/claude-opus-5-5",
+          "adds": {}
+        }
+      ]
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "object": "model",
+      "created": 1769904000,
+      "owned_by": "openai",
+      "accounts": [
+        {
+          "provider": "codex",
+          "kind": "oauth",
+          "priority": 0,
+          "account": "a.tytzm54pttsi5uuwvreh",
+          "answered": [
+            {
+              "entry": "openai-codex/gpt-6.2-sol",
+              "on": "2026-11-26"
+            }
+          ],
+          "expected": "openai-codex/gpt-6.2-sol",
+          "adds": {}
+        }
+      ]
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "object": "model",
+      "created": 1769904000,
+      "owned_by": "openai",
+      "accounts": [
+        {
+          "provider": "codex",
+          "kind": "oauth",
+          "priority": 0,
+          "account": "a.tytzm54pttsi5uuwvreh",
+          "answered": [
+            {
+              "entry": "openai-codex/gpt-6.1-sol",
+              "on": "2026-11-26"
+            },
+            {
+              "entry": null,
+              "on": "2026-11-19"
+            }
+          ],
+          "expected": "openai-codex/gpt-6.1-sol",
+          "adds": {}
+        }
+      ]
+    },
+    {
+      "id": "claude-opus-4-8",
+      "object": "model",
+      "created": 1769904000,
+      "owned_by": "anthropic",
+      "accounts": [
+        {
+          "provider": "claude",
+          "kind": "oauth",
+          "priority": 5,
+          "account": "a.jvwtubr4vdp5dfnhj7jm",
+          "answered": [],
+          "expected": "claude-subscription/claude-opus-4-8",
+          "adds": {
+            "cache.retention": "1h"
+          }
+        }
+      ]
+    },
+    {
+      "id": "house-model",
+      "object": "model",
+      "created": 1769904000,
+      "owned_by": "example",
+      "accounts": [
+        {
+          "provider": "openai-compatibility",
+          "kind": "apikey",
+          "priority": 0,
+          "host": "llm.example.com",
+          "account": "a.gmig2utyviw5ny2np7m7",
+          "answered": [
+            {
+              "entry": null,
+              "on": "2026-11-26"
+            }
+          ],
+          "expected": null,
+          "adds": {}
+        }
+      ]
+    },
+    {
+      "id": "fast-or-deep",
+      "object": "model",
+      "owned_by": "anthropic",
+      "accounts": [
+        {
+          "provider": "claude",
+          "kind": "apikey",
+          "priority": 0,
+          "account": "a.3iqabbwt6vbzvopa6iqo",
+          "answered": [
+            {
+              "entry": "anthropic/claude-opus-5-5",
+              "on": "2026-11-25"
+            }
+          ],
+          "expected": "anthropic/claude-opus-5-5",
+          "adds": {}
+        },
+        {
+          "provider": "claude",
+          "kind": "apikey",
+          "priority": 0,
+          "account": "a.tq7keu6styccd32rgbps",
+          "answered": [
+            {
+              "entry": "anthropic/claude-haiku-5-5",
+              "on": "2026-11-26"
+            }
+          ],
+          "expected": "anthropic/claude-haiku-5-5",
+          "adds": {}
+        }
+      ]
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "object": "model",
+      "owned_by": "google",
+      "accounts": [
+        {
+          "provider": "antigravity",
+          "kind": "oauth",
+          "priority": 0,
+          "account": "a.bfihsjjsabpfba5sm5gz",
+          "answered": [
+            {
+              "entry": "antigravity/gemini-3.8-flash-high",
+              "on": "2026-11-26"
+            },
+            {
+              "entry": "antigravity/gemini-3.8-flash-low",
+              "on": "2026-11-25"
+            }
+          ],
+          "expected": null,
+          "adds": {}
+        }
+      ]
+    }
+  ]
+}

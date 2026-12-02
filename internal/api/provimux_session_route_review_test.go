@@ -91,7 +91,7 @@ func TestProvimuxSessionRouteShowRequests(t *testing.T) {
 }
 
 // TestProvimuxSessionRouteAccountNoLongerListed is finding 10 (a): after the bound account is disabled and given
-// another host, GET /v1/models?include=accounts no longer shows it, and neither does the show: it says only that the
+// another host, GET /v1/models?include=entries no longer shows it, and neither does the show: it says only that the
 // conversation is bound to an account no longer listed.
 func TestProvimuxSessionRouteAccountNoLongerListed(t *testing.T) {
 	f := newSRAPIFixture(t)
@@ -108,7 +108,7 @@ func TestProvimuxSessionRouteAccountNoLongerListed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, list := f.do(http.MethodGet, "/v1/models?include=accounts", "sk-sr-one", nil, "")
+	_, list := f.do(http.MethodGet, "/v1/models?include=entries", "sk-sr-one", nil, "")
 	_, show := f.show("sk-sr-one", header, `{"model":"`+srAPIModel+`"}`)
 	if bytes.Contains(list, []byte("changed.fixture.example.test")) {
 		t.Fatalf("the list shows the disabled account: %s", list)

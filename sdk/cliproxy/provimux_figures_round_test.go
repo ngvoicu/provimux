@@ -77,14 +77,10 @@ func TestProvimuxFiguresDiskCopyHeldWhileBothRequestsHang(t *testing.T) {
 	if figures.Load() != 0 || provimuxPublishedStateOf().Failure != nil {
 		t.Fatalf("premise: the listings' request is under way (figures requests %d, listings failure %+v)", figures.Load(), provimuxPublishedStateOf().Failure)
 	}
-	// The operator's path and the client's: the copy, with its dates.
-	answer, body, _ := provimuxFiguresGet(t, cfg, "?all=true")
-	if answer.Figures.State != "held" || !answer.FromCache || answer.HeldEntries != 450 || len(answer.Figures.Entries) != 450 ||
-		*answer.Figures.FetchedAt != provimuxFiguresSeededAt.Format(time.RFC3339) || answer.LastFailure != nil {
-		t.Fatalf("status: %.400s", body)
-	}
-	if view := modellists.BuildFiguresView(true, modellists.HeldFigures(), modellists.SelectAll); view.State != "held" || len(view.Entries) != 450 {
-		t.Fatalf("the client list's source: %s, %d entries", view.State, len(view.Entries))
+	// The readers' source: the copy, with its dates.
+	if held := modellists.HeldFigures(); held == nil || len(held.Summaries) != 450 || !held.FetchedAt.Equal(provimuxFiguresSeededAt) ||
+		provimuxFiguresStateOf().Failures != 0 {
+		t.Fatalf("held: %+v", provimuxFiguresStateOf())
 	}
 	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
 		t.Fatalf("the leftover of an interrupted write is still there: %v", err)
@@ -134,16 +130,15 @@ func TestProvimuxFiguresNoReadableEntryKeepsTheHeld(t *testing.T) {
 		server.SetDataset(set, "ds-"+strings.ReplaceAll(name, " ", "-"), generated)
 		provimuxFigures.request()
 		svc.provimuxFiguresRound(t.Context(), cfg)
-		answer, body, _ := provimuxFiguresGet(t, cfg, "?all=true")
-		if answer.Figures.State != "held" || answer.HeldEntries != 450 || *answer.Figures.DatasetVersion != version ||
-			answer.LastFailure == nil || answer.LastFailure.Category != modellists.FailureResponse {
-			t.Fatalf("%s: %.400s", name, body)
+		if seen := provimuxFiguresStateOf(); seen.State != "held" || len(seen.Document.Summaries) != 450 || seen.Document.DatasetVersion != version ||
+			seen.Failures == 0 || !provimuxFiguresFailedAs(hook.AllEntries(), modellists.FailureResponse) {
+			t.Fatalf("%s: %+v", name, seen)
 		}
 		if !provimuxFiguresWarned(hook.AllEntries(), "no entry could be held") {
 			t.Fatalf("%s: the log does not say why: %v", name, hook.AllEntries())
 		}
 		stored, err := modellists.NewStore(dir).ReadFigures(provimuxFiguresSeededAt)
-		if err != nil || len(stored.Entries) != 450 || stored.DatasetVersion != version {
+		if err != nil || len(stored.Summaries) != 450 || stored.DatasetVersion != version {
 			t.Fatalf("%s: the disk copy: %v", name, err)
 		}
 	}
@@ -173,10 +168,9 @@ func TestProvimuxFiguresFarFutureDocumentRefused(t *testing.T) {
 	svc := &Service{cfg: cfg}
 	hook := provimuxCaptureLog(t)
 	svc.provimuxFiguresRound(t.Context(), cfg)
-	answer, body, _ := provimuxFiguresGet(t, cfg, "?all=true")
-	if answer.Figures.State != "none" || answer.LastFailure == nil || answer.LastFailure.Category != modellists.FailureResponse ||
+	if seen := provimuxFiguresStateOf(); seen.State != "none" || seen.Failures == 0 || !provimuxFiguresFailedAs(hook.AllEntries(), modellists.FailureResponse) ||
 		!provimuxFiguresWarned(hook.AllEntries(), "generated more than 24 hours ahead of this gateway's clock") {
-		t.Fatalf("from the network: %.400s %v", body, hook.AllEntries())
+		t.Fatalf("from the network: %+v %v", seen, hook.AllEntries())
 	}
 	if _, errStat := os.Stat(filepath.Join(dir, modellists.FiguresFileName)); !os.IsNotExist(errStat) {
 		t.Fatalf("written to disk: %v", errStat)
@@ -202,7 +196,7 @@ func TestProvimuxFiguresFarFutureDocumentRefused(t *testing.T) {
 	liveModelLists.cache.Store(modellists.NewStore(filepath.Join(dir, modellists.FolderName)))
 	provimuxFiguresBase = closed.URL + pdentries.Path
 	svc.provimuxFiguresRound(t.Context(), cfg)
-	if state := provimuxFiguresStateOf(); state.State != "held" || !state.FromCache || len(state.Document.Entries) != 450 {
+	if state := provimuxFiguresStateOf(); state.State != "held" || !state.FromCache || len(state.Document.Summaries) != 450 {
 		t.Fatalf("a day later: %+v", state)
 	}
 }

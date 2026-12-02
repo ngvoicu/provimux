@@ -58,8 +58,8 @@ func SetProvimuxSessionRouteClockForTest(clock func() time.Time) (restore func()
 	return func() { provimuxSessionRouteClock.Store(previous) }
 }
 
-// ProvimuxRoute is one account that serves a name, exactly as a row of GET /v1/models?include=accounts gives it; or,
-// for an account that list does not show now (disabled, or no longer serving the name), only {"listed": false}.
+// ProvimuxRoute is one account that serves a name, exactly as a row of GET /v1/models?include=entries gives it without
+// contract 2's statements of it (answered, expected, adds); or, for an account that list does not show now (disabled, or no longer serving the name), only {"listed": false}.
 type ProvimuxRoute struct {
 	Provider string `json:"provider"`
 	Kind     string `json:"kind"`
@@ -100,7 +100,7 @@ func (r *ProvimuxRoute) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// provimuxListed reports whether GET /v1/models?include=accounts shows auth for the model named model now: the list
+// provimuxListed reports whether GET /v1/models?include=entries shows auth for the model named model now: the list
 // gives every enabled credential under each model ID the registry holds for it.
 func provimuxListed(auth *Auth, model string) bool {
 	if auth == nil || auth.Disabled {
@@ -115,7 +115,8 @@ func provimuxListed(auth *Auth, model string) bool {
 	return false
 }
 
-// provimuxRouteOf is auth's row for model: the fields of include=accounts and nothing else, or {"listed":false}.
+// provimuxRouteOf is auth's row for model: the fields of include=entries's row but answered, expected and adds, and
+// nothing else, or {"listed":false}.
 func provimuxRouteOf(auth *Auth, model string) ProvimuxRoute {
 	if !provimuxListed(auth, model) {
 		return ProvimuxRoute{Unlisted: true}
@@ -123,7 +124,7 @@ func provimuxRouteOf(auth *Auth, model string) ProvimuxRoute {
 	return ProvimuxRoute{Provider: auth.Provider, Kind: auth.AuthKind(), Priority: auth.Priority(), Host: auth.BaseURLHost(), Account: auth.ProvimuxAccountMarker()}
 }
 
-// provimuxRoutesOf are the listed rows of auths for model, in the order of include=accounts: highest priority first.
+// provimuxRoutesOf are the listed rows of auths for model, in the order of include=entries: highest priority first.
 func provimuxRoutesOf(auths []*Auth, model string) []ProvimuxRoute {
 	out := make([]ProvimuxRoute, 0, len(auths))
 	for _, auth := range auths {

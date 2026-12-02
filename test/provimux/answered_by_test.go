@@ -78,7 +78,7 @@ func sortedAccounts(rows []answeredListRow) []string {
 }
 
 // Both lists give each account its marker, and one account the same marker in both: every route of model-routes
-// carries its credential's marker, and per model the markers of /v1/models?include=accounts are the routes'. Finding
+// carries its credential's marker, and per model the markers of /v1/models?include=entries are the routes'. Finding
 // 8's two keys, alike in provider, kind and host, have two markers; the login held in two files has one marker on two
 // rows; the switch off leaves account out of every row (TestProvimuxAnsweredByOffIsToday holds the bytes).
 func TestProvimuxAnsweredByLists(t *testing.T) {
@@ -89,7 +89,7 @@ func TestProvimuxAnsweredByLists(t *testing.T) {
 		byIndex[auth.EnsureIndex()] = auth
 	}
 
-	accounts := decodeAnsweredModels(t, answeredByModelsRaw(t, manager, "?include=accounts"))
+	accounts := decodeAnsweredModels(t, answeredByModelsRaw(t, manager, "?include=entries"))
 	routes := decodeAnsweredRoutes(t, answeredByRoutes(t, manager))
 	for _, model := range []string{answeredSharedModel, answeredKeyModel} {
 		if len(routes[model]) == 0 || len(routes[model]) != len(accounts[model]) {
@@ -105,7 +105,7 @@ func TestProvimuxAnsweredByLists(t *testing.T) {
 			}
 		}
 		if got, want := sortedAccounts(accounts[model]), sortedAccounts(routes[model]); strings.Join(got, ",") != strings.Join(want, ",") {
-			t.Fatalf("%s: include=accounts gives %v, model-routes %v", model, got, want)
+			t.Fatalf("%s: include=entries gives %v, model-routes %v", model, got, want)
 		}
 	}
 
@@ -133,7 +133,7 @@ func TestProvimuxAnsweredByLists(t *testing.T) {
 		t.Fatalf("/v1/models without include carries an account: %s", body)
 	}
 	answeredBySwitch(t, false)
-	for name, body := range map[string][]byte{"include=accounts": answeredByModels(t, manager, "?include=accounts"), "model-routes": answeredByRoutes(t, manager)} {
+	for name, body := range map[string][]byte{"include=entries": answeredByModels(t, manager, "?include=entries"), "model-routes": answeredByRoutes(t, manager)} {
 		if strings.Contains(string(body), `"account"`) {
 			t.Fatalf("%s with the switch off carries an account: %s", name, body)
 		}
