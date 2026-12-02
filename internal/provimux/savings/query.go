@@ -316,8 +316,11 @@ const (
 
 // Price is the price a model is valued at.
 type Price struct {
-	Source               string   `json:"source"`
-	ID                   string   `json:"id"`
+	Source string `json:"source"`
+	ID     string `json:"id"`
+	// Period is the price period the price is of (02-prices.md section 5), beside the entry and never part of its id;
+	// left out before the entry's first price change.
+	Period               string   `json:"period,omitempty"`
 	Match                string   `json:"match"`
 	Basis                string   `json:"basis"`
 	InputPerMTok         float64  `json:"input_per_mtok"`
@@ -611,9 +614,9 @@ func build(req Request, days []queryDay, book *priceBook) *Response {
 				ref            priceRef
 				valued, recent bool
 			)
-			if dayPrice, ok := qd.rows.prices[r.pm]; r.pm != "" && ok && dayPrice.usable() {
+			if dayPrice, ok := qd.rows.prices[priceID{e: r.pm, pp: k.pp}]; r.pm != "" && ok && dayPrice.usable() {
 				p, valued = dayPrice, true
-				ref = priceRef{ID: entryOfPriceKey(r.pm), Source: dayPrice.Src, Match: r.pmm}
+				ref = priceRef{ID: r.pm, Source: dayPrice.Src, Match: r.pmm}
 			} else if !k.folded() {
 				ref, p, valued = book.resolvePrice(k.e, k.pp)
 				recent = valued
@@ -650,7 +653,7 @@ func build(req Request, days []queryDay, book *priceBook) *Response {
 				if ma.unpriced == nil {
 					ma.unpriced = map[string]bool{}
 				}
-				ma.unpriced[book.unpricedReason(k.e)] = true
+				ma.unpriced[book.unpricedReason(k.e, k.pp)] = true
 			}
 			if valued && !k.folded() {
 				if recent {
@@ -660,7 +663,7 @@ func build(req Request, days []queryDay, book *priceBook) *Response {
 				}
 				if qd.day >= ma.priceDay {
 					ma.priceDay = qd.day
-					ma.price = &Price{Source: ref.Source, ID: ref.ID, Match: ref.Match, InputPerMTok: p.In, OutputPerMTok: p.Out,
+					ma.price = &Price{Source: ref.Source, ID: ref.ID, Period: k.pp, Match: ref.Match, InputPerMTok: p.In, OutputPerMTok: p.Out,
 						CacheReadPerMTok: p.Cr, CacheWritePerMTok: p.Cw, CacheWrite1hPerMTok: p.Cw1h,
 						CacheWrite30mPerMTok: p.Cw30m, CacheWrite12hPerMTok: p.Cw12h}
 				}
