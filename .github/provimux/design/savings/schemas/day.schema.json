@@ -19,8 +19,21 @@
     },
     "prices": {
       "type": "object",
-      "description": "Price id (the entry, or entry@period after its first price change) -> the price this day is valued at in that period: the first one seen for that id on this day, never changed afterwards.",
+      "description": "Entry -> the price this day is valued at for rows of that entry with no price period: the first one seen on this day, never changed afterwards.",
       "additionalProperties": { "$ref": "#/$defs/price" }
+    },
+    "period_prices": {
+      "type": "array",
+      "description": "The prices of an entry in a price period: one per entry and period, the first one seen on this day, never changed afterwards. Absent where the day has none.",
+      "items": {
+        "type": "object",
+        "required": ["e", "pp", "price"],
+        "properties": {
+          "e": { "type": "string", "maxLength": 192, "description": "The entry, as the rows write it." },
+          "pp": { "type": "string", "description": "The price period, as the rows write it." },
+          "price": { "$ref": "#/$defs/price" }
+        }
+      }
     },
     "rows": {
       "type": "array",
@@ -68,8 +81,8 @@
         "m": { "type": "string", "maxLength": 128, "description": "Model id, lower case; ~other for folded rows." },
         "c": { "type": "string", "description": "Client key id; absent for a request without a client key; ~other for folded rows." },
         "e": { "type": "string", "maxLength": 192, "description": "The providers.dev entry the row's answers named (provider/model), as X-Provimux-Entry says it. Absent where they named none, and on folded rows." },
-        "pp": { "type": "string", "description": "The price period the row's answers were answered in: the latest change of the entry's price (an introductory price's list_from, next_change.at) at or before their instant, in RFC 3339 UTC. Absent before the entry's first change, for an entry whose price states no change, and on folded rows." },
-        "pm": { "type": "string", "description": "Price id in this day's prices: the entry e, and where the row has a pp, e, @ and pp; set the first time the row is written while its price is known. Absent while none is." },
+        "pp": { "type": "string", "description": "The price period the row's answers were answered in: the latest change of the entry's price (an introductory price's list_from, next_change.at) at or before their instant, in RFC 3339 UTC; or unknown where no schedule was held for the entry when they were answered (priced only if the entry states no dated change). Absent where the schedule was held and no change came before them, and on folded rows." },
+        "pm": { "type": "string", "description": "The entry e whose price values the row: in prices where the row has no pp, in period_prices with the row's pp otherwise; set the first time the row is written while its price is known. Absent while none is." },
         "pmm": { "type": "string", "description": "How the row was matched to pm: entry (its own). Days written before may hold exact, variant, normalized or table." },
         "n": { "$ref": "#/$defs/counters" }
       }

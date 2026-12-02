@@ -348,22 +348,28 @@ func PriceOf(ref string, at time.Time) (PublishedPrice, bool) {
 
 // PriceChanges are the instants, in UTC and in order, at which the price of ref in effect changes by the held summary
 // (R4): an introductory price's list_from, and next_change.at. Between two of them, and before the first, one price
-// is in effect, whatever the clock says when it is read. None where no summary is held or none is stated.
-func PriceChanges(ref string) []time.Time {
+// is in effect, whatever the clock says when it is read. held is false where no summary with a price is held for ref:
+// its schedule is then unknown, which is not the same as a price that states no change.
+func PriceChanges(ref string) (changes []time.Time, held bool) {
 	doc := HeldFigures()
 	memo := priceChangesMemo.Load()
 	if memo == nil || memo.doc != doc {
-		memo = &changesMemo{doc: doc, byRef: map[string][]time.Time{}}
+		memo = &changesMemo{doc: doc, byRef: map[string]heldChanges{}}
 		priceChangesMemo.Store(memo)
 	}
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
-	changes, ok := memo.byRef[ref]
+	known, ok := memo.byRef[ref]
 	if !ok {
-		changes = priceChanges(ref, doc)
-		memo.byRef[ref] = changes
+		known.changes, known.held = priceChanges(ref, doc)
+		memo.byRef[ref] = known
 	}
-	return changes
+	return known.changes, known.held
+}
+
+type heldChanges struct {
+	changes []time.Time
+	held    bool
 }
 
 // changesMemo is PriceChanges of one held document, read once per entry: Savings asks for every answer it records,
@@ -371,15 +377,15 @@ func PriceChanges(ref string) []time.Time {
 type changesMemo struct {
 	doc   *FiguresDocument
 	mu    sync.Mutex
-	byRef map[string][]time.Time
+	byRef map[string]heldChanges
 }
 
 var priceChangesMemo atomic.Pointer[changesMemo]
 
-func priceChanges(ref string, figures *FiguresDocument) []time.Time {
+func priceChanges(ref string, figures *FiguresDocument) ([]time.Time, bool) {
 	summary, ok := readEntrySummary(figures.Summary(ref))
 	if !ok || summary.PriceAtPublication == nil {
-		return nil
+		return nil, false
 	}
 	var changes []time.Time
 	if pricing := summary.Pricing; pricing != nil && pricing.Introductory != nil {
@@ -393,7 +399,7 @@ func priceChanges(ref string, figures *FiguresDocument) []time.Time {
 		}
 	}
 	slices.SortFunc(changes, func(a, b time.Time) int { return a.Compare(b) })
-	return slices.CompactFunc(changes, func(a, b time.Time) bool { return a.Equal(b) })
+	return slices.CompactFunc(changes, func(a, b time.Time) bool { return a.Equal(b) }), true
 }
 
 func priceOf(ref string, figures *FiguresDocument, at time.Time) (PublishedPrice, bool) {

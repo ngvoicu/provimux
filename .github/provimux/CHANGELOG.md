@@ -81,7 +81,8 @@ Tools read contract 2 only: pi-provimux and pi-cache-keeper read providers.dev b
   list price. It states no cache price, so such a row with cache reads or writes is unpriced until then. Provimux's
   reader is tested against providers.dev's worked examples of its reading rules. Each request is
   priced at the instant it was answered, in UTC: a day across a price change (an introductory price's end, a
-  `next_change`) counts each request at the price of its own side, whenever the day is saved.
+  `next_change`) counts each request at the price of its own side, whenever the day is saved. A request answered
+  while no price schedule was held for its entry stays unpriced where the entry turns out to have a dated change.
 - **The console's login details say what their values are for.** Each model of
   `/v8/management/provimux/model-lists?auth_index=…` carries `"values_for": "requests_sent_upstream"`: its limits,
   modalities and levels are the vendor's list or the built-in catalog the gateway uses for the requests it sends, not
