@@ -222,9 +222,10 @@ func provimuxAddsFollowCredits(t *testing.T) {
 
 // adds never claims what a payload rule can change: with a rule that can remove or change a cache_control or its ttl
 // (the review's filter, an override of a ttl, of a whole cache_control or of a whole message, a filter of
-// prompt_cache_options) and can apply to the login's model, both lists state null (unknown) for the fingerprinted
+// prompt_cache_options) that can apply to the login's requests, both lists state null (unknown) for the fingerprinted
 // Claude login; with a rule beside the cache fields (temperature, metadata.throttle_group, whose name holds "ttl" but
-// no cache field), or one limited to models the login's is not, the hour, and the wire carries it on every breakpoint.
+// no cache field), or one limited to a protocol Claude's executor never passes, the hour, and the wire carries it on
+// every breakpoint.
 // Streamed and not.
 func TestProvimuxAddsWithPayloadRules(t *testing.T) {
 	const model = "provimux-test-claude-login"
@@ -236,8 +237,8 @@ func TestProvimuxAddsWithPayloadRules(t *testing.T) {
 		{"the review's filter of the ttls, colon-prefixed", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - \":system.1.cache_control.ttl\"\n        - \":messages.0.content.1.cache_control.ttl\"\n", false, true},
 		{"an override of a ttl", "payload:\n  override:\n    - models:\n        - name: \"*\"\n      params:\n        \"system.0.cache_control.ttl\": 5m\n", false, false},
 		{"an override of a whole message", "payload:\n  override-raw:\n    - models:\n        - name: \"provimux-test-claude-*\"\n      params:\n        \"messages.0\": '{\"role\":\"user\",\"content\":\"provimux-test\"}'\n", false, false},
-		// The same rule for models this one is not: it cannot apply, and the hour is stated and sent.
-		{"an override of a whole message for other models", "payload:\n  override-raw:\n    - models:\n        - name: \"claude-*\"\n      params:\n        \"messages.0\": '{\"role\":\"user\",\"content\":\"provimux-test\"}'\n", true, false},
+		// The same rule on another protocol than Claude's: it cannot apply, and the hour is stated and sent.
+		{"an override of a whole message on Codex's protocol", "payload:\n  override-raw:\n    - models:\n        - name: \"*\"\n          protocol: codex\n      params:\n        \"messages.0\": '{\"role\":\"user\",\"content\":\"provimux-test\"}'\n", true, false},
 		{"a filter beside the breakpoints", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - temperature\n", true, false},
 		{"an override of metadata.throttle_group (holds no ttl)", codexRule("override", `"metadata.throttle_group": low`), true, false},
 		{"an override of temperature", codexRule("override", `temperature: 0.5`), true, false},
