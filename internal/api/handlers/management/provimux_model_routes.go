@@ -188,7 +188,7 @@ func provimuxBuildModelRoutes(manager *coreauth.Manager, only map[string]struct{
 			route.Answered = provimuxAnsweredTimes(route.Account, auth.ID, model.ID) // Provimux: answered-by.md 4.4
 			if route.Account != nil {
 				route.Expected = &modellists.ExpectedEntry{Ref: manager.ProvimuxExpectedEntry(auth, model.ID)}
-				adds := coreauth.ProvimuxAdds(auth)
+				adds := manager.ProvimuxAdds(auth, model.ID)
 				route.Adds = &adds
 			}
 			// Provimux: the route's limits and levels are those of the entries it names, never the registry's.
