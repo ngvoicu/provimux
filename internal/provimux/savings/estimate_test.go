@@ -92,12 +92,12 @@ func TestPricesByTheEntry(t *testing.T) {
 		"anthropic/claude-opus-5-5": pp(4, 20, fptr(0.4)),
 		"devin/swe-2":               {Input: fptr(1.5)}, // no output price
 	}}).get}
-	if ref, p, ok := book.resolvePrice("anthropic/claude-opus-5-5"); !ok || ref.ID != "anthropic/claude-opus-5-5" ||
+	if ref, p, ok := book.resolvePrice("anthropic/claude-opus-5-5", ""); !ok || ref.ID != "anthropic/claude-opus-5-5" ||
 		ref.Source != sourceProvidersDev || ref.Match != matchEntry || p.In != 4 || p.Cr == nil || *p.Cr != 0.4 || p.Cw != nil {
 		t.Fatalf("the entry's price: %+v %+v %v", ref, p, ok)
 	}
 	for _, entry := range []string{"", "anthropic/claude-opus-5.5", "devin/swe-2"} {
-		if _, _, ok := book.resolvePrice(entry); ok {
+		if _, _, ok := book.resolvePrice(entry, ""); ok {
 			t.Fatalf("%q was priced", entry)
 		}
 	}
