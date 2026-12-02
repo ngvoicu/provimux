@@ -47,13 +47,13 @@ func (m *Manager) ProvimuxSoleUpstream(auth *Auth, routeModel string) (model, ki
 // that selects a published value. sdk/cliproxy sets them while the program initialises.
 type provimuxExpectedHooks struct {
 	expected func(m *Manager, auth *Auth, model string) string
-	adds     func(auth *Auth) map[string]string
+	adds     func(m *Manager, auth *Auth, model string) map[string]string
 }
 
 var provimuxExpected atomic.Pointer[provimuxExpectedHooks]
 
 // SetProvimuxExpected sets the two functions. The first call holds.
-func SetProvimuxExpected(expected func(m *Manager, auth *Auth, model string) string, adds func(auth *Auth) map[string]string) {
+func SetProvimuxExpected(expected func(m *Manager, auth *Auth, model string) string, adds func(m *Manager, auth *Auth, model string) map[string]string) {
 	if expected == nil || adds == nil {
 		return
 	}
@@ -69,15 +69,40 @@ func (m *Manager) ProvimuxExpectedEntry(auth *Auth, model string) string {
 	return hooks.expected(m, auth, model)
 }
 
-// ProvimuxAdds is what the gateway adds to a request of auth that selects a published value, by the providers.dev
-// control it selects (today "cache.retention": "1h" on a Claude login): empty where it adds nothing, nil where that is
-// unknown (a payload rule of the configuration can change a request's cache fields). Written as {} and null.
-func ProvimuxAdds(auth *Auth) map[string]string {
+// ProvimuxAdds is what the gateway adds to a request for model on auth that selects a published value, by the
+// providers.dev control it selects (today "cache.retention": "1h" on a Claude login): empty where it adds nothing, nil
+// where that is unknown (a payload rule of the configuration that can reach the request's cache fields can apply to a
+// request for model that auth answers). Written as {} and null.
+func (m *Manager) ProvimuxAdds(auth *Auth, model string) map[string]string {
 	hooks := provimuxExpected.Load()
 	if hooks == nil || auth == nil {
 		return map[string]string{}
 	}
-	return hooks.adds(auth)
+	return hooks.adds(m, auth, model)
+}
+
+// ProvimuxPayloadRoute returns what a request for routeModel on auth can present to the executors' payload rules as
+// its model, before any request: the name asked, that name without the account's prefix, the alias it resolves from,
+// and every upstream model the conductor can send it as (each model of a pool; Home's model; a published route's
+// source), read the way the conductor resolves them, the pool's rotation not moved. exec is the executor in place for
+// auth, looked up as the conductor picks it; nil where none is, or where an executor not the gateway's own ever took
+// part for its provider.
+func (m *Manager) ProvimuxPayloadRoute(auth *Auth, routeModel string) (names []string, exec ProviderExecutor) {
+	routeModel = strings.TrimSpace(routeModel)
+	if auth == nil || routeModel == "" {
+		return nil, nil
+	}
+	names = append(names, routeModel, rewriteModelForAuth(routeModel, auth))
+	if m == nil {
+		return names, nil
+	}
+	candidates, _, alias, _ := m.executionModelCandidatesWithAliasAt(auth, routeModel, false)
+	names = append(names, alias.OriginalAlias, alias.UpstreamModel)
+	names = append(names, candidates...)
+	if exec = m.provimuxServingExecutor(auth); exec != nil && m.provimuxForeignTookPart(auth, exec) {
+		exec = nil
+	}
+	return names, exec
 }
 
 // ProvimuxEntryOfAttempt is the entry an answer of auth names when the attempt ctx belongs to sent it (answered-by.md
