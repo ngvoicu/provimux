@@ -64,34 +64,17 @@ func cleanOptional(v *float64) *float64 {
 	return &out
 }
 
-// priceRef says where a price came from: the price id (a row's pm: the entry), the source and the match.
-type priceRef struct {
-	ID     string
-	Source string
-	Match  string
-}
-
-// priceBook is the prices in use: the summaries Provimux holds from providers.dev, read at an instant.
-type priceBook struct {
-	priceOf func(ref string, at time.Time) (modellists.PublishedPrice, bool)
-	// changes is modellists.PriceChanges: the instants at which an entry's price in effect changes, and whether a
-	// schedule is held for it at all. nil: every entry's price states no change.
-	changes func(ref string) ([]time.Time, bool)
-	at      time.Time
-	held    bool // a providers.dev dataset is held to price by
-}
-
-// A request is priced by the instant it was answered, in UTC, never by the day it is counted under or by when it is
-// saved (02-prices.md section 5). Its price period, a field of its row beside its entry and never part of the entry, is
-// one of three:
+// A request's price is decided once, when its row's first answer is recorded (HandleUsage), from the summary held then
+// and at the instant it was answered, in UTC (02-prices.md section 5), and kept with the day: it is never derived again
+// from a later summary, at a save or at a read. A row whose first answer got no price stays unpriced. A row's price
+// period, a field beside its entry and never part of it, is what tells two rows of one entry and day apart:
 //   - "": the entry's schedule was held when it was answered and no change of its price came before that instant
 //     (an entry whose price states no change is always here);
 //   - the instant of the latest change at or before it (an introductory price's list_from, next_change.at), in RFC 3339
 //     UTC;
-//   - periodUnknown: no schedule was held for the entry when it was answered. Such a row is never priced, whatever a
-//     later summary says (providers.dev drops a next_change once it has passed, so a later summary cannot tell which
-//     side of a change the answer fell on): it is unpriced, prices_not_held, for good. Only requests answered before the
-//     gateway first holds providers.dev's summaries after a start are so.
+//   - periodUnknown: no schedule was held for the entry when it was answered. Such a row is never priced: it is
+//     unpriced, prices_not_held, for good. Only requests answered before the gateway first holds providers.dev's
+//     summaries after a start are so.
 const periodUnknown = "unknown"
 
 // periodOf is the price period of an answer at the instant at, by the entry's schedule as held then.
@@ -112,61 +95,37 @@ func periodOf(changes []time.Time, held bool, at time.Time) string {
 // priceID is what a day keeps one price for: an entry and a price period, two fields, never one string.
 type priceID struct{ e, pp string }
 
-// instantOf is the instant a period of entry is priced at: its start; for "", the instant just before the entry's
-// first change, or the book's where it states none. false for periodUnknown: never priced.
-func (b *priceBook) instantOf(entry, period string) (time.Time, bool) {
-	switch period {
-	case periodUnknown:
-		return time.Time{}, false
-	case "":
-		var changes []time.Time
-		if b.changes != nil {
-			changes, _ = b.changes(entry)
-		}
-		if len(changes) > 0 {
-			return changes[0].Add(-time.Nanosecond), true
-		}
-		return b.at, true
+// priceAt is the price of entry in effect at the instant at, by priceOf (the summary held now), or nil: no entry, no
+// summary held for it, a billing of not_applicable, or no input or output price.
+func priceAt(priceOf func(ref string, at time.Time) (modellists.PublishedPrice, bool), entry string, at time.Time) *price {
+	entry = strings.TrimSpace(entry)
+	if priceOf == nil || entry == "" {
+		return nil
 	}
-	at, err := time.Parse(time.RFC3339Nano, period)
-	return at, err == nil
+	published, found := priceOf(entry, at)
+	if !found || published.Input == nil || published.Output == nil {
+		return nil
+	}
+	p := price{Src: sourceProvidersDev, In: *published.Input, Out: *published.Output,
+		Cr: cleanOptional(published.CacheRead), Cw: cleanOptional(published.CacheWrite), Cw1h: cleanOptional(published.CacheWrite1h),
+		Cw30m: cleanOptional(published.CacheWrite30m), Cw12h: cleanOptional(published.CacheWrite12h), Cw5m: cleanOptional(published.CacheWrite5m)}
+	if !p.usable() {
+		return nil
+	}
+	return &p
 }
 
-// unpricedReason is why a row with entry (none: "") answered in period that got no price has none. A row answered while
-// no schedule was held for its entry is prices_not_held for good.
-func (b *priceBook) unpricedReason(entry, period string) string {
+// unpricedReason is why a row with entry (none: "") answered in period that got no price has none: its answers named no
+// entry; no summary was held for its entry when it was answered (periodUnknown); else the entry had no price for it.
+func unpricedReason(entry, period string) string {
 	switch {
 	case entry == "":
 		return unpricedNoEntry
-	case b == nil || !b.held || period == periodUnknown:
+	case period == periodUnknown:
 		return unpricedPricesNotHeld
 	default:
 		return unpricedNoPrice
 	}
-}
-
-// resolvePrice is the price of an entry in a price period, or none: no entry, no summary held for it, a billing of
-// not_applicable, or no input or output price.
-func (b *priceBook) resolvePrice(entry, period string) (ref priceRef, p price, ok bool) {
-	entry = strings.TrimSpace(entry)
-	if b == nil || b.priceOf == nil || entry == "" {
-		return priceRef{}, price{}, false
-	}
-	at, known := b.instantOf(entry, period)
-	if !known {
-		return priceRef{}, price{}, false
-	}
-	published, found := b.priceOf(entry, at)
-	if !found || published.Input == nil || published.Output == nil {
-		return priceRef{}, price{}, false
-	}
-	p = price{Src: sourceProvidersDev, In: *published.Input, Out: *published.Output,
-		Cr: cleanOptional(published.CacheRead), Cw: cleanOptional(published.CacheWrite), Cw1h: cleanOptional(published.CacheWrite1h),
-		Cw30m: cleanOptional(published.CacheWrite30m), Cw12h: cleanOptional(published.CacheWrite12h), Cw5m: cleanOptional(published.CacheWrite5m)}
-	if !p.usable() {
-		return priceRef{}, price{}, false
-	}
-	return priceRef{ID: entry, Source: sourceProvidersDev, Match: matchEntry}, p, true
 }
 
 // otherValue is the model and key of rows folded at the row limit.
