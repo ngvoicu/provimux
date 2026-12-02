@@ -285,7 +285,7 @@ func TestProvimuxAffinityRestoreKeepsEvictionOrder(t *testing.T) {
 		}
 	}
 	// A late success for session 0 (the oldest) moves it behind the others.
-	touched, _ := warm.LookupAffinity("mixed", pmxModel, "provimux-test-cap-0")
+	touched, _ := warm.ProvimuxLookupAffinityInScope("mixed", pmxModel, "provimux-test-cap-0", "s1")
 	opts := session(0)
 	opts.Metadata = cloneTestMetadata(opts.Metadata)
 	warm.OnResult(Result{AuthID: touched, Provider: "mixed", Model: pmxModel, Success: true, Options: opts})
@@ -298,16 +298,16 @@ func TestProvimuxAffinityRestoreKeepsEvictionOrder(t *testing.T) {
 	pmxPick(t, fresh, session(capacity), a, b)
 	for _, i := range []int{0, 1, 2, capacity - 1, capacity} {
 		key := fmt.Sprintf("provimux-test-cap-%d", i)
-		warmID, warmState := warm.LookupAffinity("mixed", pmxModel, key)
-		freshID, freshState := fresh.LookupAffinity("mixed", pmxModel, key)
+		warmID, warmState := warm.ProvimuxLookupAffinityInScope("mixed", pmxModel, key, "s1")
+		freshID, freshState := fresh.ProvimuxLookupAffinityInScope("mixed", pmxModel, key, "s1")
 		if warmID != freshID || warmState != freshState {
 			t.Fatalf("%s: in memory %s (%s), after restart %s (%s)", key, warmID, warmState, freshID, freshState)
 		}
 	}
-	if _, state := fresh.LookupAffinity("mixed", pmxModel, "provimux-test-cap-0"); state != "bound" {
+	if _, state := fresh.ProvimuxLookupAffinityInScope("mixed", pmxModel, "provimux-test-cap-0", "s1"); state != "bound" {
 		t.Fatal("the touched session was evicted after the restart")
 	}
-	if _, state := fresh.LookupAffinity("mixed", pmxModel, "provimux-test-cap-1"); state != "unbound" {
+	if _, state := fresh.ProvimuxLookupAffinityInScope("mixed", pmxModel, "provimux-test-cap-1", "s1"); state != "unbound" {
 		t.Fatal("the oldest untouched session was not the one evicted")
 	}
 }
@@ -350,7 +350,7 @@ func TestProvimuxAffinityRestoreLifetimes(t *testing.T) {
 			groups = append(groups, group)
 		}
 		for _, group := range groups {
-			warm.cache.replaceAliasGroupsLocked(group.authID, time.Now().Add(20*time.Minute), group.aliases, group.binding, group)
+			warm.cache.replaceAliasGroupsLocked(group.authID, time.Now().Add(20*time.Minute), group.aliases, group.binding, group.crossAccount, group)
 		}
 		warm.cache.mu.Unlock()
 		before := expiries(warm)
@@ -526,7 +526,7 @@ func TestProvimuxAffinityRestoreOnlyOnTheSameAccount(t *testing.T) {
 	if restored.Sessions != 1 || restored.UnknownAccounts != 1 {
 		t.Fatalf("restored %+v, want only a's binding", restored)
 	}
-	if id, state := fresh.LookupAffinity("mixed", pmxModel, "provimux-test-session"); state == "bound" {
+	if id, state := fresh.ProvimuxLookupAffinityInScope("mixed", pmxModel, "provimux-test-session", "s1"); state == "bound" {
 		t.Fatalf("the replaced login got the old account's binding (%s)", id)
 	}
 	// The capture leaves out what the account function refuses (a login replaced after its use).

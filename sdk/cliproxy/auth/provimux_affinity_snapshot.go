@@ -43,8 +43,10 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// ProvimuxAffinityFormat is the version of the snapshot's contents.
-const ProvimuxAffinityFormat = 2
+// ProvimuxAffinityFormat is the version of the snapshot's contents. 3: an entry also holds the
+// binding's caller scope (apart from its keys), aliases and cross-account mark (upstream's binding
+// since 8.1.9 and 8.1.10; the scope is part of upstream's key since 8.1.10).
+const ProvimuxAffinityFormat = 3
 
 // ProvimuxAffinityState is what one snapshot holds. Times are Unix nanoseconds.
 type ProvimuxAffinityState struct {
@@ -58,12 +60,24 @@ type ProvimuxAffinityState struct {
 // ProvimuxAffinitySession is one SessionCache group, as upstream holds it. Sessions are listed in
 // the cache's eviction order (oldest first).
 type ProvimuxAffinitySession struct {
-	Account   string   `json:"account"`
+	Account string `json:"account"`
+	// Scope is the caller scope (a client key's) upstream made the binding under, taken out of the
+	// keys: Keys hold upstream's keys without it, and restore puts it back. In memory it is the scope
+	// itself; the caller writes a token of it to disk instead and maps the token back before a
+	// restore, so the file never holds a caller-scope hash.
+	Scope     string   `json:"scope,omitempty"`
 	Keys      []string `json:"keys"`
 	ExpiresAt int64    `json:"expires_at"`
 	SessionID string   `json:"session_id,omitempty"`
 	Provider  string   `json:"provider,omitempty"`
 	Sequence  uint64   `json:"sequence,omitempty"`
+	// The rest of upstream's binding, as it holds it (the maps keyed by upstream's keys without the
+	// scope).
+	AliasSessionIDs      []string          `json:"alias_session_ids,omitempty"`
+	AffinityOnlyAliases  []string          `json:"affinity_only_aliases,omitempty"`
+	AliasKeySessionIDs   map[string]string `json:"alias_key_session_ids,omitempty"`
+	PrimaryKeySessionIDs map[string]string `json:"primary_key_session_ids,omitempty"`
+	CrossAccount         bool              `json:"cross_account,omitempty"`
 }
 
 // ProvimuxAffinityRestored counts what a restore put back and what it left out.
@@ -71,6 +85,9 @@ type ProvimuxAffinityRestored struct {
 	Sessions        int `json:"sessions"`
 	Expired         int `json:"expired"`
 	UnknownAccounts int `json:"unknown_accounts"`
+	// UnknownScopes: entries of client keys not configured now (set by the caller, which maps the
+	// scopes back).
+	UnknownScopes int `json:"unknown_scopes"`
 	// OtherBuild: entries of a kind of conversation this build names or keeps differently.
 	OtherBuild int `json:"other_build"`
 	// OtherBuildKinds are those kinds (the prefix of the conversation's identity, e.g. "msg").
@@ -122,9 +139,22 @@ func ProvimuxAffinityCapture(selector Selector, account func(authID string, last
 		if !known {
 			continue
 		}
+		binding := group.binding
+		scope, keys, aliasKeys, primaryKeys, whole := provimuxAffinityUnscope(group.aliases, binding)
+		if !whole {
+			continue // keys and binding disagree on the caller scope: nothing certain to put back
+		}
+		var affinityOnly []string
+		for alias := range binding.affinityOnlyAliases {
+			affinityOnly = append(affinityOnly, alias)
+		}
+		sort.Strings(affinityOnly)
 		state.Sessions = append(state.Sessions, ProvimuxAffinitySession{
-			Account: token, Keys: group.aliases, ExpiresAt: group.expiresAt.UnixNano(),
-			SessionID: group.binding.sessionID, Provider: group.binding.provider, Sequence: group.binding.sequence,
+			Account: token, Scope: scope, Keys: keys, ExpiresAt: group.expiresAt.UnixNano(),
+			SessionID: binding.sessionID, Provider: binding.provider, Sequence: binding.sequence,
+			AliasSessionIDs:     append([]string(nil), binding.aliasSessionIDs...),
+			AffinityOnlyAliases: affinityOnly, AliasKeySessionIDs: aliasKeys,
+			PrimaryKeySessionIDs: primaryKeys, CrossAccount: group.crossAccount,
 		})
 	}
 	return state, nil
@@ -186,16 +216,133 @@ func ProvimuxAffinityRestore(selector Selector, state *ProvimuxAffinityState, ac
 			out.Expired++
 			continue
 		}
-		binding := sessionBinding{sessionID: session.SessionID, provider: session.Provider, sequence: session.Sequence}
+		binding := sessionBinding{sessionID: session.SessionID, provider: session.Provider, sequence: session.Sequence,
+			callerScope: session.Scope, aliasSessionIDs: append([]string(nil), session.AliasSessionIDs...),
+			aliasKeySessionIDs:   provimuxAffinityRescopeMap(session.Scope, session.AliasKeySessionIDs),
+			primaryKeySessionIDs: provimuxAffinityRescopeMap(session.Scope, session.PrimaryKeySessionIDs)}
+		if len(binding.aliasSessionIDs) == 0 {
+			binding.aliasSessionIDs = nil
+		}
+		if len(session.AffinityOnlyAliases) > 0 {
+			binding.affinityOnlyAliases = make(map[string]struct{}, len(session.AffinityOnlyAliases))
+			for _, alias := range session.AffinityOnlyAliases {
+				binding.affinityOnlyAliases[alias] = struct{}{}
+			}
+		}
 		if binding.sequence > cache.bindingSequence {
 			cache.bindingSequence = binding.sequence
 		}
 		// In the snapshot's order, which is the old cache's eviction order: the new cache's
 		// eviction order is the same.
-		cache.replaceAliasGroupsLocked(authID, expires, append([]string(nil), session.Keys...), binding)
+		keys := make([]string, 0, len(session.Keys))
+		for _, key := range session.Keys {
+			keys = append(keys, provimuxAffinityScoped(session.Scope, key))
+		}
+		cache.replaceAliasGroupsLocked(authID, expires, keys, binding, session.CrossAccount)
 		out.Sessions++
 	}
 	return out, nil
+}
+
+// provimuxAffinityScopeSeparator is what upstream puts between a caller scope and the rest of a key
+// (sessionAffinityCacheKey).
+const provimuxAffinityScopeSeparator = "\x00"
+
+// provimuxAffinityScoped is upstream's key for an unscoped key under scope.
+func provimuxAffinityScoped(scope, key string) string {
+	if scope == "" {
+		return key
+	}
+	return scope + provimuxAffinityScopeSeparator + key
+}
+
+// provimuxAffinityUnscope takes the caller scope out of a group's keys and its binding's maps. whole
+// is false when a key's scope is not the binding's.
+func provimuxAffinityUnscope(keys []string, binding sessionBinding) (scope string, unscoped []string, aliasKeys, primaryKeys map[string]string, whole bool) {
+	scope = binding.callerScope
+	strip := func(key string) (string, bool) {
+		head, rest, scoped := strings.Cut(key, provimuxAffinityScopeSeparator)
+		if !scoped {
+			return key, scope == ""
+		}
+		return rest, head == scope && scope != ""
+	}
+	for _, key := range keys {
+		rest, ok := strip(key)
+		if !ok {
+			return "", nil, nil, nil, false
+		}
+		unscoped = append(unscoped, rest)
+	}
+	for _, pair := range []struct {
+		in  map[string]string
+		out *map[string]string
+	}{{binding.aliasKeySessionIDs, &aliasKeys}, {binding.primaryKeySessionIDs, &primaryKeys}} {
+		if len(pair.in) == 0 {
+			continue
+		}
+		*pair.out = make(map[string]string, len(pair.in))
+		for key, sessionID := range pair.in {
+			rest, ok := strip(key)
+			if !ok {
+				return "", nil, nil, nil, false
+			}
+			(*pair.out)[rest] = sessionID
+		}
+	}
+	return scope, unscoped, aliasKeys, primaryKeys, true
+}
+
+// provimuxAffinityRescopeMap puts scope back into the keys of a binding's map.
+func provimuxAffinityRescopeMap(scope string, in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for key, sessionID := range in {
+		out[provimuxAffinityScoped(scope, key)] = sessionID
+	}
+	return out
+}
+
+// ProvimuxLookupAffinityInScope is upstream's LookupAffinity for a binding made under a caller scope (a client key's):
+// since 8.1.10 upstream keys every binding by the request's caller scope, and LookupAffinity reads only the bindings
+// made without one. The same candidates, providers and answers ("bound", "unbound", "ambiguous", "unsupported");
+// only the session cache, not the prefix matcher. It reads; it refreshes and changes nothing.
+func (s *SessionAffinitySelector) ProvimuxLookupAffinityInScope(provider, model, sessionID, callerScope string) (string, string) {
+	if s == nil || s.cache == nil {
+		return "", "unsupported"
+	}
+	provider, model, sessionID = strings.TrimSpace(provider), strings.TrimSpace(model), strings.TrimSpace(sessionID)
+	if provider == "" || model == "" || sessionID == "" {
+		return "", "unbound"
+	}
+	modelKey := canonicalModelKey(model)
+	if modelKey == "" {
+		modelKey = model
+	}
+	providers := []string{provider}
+	if provider != "mixed" {
+		providers = append(providers, "mixed")
+	}
+	found := map[string]struct{}{}
+	for _, candProvider := range providers {
+		for _, cand := range sessionAffinityCandidateIDs(sessionID) {
+			key := sessionAffinityCacheKey(candProvider, cliproxysession.BoundSessionIdentity(cand), modelKey, strings.TrimSpace(callerScope))
+			if authID, ok := s.cache.Get(key); ok && authID != "" {
+				found[authID] = struct{}{}
+			}
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", "unbound"
+	case 1:
+		for authID := range found {
+			return authID, "bound"
+		}
+	}
+	return "", "ambiguous"
 }
 
 // provimuxAffinityExpiry is the earlier of an entry's own expiry and its last use plus the TTL
@@ -447,7 +594,7 @@ func provimuxAffinityRunSample(sample ProvimuxAffinityPinSample) string {
 				}
 			}
 			for _, group := range groups {
-				cache.replaceAliasGroupsLocked(group.authID, now.Add(time.Duration(step.Value*float64(ttl))), group.aliases, group.binding, group)
+				cache.replaceAliasGroupsLocked(group.authID, now.Add(time.Duration(step.Value*float64(ttl))), group.aliases, group.binding, group.crossAccount, group)
 			}
 			cache.mu.Unlock()
 			fmt.Fprintf(&out, "age %.2f\n", step.Value)
@@ -470,7 +617,7 @@ func provimuxAffinityRunSample(sample ProvimuxAffinityPinSample) string {
 				}
 			}
 			for _, group := range groups {
-				cache.replaceAliasGroupsLocked(group.authID, now.Add(time.Duration(step.Value)*time.Millisecond), group.aliases, group.binding, group)
+				cache.replaceAliasGroupsLocked(group.authID, now.Add(time.Duration(step.Value)*time.Millisecond), group.aliases, group.binding, group.crossAccount, group)
 			}
 			cache.mu.Unlock()
 			fmt.Fprintf(&out, "age %.0fms\n", step.Value)
