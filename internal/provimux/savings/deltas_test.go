@@ -158,8 +158,9 @@ func TestDeltasQueryAndSaveDoNotInterleave(t *testing.T) {
 	}
 }
 
-// Finding 6 of the second review: a row is "recorded" only once its price is on disk. While its first write is
-// in flight a query waits for it; after a failed write the row floats with the current list.
+// Finding 6 of the second review, under the rule that a row's price is decided when its first answer is recorded: a
+// row whose write failed keeps that price, and a later list neither moves it nor reprices it once it is written.
+// While its first write is in flight a query waits for it.
 func TestDeltasRecordedOnlyFromDisk(t *testing.T) {
 	id, cr := "anthropic/claude-opus-5-5", 0.1
 	list := func(in float64) map[string]modellists.PublishedPrice {
@@ -182,18 +183,19 @@ func TestDeltasRecordedOnlyFromDisk(t *testing.T) {
 		t.Fatal("premise: the write failed")
 	}
 	for name, a := range map[string]*Response{"before": before, "after": after} {
-		if a.Models[0].Price == nil || a.Models[0].Price.Basis != "current" || a.Totals.Estimate.FloatingRequests != 1 {
-			t.Fatalf("%s the list changed: basis %+v, floating %d", name, a.Models[0].Price, a.Totals.Estimate.FloatingRequests)
+		if a.Models[0].Price == nil || a.Models[0].Price.Basis != "recorded" || a.Totals.Estimate.FloatingRequests != 0 ||
+			a.Models[0].Price.InputPerMTok != 2 {
+			t.Fatalf("%s the list changed: %+v, floating %d", name, a.Models[0].Price, a.Totals.Estimate.FloatingRequests)
 		}
 	}
-	if before.Totals.Estimate.CostUSD == after.Totals.Estimate.CostUSD {
-		t.Fatal("a row not on disk moves with the current list")
+	if before.Totals.Estimate.CostUSD != after.Totals.Estimate.CostUSD {
+		t.Fatal("a row not on disk moved with a later list")
 	}
 	store.setFail(nil, nil)
 	env.round()
 	if a := env.query(t, "period=today&model=claude-opus-5-5"); a.Models[0].Price.Basis != "recorded" || a.Totals.Estimate.FloatingRequests != 0 ||
-		a.Models[0].Price.InputPerMTok != 4 {
-		t.Fatalf("once written, the price of the write is recorded: %+v", a.Models[0].Price)
+		a.Models[0].Price.InputPerMTok != 2 {
+		t.Fatalf("once written, the price decided at the answer is kept: %+v", a.Models[0].Price)
 	}
 
 	// A write in flight.
@@ -403,11 +405,12 @@ func TestDeltasSwitchLandsInTheNewStore(t *testing.T) {
 	}
 }
 
-// The store off, then on: the deltas wait in memory and are valued as current, then are added to
-// what the store holds; key ids are the store's.
+// The store off, then on: the deltas wait in memory, valued at the price decided when they were recorded, then are
+// added to what the store holds; key ids are the store's.
 func TestDeltasStoreOffThenOn(t *testing.T) {
 	store := openTestStore(t, "")
 	first := newTestEnv(t, store)
+	first.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	first.record(claudeRecord("claude-opus-5-5", "client-key-off-on-00001", 10, 0, 0, 1))
 	first.round()
 	_, secret, _ := decodeMeta(store.raw(t, metaKey))
@@ -423,7 +426,7 @@ func TestDeltasStoreOffThenOn(t *testing.T) {
 		t.Fatal("a round with the store off wrote")
 	}
 	off := env.query(t, "period=today&group=key")
-	if off.Recording.Persistent || off.Totals.Requests != 2 || off.Totals.Estimate.FloatingRequests != 2 || off.Models[0].Price.Basis != "current" {
+	if off.Recording.Persistent || off.Totals.Requests != 2 || off.Totals.Estimate.FloatingRequests != 0 || off.Models[0].Price.Basis != "recorded" {
 		t.Fatalf("off: persistent %v, requests %d, floating %d", off.Recording.Persistent, off.Totals.Requests, off.Totals.Estimate.FloatingRequests)
 	}
 	if off.Breakdowns[0].Rows[0].Key.ID != keyID(env.r.secret, "client-key-off-on-00001") {
@@ -635,7 +638,8 @@ func TestFoldedKeysLeaveNoIDs(t *testing.T) {
 		t.Fatalf("%d key ids for %d regular rows", len(d.keys), d.regular)
 	}
 	for id := range d.keys {
-		if _, ok := d.rows[rowKey{k: "oauth", p: "claude", m: "fixed-model", c: id, e: "anthropic/fixed-model"}]; !ok {
+		// No dataset is held: the rows' period is unknown.
+		if _, ok := d.rows[rowKey{k: "oauth", p: "claude", m: "fixed-model", c: id, e: "anthropic/fixed-model", pp: periodUnknown}]; !ok {
 			t.Fatalf("key id %s has no row", id)
 		}
 	}
