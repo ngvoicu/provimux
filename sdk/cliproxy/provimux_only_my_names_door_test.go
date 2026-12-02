@@ -230,6 +230,7 @@ func namesDoorRoutes() []namesRoute {
 		{"POST", "/v1/chat/completions", chat("held-compat(high)", false), nil, true},
 		{"POST", "/v1/completions", `{"model":"held-compat","prompt":"hi"}`, nil, true},
 		{"POST", "/v1/completions", `{"model":"held-compat","prompt":"hi","stream":true}`, nil, true},
+		{"POST", "/v1/decisions", `{"model":"held-compat","input":"hi","questions":[{"id":"q","question":"?"}]}`, nil, true},
 		{"POST", "/v1/images/generations", `{"model":"grok-imagine-image","prompt":"x"}`, nil, true},
 		{"POST", "/v1/images/edits", `{"model":"grok-imagine-image","prompt":"x","image":"data:image/png;base64,AA=="}`, nil, true},
 		{"POST", "/v1/videos", `{"model":"grok-imagine-video","prompt":"x"}`, nil, true},
@@ -365,8 +366,9 @@ func TestProvimuxOnlyMyNamesDoorRefusesEveryRoute(t *testing.T) {
 
 // The control: the same routes, with the switch off, reach the stand-in vendor, or an account for
 // the name (auth_unavailable: the stand-in's one canned answer puts an account in cooldown for the
-// routes that follow), so each refusal above is the rule's. Alpha search needs a Codex login, which
-// this setup does not have: with the switch off it is refused by account selection.
+// routes that follow), so each refusal above is the rule's. Alpha search needs a Codex login and
+// Decisions (8.1.11) a Copilot login, which this setup does not have: with the switch off they are
+// refused by upstream's account selection, without the setting's message.
 func TestProvimuxOnlyMyNamesDoorControlSwitchOff(t *testing.T) {
 	d := newNamesDoor(t, false)
 	var report []string
@@ -380,7 +382,9 @@ func TestProvimuxOnlyMyNamesDoorControlSwitchOff(t *testing.T) {
 		}
 		routed := reached || strings.Contains(body, "auth_unavailable")
 		report[len(report)-1] += fmt.Sprintf(", an account was chosen or tried: %v", routed)
-		if !routed && !strings.Contains(r.path, "alpha/search") {
+		upstreamRefused := strings.Contains(r.path, "alpha/search") ||
+			(r.path == "/v1/decisions" && strings.Contains(body, "no eligible Copilot account supports /v1/decisions"))
+		if !routed && !upstreamRefused {
 			t.Errorf("off: %s %s did not reach the vendor: %d %s", r.method, r.path, status, body)
 		}
 	}
@@ -521,7 +525,7 @@ func TestProvimuxOnlyMyNamesDoorListsOnlyHisNames(t *testing.T) {
 // until it is classified, and walked when it takes a model.
 var namesRouteInventory = map[string]string{
 	// Walked by D2 (namesDoorRoutes): a model in the request, refused while held back.
-	"POST /v1/chat/completions": "d2", "POST /v1/completions": "d2", "POST /v1/images/generations": "d2",
+	"POST /v1/chat/completions": "d2", "POST /v1/completions": "d2", "POST /v1/decisions": "d2", "POST /v1/images/generations": "d2",
 	"POST /v1/images/edits": "d2", "POST /v1/videos": "d2", "POST /v1/videos/generations": "d2",
 	"POST /v1/videos/edits": "d2", "POST /v1/videos/extensions": "d2", "POST /v1/audio/speech": "d2",
 	"POST /v1/tts": "d2", "POST /v1/messages": "d2", "POST /v1/messages/count_tokens": "d2",
