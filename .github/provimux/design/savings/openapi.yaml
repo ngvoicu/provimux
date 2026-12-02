@@ -480,8 +480,8 @@ components:
           type: integer
           minimum: 0
           description: |
-            Priced requests of days that recorded no price for their model, valued with today's list
-            instead. While this is above 0 the amounts can still change when a list price changes.
+            Always 0: a row's price is decided when its first answer is recorded, and no row is valued
+            with today's list. Kept for clients that read it.
     ReportedCost:
       type: object
       description: |
@@ -659,8 +659,8 @@ components:
         basis:
           type: string
           description: |
-            `recorded` = every day used the price recorded on that day; `current` = valued with
-            today's list; `mixed` = both occur in the range.
+            Always `recorded`: the price decided when the rows' first answers were recorded. `current`
+            and `mixed` are no longer given; a client treats a value it does not know as recorded.
         input_per_mtok:
           $ref: "#/components/schemas/PerMillion"
         output_per_mtok:
