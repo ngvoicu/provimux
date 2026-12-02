@@ -113,8 +113,8 @@ func TestSavingsPricesEachRequestAtItsInstantAcrossAChange(t *testing.T) {
 		t.Fatalf("saved: $%v, want $2.25", got)
 	}
 	day := storedDay(t, env.store, "2027-01-01") // date-safe: the same day
-	if len(day.rows) != 2 || len(day.prices) != 2 || !near(day.prices[flashRef].In, 0.75) ||
-		!near(day.prices[priceKey(flashRef, "2027-01-01T00:00:00Z")].In, 1.5) {
+	if len(day.rows) != 2 || len(day.prices) != 2 || !near(day.prices[priceID{e: flashRef}].In, 0.75) ||
+		!near(day.prices[priceID{e: flashRef, pp: "2027-01-01T00:00:00Z"}].In, 1.5) {
 		t.Fatalf("the stored day: %d rows, prices %+v", len(day.rows), day.prices)
 	}
 }
@@ -172,8 +172,8 @@ func TestSavingsADayWithoutAChangeIsUnchanged(t *testing.T) {
 	}
 	raw := string(env.store.raw(t, dayKey("2026-12-15"))) // date-safe: the day above
 	day := storedDay(t, env.store, "2026-12-15")          // date-safe: the day above
-	if len(day.rows) != 2 || len(day.prices) != 2 || day.prices[flashRef].In != 0.75 || day.prices[smallRef].In != 0.5 ||
-		strings.Contains(raw, `"pp"`) || strings.Contains(raw, "@") {
+	if len(day.rows) != 2 || len(day.prices) != 2 || day.prices[priceID{e: flashRef}].In != 0.75 || day.prices[priceID{e: smallRef}].In != 0.5 ||
+		strings.Contains(raw, `"pp"`) || strings.Contains(raw, "period_prices") {
 		t.Fatalf("the stored day: %s", raw)
 	}
 }
@@ -188,11 +188,141 @@ func TestPeriodOf(t *testing.T) {
 		b.Add(-time.Second):     "2027-01-01T00:00:00Z",
 		b.Add(time.Hour):        "2027-02-01T00:00:00Z",
 	} {
-		if got := periodOf([]time.Time{a, b}, at); got != want {
+		if got := periodOf([]time.Time{a, b}, true, at); got != want {
 			t.Errorf("%s: %q, want %q", at, got, want)
 		}
 	}
-	if periodOf(nil, a) != "" {
+	if periodOf(nil, true, a) != "" {
 		t.Error("no change, no period")
+	}
+	if periodOf(nil, false, a) != periodUnknown || periodOf([]time.Time{a, b}, false, b) != periodUnknown {
+		t.Error("no schedule held: unknown, whatever the instant")
+	}
+}
+
+// heldLater holds no summary until the returned function is called, then refs' summaries (the worked examples').
+func heldLater(t *testing.T, refs ...string) func() {
+	t.Helper()
+	pinnedSummaries(t, refs...)
+	held := modellists.HeldFigures()
+	modellists.SetFiguresHeld(func() *modellists.FiguresDocument { return nil })
+	return func() { modellists.SetFiguresHeld(func() *modellists.FiguresDocument { return held }) }
+}
+
+// The re-check's case: 1M Gemini 3.8 Flash input answered at 00:01Z on 1 January, after its list_from, while the gateway
+// held no summary for it. Its schedule was unknown when it was answered, so once the summary arrives (a dated change)
+// the row stays unpriced for good, with the reason prices_not_held: never $0.75 (the introductory price, read as if it
+// were before the change), and not $1.50 inferred later either.
+func TestSavingsARequestAnsweredBeforeItsScheduleWasHeldStaysUnpriced(t *testing.T) {
+	arrive := heldLater(t, flashRef)
+	// date-safe: an instant after the entry's list_from; the clock is set to it.
+	at := time.Date(2027, 1, 1, 0, 1, 0, 0, time.UTC)
+	env := periodEnv(t, at)
+	env.record(uncached(flashRef, at))
+	env.round()
+	arrive()
+	for _, when := range []string{"before the save", "after the save"} {
+		if when == "after the save" {
+			env.clock.Set(at.Add(time.Hour))
+			env.round()
+		}
+		answer := env.query(t, "from=2027-01-01&to=2027-01-01") // date-safe: the local day of the request
+		if answer.Totals.Requests != 1 || answer.Totals.Estimate.PricedRequests != 0 || answer.Totals.Estimate.CostUSD != 0 ||
+			len(answer.Models) != 1 || answer.Models[0].Price != nil || len(answer.Models[0].UnpricedReasons) != 1 ||
+			answer.Models[0].UnpricedReasons[0] != unpricedPricesNotHeld {
+			t.Fatalf("%s: %+v %+v", when, answer.Totals, answer.Models)
+		}
+	}
+	day := storedDay(t, env.store, "2027-01-01") // date-safe: the same day
+	for k, r := range day.rows {
+		if k.pp != periodUnknown || r.pm != "" || len(day.prices) != 0 {
+			t.Fatalf("the stored row: %+v %+v, prices %+v", k, r, day.prices)
+		}
+	}
+}
+
+// An entry whose price states no dated change is priced as before when its summary arrives late.
+func TestSavingsAnEntryWithoutAChangeIsPricedLate(t *testing.T) {
+	arrive := heldLater(t, smallRef)
+	// date-safe: an instant the clock is set to.
+	at := time.Date(2027, 1, 1, 0, 1, 0, 0, time.UTC)
+	env := periodEnv(t, at)
+	env.record(uncached(smallRef, at))
+	env.round()
+	arrive()
+	env.round()
+	if got := env.costOf(t, "from=2027-01-01&to=2027-01-01"); !near(got, 0.5) { // date-safe: the request's day
+		t.Fatalf("$%v, want $0.50", got)
+	}
+}
+
+// An entry id may hold an "@" (google-vertex/claude-fable-5-2@default): the period is a field of its own, never part of
+// the id, so the id is byte-identical in the answer before and after a save and in the stored row and price, on a day
+// with no change and on one with a change.
+func TestSavingsAnEntryIDWithAnAtSignStaysAsItIs(t *testing.T) {
+	const fable = "google-vertex/claude-fable-5-2@default"
+	raw, err := os.ReadFile(filepath.Join("..", "modellists", "testdata", "reading-examples.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var examples struct {
+		Dataset struct {
+			Summaries []map[string]any `json:"summaries"`
+		} `json:"dataset"`
+	}
+	if err = json.Unmarshal(raw, &examples); err != nil {
+		t.Fatal(err)
+	}
+	var large map[string]any
+	for _, summary := range examples.Dataset.Summaries {
+		if summary["ref"] == largeRef {
+			large = summary
+		}
+	}
+	// acme/acme-large's summary (2, then 3 from 2027-02-01T00:00:00Z) under the entry's id.
+	large["ref"], large["provider"], large["model"] = fable, "google-vertex", "claude-fable-5-2@default"
+	summary, _ := json.Marshal(large)
+	doc := &modellists.FiguresDocument{Summaries: map[string]json.RawMessage{fable: summary}}
+	modellists.SetFiguresHeld(func() *modellists.FiguresDocument { return doc })
+	t.Cleanup(func() { modellists.SetFiguresHeld(nil) })
+	for _, c := range []struct {
+		name, day string
+		at        []time.Time
+		cost      float64
+	}{
+		// date-safe: a day before the entry's change, and the day of it; the clock is set to them.
+		{"a day with no change", "2027-01-15", []time.Time{time.Date(2027, 1, 15, 10, 0, 0, 0, time.UTC)}, 2},
+		{"a day with a change", "2027-02-01", []time.Time{time.Date(2027, 1, 31, 23, 0, 0, 0, time.UTC), time.Date(2027, 2, 1, 1, 0, 0, 0, time.UTC)}, 5},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := periodEnv(t, c.at[len(c.at)-1].Add(time.Hour))
+			for _, at := range c.at {
+				env.record(uncached(fable, at))
+			}
+			query := "from=" + c.day + "&to=" + c.day
+			ids := func(when string) {
+				answer := env.query(t, query)
+				if len(answer.Models) != 1 || answer.Models[0].Price == nil || answer.Models[0].Price.ID != fable || !near(answer.Totals.Estimate.CostUSD, c.cost) {
+					t.Fatalf("%s: %+v %+v", when, answer.Totals.Estimate, answer.Models)
+				}
+			}
+			ids("before the save")
+			env.round()
+			ids("after the save")
+			day := storedDay(t, env.store, c.day)
+			for k, r := range day.rows {
+				if k.e != fable || r.pm != fable {
+					t.Fatalf("the stored row: entry %q, price id %q", k.e, r.pm)
+				}
+			}
+			for id := range day.prices {
+				if id.e != fable {
+					t.Fatalf("the stored price's entry: %q", id.e)
+				}
+			}
+			if stored := string(env.store.raw(t, dayKey(c.day))); strings.Count(stored, `"`+fable+`"`) < 2 {
+				t.Fatalf("the stored day: %s", stored)
+			}
+		})
 	}
 }

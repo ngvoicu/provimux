@@ -74,20 +74,30 @@ type priceRef struct {
 // priceBook is the prices in use: the summaries Provimux holds from providers.dev, read at an instant.
 type priceBook struct {
 	priceOf func(ref string, at time.Time) (modellists.PublishedPrice, bool)
-	// changes is modellists.PriceChanges: the instants at which an entry's price in effect changes.
-	changes func(ref string) []time.Time
+	// changes is modellists.PriceChanges: the instants at which an entry's price in effect changes, and whether a
+	// schedule is held for it at all. nil: every entry's price states no change.
+	changes func(ref string) ([]time.Time, bool)
 	at      time.Time
 	held    bool // a providers.dev dataset is held to price by
 }
 
 // A request is priced by the instant it was answered, in UTC, never by the day it is counted under or by when it is
-// saved (02-prices.md section 5): its price period is the latest of the entry's price changes at or before that instant
-// (modellists.PriceChanges: an introductory price's list_from, next_change.at), written as that instant in RFC 3339
-// UTC, or "" before the first and for an entry whose price states no change. A row is one period's, and a day keeps one
-// price per entry and period.
+// saved (02-prices.md section 5). Its price period, a field of its row beside its entry and never part of the entry, is
+// one of three:
+//   - "": the entry's schedule was held when it was answered and no change of its price came before that instant
+//     (an entry whose price states no change is always here);
+//   - the instant of the latest change at or before it (an introductory price's list_from, next_change.at), in RFC 3339
+//     UTC;
+//   - periodUnknown: no schedule was held for the entry when it was answered. Such a row is priced only if the entry,
+//     once known, states no change; where it states one, the row stays unpriced for good: which side of it the
+//     answer fell on is never inferred later.
+const periodUnknown = "unknown"
 
-// periodOf is the price period an answer at the instant at falls in, among changes (in order).
-func periodOf(changes []time.Time, at time.Time) string {
+// periodOf is the price period of an answer at the instant at, by the entry's schedule as held then.
+func periodOf(changes []time.Time, held bool, at time.Time) string {
+	if !held {
+		return periodUnknown
+	}
 	period := ""
 	for _, change := range changes {
 		if at.Before(change) {
@@ -98,44 +108,38 @@ func periodOf(changes []time.Time, at time.Time) string {
 	return period
 }
 
-// priceKey is a day's price id of an entry in a period: the entry, and after its first price change "@" and the
-// period.
-func priceKey(entry, period string) string {
-	if period == "" {
-		return entry
-	}
-	return entry + "@" + period
-}
+// priceID is what a day keeps one price for: an entry and a price period, two fields, never one string.
+type priceID struct{ e, pp string }
 
-// entryOfPriceKey is the entry a day's price id names.
-func entryOfPriceKey(key string) string {
-	entry, _, _ := strings.Cut(key, "@")
-	return entry
-}
-
-// instantOf is the instant a period of entry is priced at: its start; before the entry's first change, the instant just
-// before it; for an entry whose price states no change, the book's. Never the clock where a change separates two
-// prices.
-func (b *priceBook) instantOf(entry, period string) time.Time {
-	if period != "" {
-		if at, err := time.Parse(time.RFC3339Nano, period); err == nil {
-			return at
-		}
-	}
+// instantOf is the instant a period of entry is priced at: its start; for "", the instant just before the entry's
+// first change, or the book's where it states none. false: a period of unknown schedule on an entry that states a
+// change, or whose schedule is still not held.
+func (b *priceBook) instantOf(entry, period string) (time.Time, bool) {
+	var changes []time.Time
+	held := true
 	if b.changes != nil {
-		if changes := b.changes(entry); len(changes) > 0 && !b.at.Before(changes[0]) {
-			return changes[0].Add(-time.Nanosecond)
-		}
+		changes, held = b.changes(entry)
 	}
-	return b.at
+	switch period {
+	case periodUnknown:
+		return b.at, held && len(changes) == 0
+	case "":
+		if len(changes) > 0 {
+			return changes[0].Add(-time.Nanosecond), true
+		}
+		return b.at, true
+	}
+	at, err := time.Parse(time.RFC3339Nano, period)
+	return at, err == nil
 }
 
-// unpricedReason is why a row with entry (none: "") that got no price has none.
-func (b *priceBook) unpricedReason(entry string) string {
+// unpricedReason is why a row with entry (none: "") answered in period that got no price has none. A row answered while
+// no schedule was held for its entry is prices_not_held for good where the entry states a change.
+func (b *priceBook) unpricedReason(entry, period string) string {
 	switch {
 	case entry == "":
 		return unpricedNoEntry
-	case b == nil || !b.held:
+	case b == nil || !b.held || period == periodUnknown:
 		return unpricedPricesNotHeld
 	default:
 		return unpricedNoPrice
@@ -149,7 +153,11 @@ func (b *priceBook) resolvePrice(entry, period string) (ref priceRef, p price, o
 	if b == nil || b.priceOf == nil || entry == "" {
 		return priceRef{}, price{}, false
 	}
-	published, found := b.priceOf(entry, b.instantOf(entry, period))
+	at, known := b.instantOf(entry, period)
+	if !known {
+		return priceRef{}, price{}, false
+	}
+	published, found := b.priceOf(entry, at)
 	if !found || published.Input == nil || published.Output == nil {
 		return priceRef{}, price{}, false
 	}

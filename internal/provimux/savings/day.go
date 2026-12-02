@@ -42,10 +42,19 @@ type dayValue struct {
 	Folded    bool              `json:"folded,omitempty"`
 	Keys      map[string]string `json:"keys"`
 	Prices    map[string]price  `json:"prices"`
-	Rows      []storedRow       `json:"rows"`
+	// PeriodPrices are the prices of an entry in a price period other than "" (priceID): the entry and the period
+	// each in its own field. Absent where the day has none.
+	PeriodPrices []storedPeriodPrice `json:"period_prices,omitempty"`
+	Rows         []storedRow         `json:"rows"`
 	// Requested counts requests by the model name the client sent (only-my-names round 2); absent on
 	// days written before it.
 	Requested []storedRequested `json:"requested,omitempty"`
+}
+
+type storedPeriodPrice struct {
+	E     string `json:"e"`
+	PP    string `json:"pp"`
+	Price price  `json:"price"`
 }
 
 type storedRow struct {
@@ -67,14 +76,14 @@ type dayRows struct {
 	offset  int
 	folded  bool
 	keys    map[string]string
-	prices  map[string]price
+	prices  map[priceID]price
 	rows    map[rowKey]*row
 	regular int // rows that are not folded
 	asked   map[string]*counters
 }
 
 func newDayRows(tz string, offset int) *dayRows {
-	return &dayRows{tz: tz, offset: offset, keys: map[string]string{}, prices: map[string]price{}, rows: map[rowKey]*row{}, asked: map[string]*counters{}}
+	return &dayRows{tz: tz, offset: offset, keys: map[string]string{}, prices: map[priceID]price{}, rows: map[rowKey]*row{}, asked: map[string]*counters{}}
 }
 
 // sortedKeys orders rows by kind, provider, host, model and key, so a value encodes the same bytes
@@ -91,13 +100,17 @@ func compareRowKeys(a, b rowKey) int {
 }
 
 func (d *dayRows) encode(day string) ([]byte, error) {
-	value := dayValue{V: 1, Day: day, TZ: d.tz, UTCOffset: d.offset, Folded: d.folded, Keys: d.keys, Prices: d.prices,
+	value := dayValue{V: 1, Day: day, TZ: d.tz, UTCOffset: d.offset, Folded: d.folded, Keys: d.keys, Prices: map[string]price{},
 		Rows: make([]storedRow, 0, len(d.rows))}
 	if value.Keys == nil {
 		value.Keys = map[string]string{}
 	}
-	if value.Prices == nil {
-		value.Prices = map[string]price{}
+	for _, id := range slices.SortedFunc(maps.Keys(d.prices), func(a, b priceID) int { return cmp.Or(cmp.Compare(a.e, b.e), cmp.Compare(a.pp, b.pp)) }) {
+		if id.pp == "" {
+			value.Prices[id.e] = d.prices[id]
+		} else {
+			value.PeriodPrices = append(value.PeriodPrices, storedPeriodPrice{E: id.e, PP: id.pp, Price: d.prices[id]})
+		}
 	}
 	for _, k := range d.sortedKeys() {
 		r := d.rows[k]
@@ -119,7 +132,12 @@ func decodeDay(data []byte) (*dayRows, error) {
 	d := newDayRows(value.TZ, value.UTCOffset)
 	d.folded = value.Folded
 	maps.Copy(d.keys, value.Keys)
-	maps.Copy(d.prices, value.Prices)
+	for e, p := range value.Prices {
+		d.prices[priceID{e: e}] = p
+	}
+	for _, stored := range value.PeriodPrices {
+		d.prices[priceID{e: stored.E, pp: stored.PP}] = stored.Price
+	}
 	for _, stored := range value.Rows {
 		k := rowKey{k: stored.K, p: stored.P, h: stored.H, m: stored.M, c: stored.C, e: stored.E, pp: stored.PP}
 		if existing, ok := d.rows[k]; ok {
@@ -240,7 +258,8 @@ func (d *dayRows) mergePending(pending map[pendingKey]*counters, secret []byte) 
 
 // assignPrices gives every row without a price the price of its entry in the price period its answers fell in, and the
 // day that price unless it already has one for that entry and period (02-prices.md section 5). Once set, neither
-// changes. A row with no entry, or whose entry has no price, has none.
+// changes. A row with no entry, whose entry has no price, or whose period cannot be priced (periodUnknown on an entry
+// that states a change) has none. The row's pm is its entry; its period stays in its own field.
 func (d *dayRows) assignPrices(book *priceBook) {
 	for k, r := range d.rows {
 		if r.pm != "" || k.folded() {
@@ -250,10 +269,14 @@ func (d *dayRows) assignPrices(book *priceBook) {
 		if !ok {
 			continue
 		}
-		key := priceKey(ref.ID, k.pp)
-		r.pm, r.pmm = key, ref.Match
-		if _, has := d.prices[key]; !has {
-			d.prices[key] = p
+		r.pm, r.pmm = ref.ID, ref.Match
+		if id := (priceID{e: ref.ID, pp: k.pp}); !has(d.prices, id) {
+			d.prices[id] = p
 		}
 	}
+}
+
+func has[K comparable, V any](m map[K]V, k K) bool {
+	_, ok := m[k]
+	return ok
 }
