@@ -334,7 +334,7 @@ components:
           pattern: "^[as]\\.[a-z2-7]{20}$"
           description: |
             The account's marker (answered-by.md 2): an opaque keyed hash, the same as X-Provimux-Account on every
-            answer this account gives and as `account` in GET /v1/models?include=accounts. "a." when the account is
+            answer this account gives and as `account` in GET /v1/models?include=entries. "a." when the account is
             named as its vendor names it (equal markers are one account), "s." when it is this gateway's credential
             (equal markers are one credential). Beside the login's name it tells the operator which marker is which
             login; no answer to a client pairs the two. Left out when models.answered-by is false, and by a gateway
@@ -364,7 +364,7 @@ components:
             What this credential's answers for this model said of themselves (answered-by.md 4.4): the distinct
             providers.dev entries (`<provider>/<model>`) its answers to every client key together named, newest first,
             each with the time of the last answer that named it; null for
-            answers that named none. Per credential and per exact model name. GET /v1/models?include=accounts gives
+            answers that named none. Per credential and per exact model name. GET /v1/models?include=entries gives
             each client key only its own answers' items, with the day only. It is a record of answers and predicts
             nothing: an answer's entry is read from the request the gateway sent for it, so the next answer can
             differ from every item. Empty when no answer of this credential for this model is recorded. An item is

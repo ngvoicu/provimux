@@ -586,7 +586,9 @@ one it is using.
 - `GET /v1/models?include=accounts` adds an `accounts` array to every model, highest priority first, so the first
   entries are the ones Provimux tries first. Without the parameter the list is unchanged. Only this plain
   OpenAI-format list has it: the Codex-format list (`/v1/models?client_version=…`) and the Claude-format list carry no
-  `accounts`.
+  `accounts`. It is a plain list of the accounts, not a source of values: it carries no marker, no record of answers
+  and no price or limit. A tool reads the entries an account names with `include=entries`
+  ([Prices and cache lifetimes for your tools](#prices-and-cache-lifetimes-for-your-tools)).
 - Each account has `provider`, `kind` (`oauth` or `apikey`) and `priority`. An API key with a base URL also has
   `host`, which names the service even when you gave the entry another name (`openrouter.ai` for an entry called
   `openrouter`, `my-router` or anything else). A credential's own email, file and key fields are left out. The name
@@ -627,7 +629,7 @@ models:
 - A response served by an account carries an `X-Provimux-Account` header, next to `X-CPA-AUTH-KIND`. On the Codex
   WebSocket, each turn's `response.created` event carries `provimux_account` beside `cpa_auth_kind`. An answer that
   names no account, an error for example, carries neither.
-- `GET /v1/models?include=accounts` gives each account its marker as `account`, so you can find the row that
+- `GET /v1/models?include=entries` gives each account its marker as `account`, so you can find the row that
   answered.
 - A marker is `a.` or `s.` followed by 20 lower-case letters and digits, for example `a.k3v7qz2m5xw4hn6tb2rc`.
 - `a.` means the marker is made from the account as its provider names it: two equal `a.` markers are one account.
@@ -645,7 +647,8 @@ models:
 A tool behind Provimux can know the price and the cache lifetime of what really answered. When Provimux can map the
 upstream request, an answer names the providers.dev entry of the model the account received, for example
 `anthropic/claude-opus-5-5`. The tool looks the
-entry up and has the figures that apply, without knowing the provider and without guessing from the model's name.
+entry up on providers.dev and has the price and cache lifetime that apply, without knowing the provider and without
+guessing from the model's name.
 
 One name can reach your Anthropic key, OpenRouter or another account, and an alias or a rule can change the model on
 the way.
@@ -657,7 +660,7 @@ So Provimux reads the entry from the request it sent; it never predicts it.
   of each turn's `response.created` (`provimux_entry`, `provimux_model_sent`, `provimux_model`,
   `provimux_model_basis`). A turn the gateway itself sends upstream over a WebSocket (a Codex login with
   `websockets: true`) names the account and no entry.
-- **Before an answer**, `GET /v1/models?include=accounts` gives each account row `answered`: the entries that
+- **Before an answer**, `GET /v1/models?include=entries` gives each account row `answered`: the entries that
   account's answers for that model to your key named, newest first, each with the day of the last one, at most
   four. `"entry": null` means those answers named no entry; `[]` means none is recorded yet. Another key's answers
   are not on your rows. It is a record, not a promise: take the answer's own `X-Provimux-Entry` as soon as there is
@@ -696,11 +699,18 @@ curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
   (the entry Provimux expects for that model on that account where nothing between the route and the wire can change
   it, else `null`), and `adds` (what Provimux adds to an ordinary conversation turn: `{"cache.retention": "1h"}` on a
   Claude login with Claude Code's fingerprint while Claude Code's disguise (cloaking) is on for it, never to a probe, a
-  title helper or a subagent without the 1-hour opt-in. It is `{}` everywhere else: with cloaking off for the account
-  (`cloak` mode `never` or `uncloak`), when Provimux adds no hour to any request; while Anthropic's latest answer for
-  that login's token says it draws on usage credits, as Claude Code (a route whose configuration sets its own
-  credential header does not follow that state and keeps the hour); where a payload rule can change a
-  `cache_control`; and on every account without the fingerprint). No price, lifetime or limit is passed.
+  title helper or a subagent without the 1-hour opt-in. It is `{}`, nothing added, everywhere else: with cloaking off
+  for the account (`cloak` mode `never` or `uncloak`), when Provimux adds no hour to any request; while Anthropic's
+  latest answer for that login's token says it draws on usage credits, as Claude Code (a route whose configuration
+  sets its own credential header does not follow that state and keeps the hour); and on every account without the
+  fingerprint). No price, lifetime or limit is passed.
+- **`adds` is `null`, unknown, where a payload rule of your configuration can reach a request's cache fields**
+  (Claude's `cache_control` or its ttl, OpenAI's and Codex's `prompt_cache_options` or `prompt_cache_retention`), on
+  every account: such a rule can send a lifetime the client never asked for. A tool takes `null` as unknown and
+  refuses a paid action on it.
+- **The hour `adds` states is what Provimux adds to the cache breakpoints that carry no ttl.** A ttl the client wrote
+  itself is not always sent as written: with the default cloaking, a client's own `5m` on its first tool left both
+  lists saying `1h` and the request with no hour at all (design 5.2, known limitation).
 - **From an answer to its entry.** Each answer's `X-Provimux-Entry` names it. Before any answer, take the first
   account's `answered`, else its `expected`.
 - **`expected` is never a guess.** It is `null` wherever the executor still decides the host or the model (Antigravity,
@@ -714,13 +724,13 @@ curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
   list or Home. What is sent upstream is unchanged.
 - **Nothing changes for a client that does not ask.** Without `include` the OpenAI-format list is byte for byte what
   it was.
-- **Contract 1, frozen.** `GET /v1/models?include=figures` (and `GET /v8/management/provimux/figures` for the
-  console) still give the figures object as it was, unchanged, for two more releases; then it is removed. Tools
-  should move to `include=entries`.
+- **Contract 2 is the only one.** Provimux's own figures (contract 1: `include=figures` and
+  `GET /v8/management/provimux/figures`) are gone; `include=figures` is ignored like any unknown value. pi-provimux and
+  pi-cache-keeper read contract 2 only.
 - **The contract** is [`openapi.yaml`](provimux/design/prices-and-cache/openapi.yaml), with example answers beside it.
 
 **How to turn it off.** `models.published-lists: false` keeps Provimux from contacting providers.dev at all: no
-entries held, no figures (`state` is `off`), and no limits in the model lists. `models.answered-by: false` removes the
+entries held, and no limits in the model lists. `models.answered-by: false` removes the
 entries from answers and rows.
 
 ```yaml
@@ -1038,7 +1048,7 @@ it is older after a write that failed, after a second crash before any write, or
 feature; a binding never comes back past its own lifetime.
 
 **Which accounts come back.** A conversation comes back only to an account Provimux can name the way its provider
-names it: an account whose marker in `GET /v1/models?include=accounts` begins with `a.` (see
+names it: an account whose marker in `GET /v1/models?include=entries` begins with `a.` (see
 [Which account answered](#which-account-answered); with `models.answered-by: false` the list shows no marker, and the
 rule is the same). That is every API key, and the logins that hold their provider's own id for the account: Claude
 (an organisation id and an account id), Codex (a workspace and a user), Copilot, Devin, xAI, a Vertex service account,
@@ -1198,7 +1208,8 @@ curl -s "$PROVIMUX/v1/provimux/session-route/release" -H "Authorization: Bearer 
   conversation's next message). Anything else answers `not-seen`: another key's conversation, or one forgotten after
   its binding expired. A show sent the instant a streamed answer ends can also answer as if that message had not been
   sent yet.
-- Each account is shown exactly as in `GET /v1/models?include=accounts`, with its marker
+- Each account is shown exactly as in `GET /v1/models?include=entries`, with its marker and without `answered`,
+  `expected` and `adds`
   ([Which account answered](#which-account-answered)). An account that list no longer shows appears only as
   `{"listed": false}`.
 - On a Codex WebSocket, close the connection **before its next message**. A message on the open connection binds the
@@ -1412,7 +1423,7 @@ In the same round and under the same switch, a second request: `GET https://prov
 the same fixed list of providers for every user, 200 entries a page, at most 10 pages. It is sent at startup, every
 6 hours and on `POST /v8/management/models/refresh`, through your configured proxy, with the `User-Agent`
 `provimux/<version>` and each page's `ETag`. Nothing about your accounts, models or requests is sent. The answer is
-kept in `model-lists/figures.json`, so a start without network has the figures of the last run, with their dates. A
+kept in `model-lists/figures.json`, so a start without network has the entries of the last run, with their dates. A
 dataset dated more than 24 hours ahead of the gateway's clock is refused.
 
 ## Support
