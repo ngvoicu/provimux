@@ -328,8 +328,8 @@ components:
     Route:
       type: object
       description: |
-        One account that serves the name, exactly as a row of `GET /v1/models?include=accounts`
-        gives it. Nothing here identifies the account to a reader except as "the same" or "not the
+        One account that serves the name, exactly as a row of `GET /v1/models?include=entries`
+        gives it, without its `answered`, `expected` and `adds`. Nothing here identifies the account to a reader except as "the same" or "not the
         same" (`account`).
       required: [provider, kind, priority]
       properties:
@@ -359,7 +359,7 @@ components:
       type: object
       additionalProperties: false
       description: |
-        The account a binding names, where `GET /v1/models?include=accounts` does not show it now for
+        The account a binding names, where `GET /v1/models?include=entries` does not show it now for
         this name (disabled, or no longer serving the name): nothing of it is given.
       required: [listed]
       properties:
