@@ -2226,11 +2226,11 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 		)
 	}
 
+	s.provimuxReturn(explicitID != "" && !isSubagent && !isFork, cacheKey, fallbackKey, provimuxMayUse(isKeepalive, available), now) // Provimux: session-route (design section 15)
 	if isKeepalive {
 		return s.pickAntigravityKeepaliveReadOnly(ctx, provider, model, opts, availabilityCandidates, available, err, primaryID, fallbackID, aliasIDs, cacheKey, fallbackKey, aliasKeys, isSubagent, now, entry)
 	}
 
-	s.provimuxReturn(explicitID != "" && !isSubagent && !isFork, cacheKey, fallbackKey, available, now) // Provimux: session-route (design section 15)
 	agProviders, isAG := antigravityAffinityProviders(provider, availabilityCandidates)
 	preferExactModel := s.hasPerModelRebindNever()
 	commitAdvisorBinding := func(
