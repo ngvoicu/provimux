@@ -277,17 +277,17 @@ func TestPendingIsIncluded(t *testing.T) {
 	if before.Totals.Requests != 3 {
 		t.Fatalf("a record not yet written is in the answer: %d", before.Totals.Requests)
 	}
-	// A row priced only by the read is floating: its price is not the day's until the saver writes it.
-	// The opus record joins a row the store already priced; the haiku row is new.
-	if before.Totals.Estimate.FloatingRequests != 1 {
-		t.Fatalf("floating before the round: %d, want 1", before.Totals.Estimate.FloatingRequests)
+	// No row is priced by the read: the opus record joins a row the store already priced, and the new haiku row has
+	// the price decided when its answer was recorded.
+	if before.Totals.Estimate.FloatingRequests != 0 || before.Totals.Estimate.PricedRequests != 3 {
+		t.Fatalf("before the round: %+v", before.Totals.Estimate)
 	}
 	env.round()
 	after := env.query(t, q)
 	if after.Totals.Estimate.FloatingRequests != 0 {
 		t.Fatalf("floating after the round: %d", after.Totals.Estimate.FloatingRequests)
 	}
-	// Counters and amounts are the same; only the basis of the new row changed.
+	// Counters and amounts are the same.
 	b, a := generic(t, before.Totals, "estimate"), generic(t, after.Totals, "estimate")
 	diffJSON(t, b, a)
 	if before.Totals.Estimate.CostUSD != after.Totals.Estimate.CostUSD || before.Totals.Estimate.SavedByCachingUSD != after.Totals.Estimate.SavedByCachingUSD {
@@ -379,7 +379,9 @@ func TestFilters(t *testing.T) {
 func TestFoldedDaysFollowFilters(t *testing.T) {
 	env := newTestEnv(t, nil)
 	env.r.mu.Lock()
-	env.r.deltas[today] = &deltaDay{rows: map[pendingKey]*counters{}, regular: maxRows} // as if the day were full
+	d := newDeltaDay()
+	d.regular = maxRows
+	env.r.deltas[today] = d // as if the day were full
 	env.r.mu.Unlock()
 	env.record(claudeRecord("model-x", "", 1, 0, 0, 1))
 	if a := env.query(t, "period=today"); a.Recording.FoldedDays != 1 {
@@ -397,7 +399,9 @@ func TestTheModelList(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
 	opus := map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}
-	// Yesterday recorded without a price, today with one: mixed. A pair priced only now: current.
+	// A price is decided when a row's first answer is recorded: yesterday's opus row, answered with no summary held,
+	// stays unpriced, today's has the price of its answer (recorded); sonnet, answered with no summary held, stays
+	// unpriced though a later list prices it. No basis is current or mixed any more.
 	yesterday := claudeRecord("claude-opus-5-5", "", 10, 0, 0, 1)
 	yesterday.RequestedAt = testNow.AddDate(0, 0, -1)
 	env.record(yesterday)
@@ -421,7 +425,7 @@ func TestTheModelList(t *testing.T) {
 		}
 		got[m.Model] = basis
 	}
-	if want := map[string]string{"claude-opus-5-5": "mixed", "claude-sonnet-5-5": "current", "swe-2": "null"}; !reflect.DeepEqual(got, want) {
+	if want := map[string]string{"claude-opus-5-5": "recorded", "claude-sonnet-5-5": "null", "swe-2": "null"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("basis %v, want %v", got, want)
 	}
 	if a.Models[0].Model != "claude-opus-5-5" {
@@ -453,17 +457,19 @@ func fullPrices() map[string]modellists.PublishedPrice {
 	}
 }
 
-func TestFloating(t *testing.T) {
+// A day recorded without prices is not valued by a list that arrives later: its rows stay unpriced, prices_not_held,
+// and the read writes nothing.
+func TestALaterListPricesNoRecordedRow(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
 	env.record(claudeRecord("claude-opus-5-5", "", 1_000_000, 0, 0, 0))
 	env.round()
 	file := store.file(t)
 	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
-	env.refreshCache()
 	a := env.query(t, "period=today")
-	if a.Totals.Estimate.FloatingRequests != 1 || a.Totals.Estimate.CostUSD != 4 || a.Totals.Estimate.UnpricedRequests != 0 {
-		t.Fatalf("a day recorded without prices is valued once a list exists: %+v", a.Totals.Estimate)
+	if a.Totals.Estimate.FloatingRequests != 0 || a.Totals.Estimate.CostUSD != 0 || a.Totals.Estimate.UnpricedRequests != 1 ||
+		a.Models[0].UnpricedReasons[0] != unpricedPricesNotHeld {
+		t.Fatalf("a day recorded without prices: %+v %+v", a.Totals.Estimate, a.Models[0])
 	}
 	if !bytes.Equal(file, store.file(t)) {
 		t.Fatal("the query wrote")
