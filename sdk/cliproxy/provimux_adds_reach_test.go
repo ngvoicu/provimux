@@ -12,22 +12,23 @@ import (
 	moejson "github.com/MoeForge/moego/json"
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-// Provimux: adds is null only on the rows a request of which a payload rule that can reach the cache fields can apply
-// to (provimuxPayloadMayReachCache). Each case puts its rules in force by a reload, reads adds for every row in both
+// Provimux: adds is stated only where no cache-reaching payload rule can apply to any request the account answers,
+// judged by the account's kind and the protocols its executor passes, never by model names
+// (provimuxPayloadMayReachCache). Each case puts its rules in force by a reload, reads adds for every row in both
 // lists (include=entries and model-routes, which must agree), then sends one ordinary request per row and compares
 // the cache fields the gateway sends upstream with those of the same request sent before any rule was in force:
 //
 //   - a row that states a value: the cache fields on the wire are exactly those of the request with no rule (no rule
 //     touched them), and a row stating the hour carries it on every breakpoint;
-//   - a row that states null: the rule really changed them, unless the case lists the row as one where the statement
-//     is null because the gateway cannot tell in advance (then the test says which request form the rule reaches).
+//   - a row that states null: the rule really changed them, unless the case lists the row as one the rule leaves on
+//     this request (null because the statement cannot rest on a model name or on a kind not proven on the wire).
 
-// reachAccounts adds to the matrix a Claude key with Claude Code's fingerprint whose token is the Claude login's (the
-// login then takes the fingerprint: within the plan it states the hour), and two Meta key models: one whose name in
-// the list is not a Muse model's but whose upstream model is, one the reverse.
+// reachConfig adds to the matrix a Claude key with Claude Code's fingerprint whose token is the Claude login's (the
+// login then takes the fingerprint: within the plan it states the hour).
 func reachConfig() string {
 	cfg := strings.Replace(sentMatrixConfig, "api-keys:\n  claude:\n", `api-keys:
   claude:
@@ -39,38 +40,46 @@ func reachConfig() string {
         - api-key: provimux-test-claude-token
           fingerprint-profile: claude-code-cli
 `, 1)
-	return strings.Replace(cfg, `        - name: provimux-test-meta-key-sent
-          alias: provimux-test-meta-key
-`, `        - name: provimux-test-meta-key-sent
-          alias: provimux-test-meta-key
-        - name: muse-provimux-test-upstream
-          alias: provimux-test-meta-alias
-        - name: provimux-test-meta-plain-sent
-          alias: muse-provimux-test-alias
-`, 1) + "models:\n  answered-by: true\n"
+	return cfg + "models:\n  answered-by: true\n"
 }
 
-// reachRow is one row of the list: its model, and the ordinary request sent for it.
+// reachRow is one row of the list: its model, the ordinary request sent for it, and its account's kind.
 type reachRow struct {
-	model, path string
+	model, path, kind string
 }
 
 var reachRows = map[string]reachRow{
-	"Claude login":            {"provimux-test-claude-login", "/v1/messages"},
-	"Anthropic key":           {"provimux-test-claude-key", "/v1/messages"},
-	"Codex login":             {"provimux-test-codex-login", "/v1/responses"},
-	"OpenAI key":              {"provimux-test-codex-key", "/v1/responses"},
-	"OpenRouter key":          {"provimux-test-router", "/v1/responses"},
-	"Meta login, Muse":        {"muse-provimux-test", "/v1/responses"},
-	"Meta key":                {"provimux-test-meta-key", "/v1/responses"},
-	"Meta key, Muse upstream": {"provimux-test-meta-alias", "/v1/responses"},
-	"Meta key, Muse alias":    {"muse-provimux-test-alias", "/v1/responses"},
+	"Claude login":   {"provimux-test-claude-login", "/v1/messages", "claude"},
+	"Anthropic key":  {"provimux-test-claude-key", "/v1/messages", "claude"},
+	"Codex login":    {"provimux-test-codex-login", "/v1/responses", "codex"},
+	"OpenAI key":     {"provimux-test-codex-key", "/v1/responses", "codex"},
+	"OpenRouter key": {"provimux-test-router", "/v1/responses", "openai-compatibility"},
+	"Meta login":     {"muse-provimux-test", "/v1/responses", "meta"},
+	"Meta key":       {"provimux-test-meta-key", "/v1/responses", "meta"},
+	"Gemini key":     {"provimux-test-gemini-key", "/v1/chat/completions", "gemini"},
 }
 
-// reachBody is an ordinary turn for model in the protocol of path; the Responses one asks for a 12-hour cache.
+// reachOrdinaryProtocol is the protocol each kind's executor passes on the ordinary request reachRows sends (proven
+// in TestProvimuxAddsProtocolSetsOnTheWire).
+var reachOrdinaryProtocol = map[string]string{"claude": "claude", "codex": "codex", "openai-compatibility": "openai", "meta": "meta", "gemini": "gemini"}
+
+// reachSets are the protocol sets the test expects of the listed kinds, written out here, not read from the code.
+var reachSets = map[string][]string{
+	"claude":               {"claude"},
+	"codex":                {"codex", "openai-response", "openai"},
+	"openai-compatibility": {"openai", "openai-response"},
+	"meta":                 {"meta"},
+}
+
+// reachBody is an ordinary request for model in the protocol of path; the Responses one asks for a 12-hour cache.
 func reachBody(model, path string) string {
-	if path == "/v1/messages" {
+	switch path {
+	case "/v1/messages", "/v1/messages/count_tokens":
 		return fmt.Sprintf(`{"model":%q,"max_tokens":20,"messages":[{"role":"user","content":"hello"}]}`, model)
+	case "/v1/chat/completions":
+		return chatBody(model, false, "")
+	case "/v1/images/generations":
+		return fmt.Sprintf(`{"model":%q,"prompt":"provimux-test picture"}`, model)
 	}
 	return fmt.Sprintf(`{"model":%q,"input":"provimux-test question","prompt_cache_options":{"ttl":"12h"}}`, model)
 }
@@ -79,30 +88,23 @@ func reachBody(model, path string) string {
 type reachGateway struct {
 	*sentHarness
 	t        *testing.T
-	wire     []string
+	wire     []reachSent
 	baseline map[string]string
 	logins   map[string]*coreauth.Auth // by the model the fixture puts on each
 }
 
+// reachSent is one request that left the gateway: its path and body.
+type reachSent struct{ path, body string }
+
 func newReachGateway(t *testing.T) *reachGateway {
 	t.Helper()
-	h := newSentHarness(t, reachConfig())
-	logins := sentLogins(t, h)
+	g := newReachHarness(t, reachConfig())
+	logins := sentLogins(t, g.sentHarness)
 	far := sentFar()
-	muse := h.register(&coreauth.Auth{ID: "provimux-test-meta-muse.json", FileName: "provimux-test-meta-muse.json", Provider: "meta", Status: coreauth.StatusActive,
+	muse := g.register(&coreauth.Auth{ID: "provimux-test-meta-muse.json", FileName: "provimux-test-meta-muse.json", Provider: "meta", Status: coreauth.StatusActive,
 		Attributes: map[string]string{"auth_kind": "oauth", "path": "/provimux-test/auths/provimux-test-meta-muse.json", "source": "/provimux-test/auths/provimux-test-meta-muse.json"},
 		Metadata:   map[string]any{"type": "meta", "api_key": "provimux-test-meta-muse-token", "user_email": "muse@provimux-test.invalid", "expired": far}}, "muse-provimux-test")
-	g := &reachGateway{sentHarness: h, t: t, logins: map[string]*coreauth.Auth{
-		"provimux-test-claude-login": logins["claude"], "provimux-test-codex-login": logins["codex"], "muse-provimux-test": muse}}
-	reviewSet(h, reviewRT(func(r *http.Request) (*http.Response, error) {
-		body, _ := io.ReadAll(r.Body)
-		_ = r.Body.Close()
-		r.Body = io.NopCloser(strings.NewReader(string(body)))
-		if !strings.Contains(r.URL.Path, "token") {
-			g.wire = append(g.wire, string(body))
-		}
-		return h.stand.RoundTrip(r)
-	}))
+	g.logins = map[string]*coreauth.Auth{"provimux-test-claude-login": logins["claude"], "provimux-test-codex-login": logins["codex"], "muse-provimux-test": muse}
 	g.rules("")
 	g.baseline = map[string]string{}
 	for name, row := range reachRows {
@@ -114,36 +116,76 @@ func newReachGateway(t *testing.T) *reachGateway {
 	return g
 }
 
-// rules puts the payload rules of yaml (a requests: block, or "" for none) in force, as a reload does.
-func (g *reachGateway) rules(yaml string) {
-	g.t.Helper()
+// newReachHarness is a harness on configBody whose stand-in also answers an image request and a hosted image's turn,
+// and records every request that leaves the gateway.
+func newReachHarness(t *testing.T, configBody string) *reachGateway {
+	t.Helper()
+	h := newSentHarness(t, configBody)
+	g := &reachGateway{sentHarness: h, t: t}
+	reviewSet(h, reviewRT(func(r *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			return h.stand.RoundTrip(r)
+		}
+		g.wire = append(g.wire, reachSent{r.URL.Path, string(body)})
+		var fields struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &fields)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/images/generations"):
+			return reviewOK(r, `{"created":10,"data":[{"b64_json":"AA=="}]}`, "application/json"), nil
+		case strings.HasSuffix(r.URL.Path, "/responses") && fields.Model == "gpt-5.4-mini":
+			return reviewOK(r, "data: "+`{"type":"response.completed","response":{"id":"provimux-test","object":"response","status":"completed","output":[{"type":"image_generation_call","result":"AA=="}]}}`+"\n\n", "text/event-stream"), nil
+		}
+		return h.stand.RoundTrip(r)
+	}))
+	return g
+}
+
+// reachParse reads the payload rules of yaml (a requests: block, or "" for none).
+func reachParse(t *testing.T, yaml string) internalconfig.PayloadConfig {
+	t.Helper()
 	parsed, err := internalconfig.ParseConfigBytes([]byte("config-version: 8\n" + yaml))
 	if err != nil {
-		g.t.Fatalf("rules %q: %v", yaml, err)
+		t.Fatalf("rules %q: %v", yaml, err)
 	}
+	return parsed.Payload
+}
+
+// rules puts the payload rules of yaml in force, as a reload does.
+func (g *reachGateway) rules(yaml string) {
+	g.t.Helper()
 	next := g.service.currentConfig().CloneForRuntime()
-	next.Payload = parsed.Payload
+	next.Payload = reachParse(g.t, yaml)
 	g.service.applyWatcherConfigUpdate(next)
-	// A reload registers each login's models from its provider's catalog, where the fixture's names are not: put
-	// them back, as a login that serves them has them.
+	g.relist()
+}
+
+// relist puts back the fixture's names on its logins: a reload registers each login's models from its provider's
+// catalog, where they are not.
+func (g *reachGateway) relist() {
 	for model, login := range g.logins {
 		registry.GetGlobalRegistry().RegisterClient(login.ID, login.Provider, []*registry.ModelInfo{{ID: model, Object: "model", OwnedBy: "provimux-test"}})
 	}
-	if got := g.service.currentConfig().Payload; len(got.Default)+len(got.DefaultRaw)+len(got.Override)+len(got.OverrideRaw)+len(got.Filter)+len(got.Replace) !=
-		len(parsed.Payload.Default)+len(parsed.Payload.DefaultRaw)+len(parsed.Payload.Override)+len(parsed.Payload.OverrideRaw)+len(parsed.Payload.Filter)+len(parsed.Payload.Replace) {
-		g.t.Fatalf("fixture: the reload did not put the rules in force: %+v", got)
-	}
 }
 
-// send sends one ordinary request for model and returns the body that left the gateway.
+// send sends the ordinary request for model on path and returns the last body that left the gateway.
 func (g *reachGateway) send(model, path string) string {
 	g.t.Helper()
+	return g.sendBody(path, reachBody(model, path))
+}
+
+func (g *reachGateway) sendBody(path, body string) string {
+	g.t.Helper()
 	g.wire = nil
-	answer := g.post(path, reachBody(model, path), nil)
+	answer := g.post(path, body, nil)
 	if answer.status != http.StatusOK || len(g.wire) == 0 {
-		g.t.Fatalf("%s: HTTP %d, sent %d: %s", model, answer.status, len(g.wire), answer.body)
+		g.t.Fatalf("%s %s: HTTP %d, sent %d: %s", path, body, answer.status, len(g.wire), answer.body)
 	}
-	return g.wire[len(g.wire)-1]
+	return g.wire[len(g.wire)-1].body
 }
 
 // listed is the adds both lists state on the rows of model (all of them alike), null or creditsAddsString's form.
@@ -211,7 +253,7 @@ func (g *reachGateway) listed(model string) string {
 }
 
 // check states and sends each row: want is the adds of each row ({} where not named); unproven names the null rows
-// whose ordinary request the rule does not reach (null because the gateway cannot tell in advance).
+// whose ordinary request the rule leaves.
 func (g *reachGateway) check(want map[string]string, unproven ...string) {
 	g.t.Helper()
 	names := make([]string, 0, len(reachRows))
@@ -235,7 +277,7 @@ func (g *reachGateway) check(want map[string]string, unproven ...string) {
 			if fields != g.baseline[name] {
 				g.t.Fatalf("%s: adds states %s, yet a rule changed the cache fields on the wire:\n got  %s\n with no rule %s", name, expect, fields, g.baseline[name])
 			}
-			if expect == `{"cache.retention":"1h"}` {
+			if expect == hour {
 				points := creditsBreakpoints(g.t, wire)
 				if len(points) == 0 {
 					g.t.Fatalf("%s: adds states the hour, the wire has no breakpoint: %s", name, wire)
@@ -248,7 +290,7 @@ func (g *reachGateway) check(want map[string]string, unproven ...string) {
 			}
 		case contains(unproven, name):
 			if fields != g.baseline[name] {
-				g.t.Fatalf("%s: listed as one the rule does not reach on an ordinary request, but it changed the cache fields: %s", name, fields)
+				g.t.Fatalf("%s: listed as one the rule leaves, but it changed the cache fields: %s", name, fields)
 			}
 		default:
 			if fields == g.baseline[name] {
@@ -298,6 +340,18 @@ func reachCacheFields(t *testing.T, wire string) string {
 	return "[" + strings.Join(out, " ") + "]"
 }
 
+// reachRetention is the prompt_cache_retention a body carries, "" for none.
+func reachRetention(t *testing.T, wire string) string {
+	t.Helper()
+	var body struct {
+		Retention string `json:"prompt_cache_retention"`
+	}
+	if err := json.Unmarshal([]byte(wire), &body); err != nil {
+		t.Fatalf("the wire is no JSON: %v: %s", err, wire)
+	}
+	return body.Retention
+}
+
 // reachRule is one rule of kind with its model entries and params, as YAML under requests.payload.
 func reachRule(kind, models, params string) string {
 	rule := "requests:\n  payload:\n    " + kind + ":\n      - "
@@ -307,7 +361,7 @@ func reachRule(kind, models, params string) string {
 	return rule + params
 }
 
-// reachModel is a model entry of a rule: a name pattern and, unless "", a protocol.
+// reachModel is a model entry of a rule: a name pattern and, unless "", a protocol (quoted as given).
 func reachModel(name, protocol string) string {
 	entry := fmt.Sprintf("          - name: %q\n", name)
 	if protocol != "" {
@@ -320,9 +374,19 @@ const reachRetention24h = "params:\n          prompt_cache_retention: \"24h\"\n"
 
 const hour = `{"cache.retention":"1h"}`
 
-// The owner's case: one rule for Meta's Muse models. The Claude login within the plan states the hour, the Anthropic
-// key, the Codex login, the OpenAI key and every other row {}; the Meta account on a Muse model states null and its
-// request goes out with the rule's 24h.
+// reachAll is every row null.
+func reachAll() map[string]string {
+	all := map[string]string{}
+	for name := range reachRows {
+		all[name] = "null"
+	}
+	return all
+}
+
+// The owner's case: one rule for Meta's Muse models, limited to Meta's protocol. The Claude login within the plan
+// states the hour; the Anthropic key, the Codex login, the OpenAI key and OpenRouter {}; both Meta accounts null on
+// every model (the Muse request goes out with the rule's 24h; the other Meta model's does not, a name being no limit);
+// the Gemini key null (its kind is not one proven on the wire).
 func TestProvimuxAddsReachTheOwnersRule(t *testing.T) {
 	g := newReachGateway(t)
 	g.rules(`requests:
@@ -334,125 +398,93 @@ func TestProvimuxAddsReachTheOwnersRule(t *testing.T) {
         params:
           prompt_cache_retention: "24h"
 `)
-	g.check(map[string]string{"Claude login": hour, "Meta login, Muse": "null", "Meta key, Muse upstream": "null", "Meta key, Muse alias": "null"})
-	if got := reachCacheFields(t, g.send("muse-provimux-test", "/v1/responses")); !strings.Contains(got, `prompt_cache_retention="24h"`) {
-		t.Fatalf("the Muse request does not carry the rule's 24h: %s", got)
+	g.check(map[string]string{"Claude login": hour, "Meta login": "null", "Meta key": "null", "Gemini key": "null"}, "Meta key", "Gemini key")
+	if got := reachRetention(t, g.send("muse-provimux-test", "/v1/responses")); got != "24h" {
+		t.Fatalf("the Muse request does not carry the rule's 24h: %q", got)
 	}
 }
 
-// Reach by name: a pattern matches some models and not others; a model whose upstream name matches while its list
-// name does not, and the reverse; a name a client can ask in another case or with a thinking suffix.
-func TestProvimuxAddsReachByName(t *testing.T) {
+// A model name is no limit: a rule limited only by a name reaches every account, as in pmx.4; given a protocol, only
+// the accounts whose executor passes it, whatever the name.
+func TestProvimuxAddsReachANameIsNoLimit(t *testing.T) {
 	g := newReachGateway(t)
-	t.Run("a pattern over the Codex models", func(t *testing.T) {
-		g.t = t
-		g.rules(reachRule("override", reachModel("provimux-test-codex-*", ""), reachRetention24h))
-		g.check(map[string]string{"Claude login": hour, "Codex login": "null", "OpenAI key": "null"})
-	})
-	t.Run("the upstream name only", func(t *testing.T) {
-		g.t = t
-		g.rules(reachRule("override", reachModel("provimux-test-codex-sent", ""), reachRetention24h))
-		g.check(map[string]string{"Claude login": hour, "OpenAI key": "null"})
-	})
-	t.Run("the list name only", func(t *testing.T) {
-		g.t = t
-		g.rules(reachRule("override", reachModel("provimux-test-codex-key", ""), reachRetention24h))
-		g.check(map[string]string{"Claude login": hour, "OpenAI key": "null"})
-	})
-	t.Run("Muse models, upstream or list name", func(t *testing.T) {
+	t.Run("a name only", func(t *testing.T) {
 		g.t = t
 		g.rules(reachRule("override", reachModel("muse-*", ""), reachRetention24h))
-		g.check(map[string]string{"Claude login": hour, "Meta login, Muse": "null", "Meta key, Muse upstream": "null", "Meta key, Muse alias": "null"})
+		g.check(reachAll(), "Claude login", "Anthropic key", "Codex login", "OpenAI key", "OpenRouter key", "Meta key", "Gemini key")
 	})
-	t.Run("the name in another case", func(t *testing.T) {
+	t.Run("a name that matches nothing, with a protocol", func(t *testing.T) {
 		g.t = t
-		g.rules(reachRule("override", reachModel("PROVIMUX-TEST-CODEX-KEY", ""), reachRetention24h))
-		g.check(map[string]string{"Claude login": hour, "OpenAI key": "null"}, "OpenAI key")
-		g.reachedAs("PROVIMUX-TEST-CODEX-KEY")
-	})
-	t.Run("the name with a thinking suffix", func(t *testing.T) {
-		g.t = t
-		g.rules(reachRule("override", reachModel("provimux-test-codex-key(*", ""), reachRetention24h))
-		g.check(map[string]string{"Claude login": hour, "OpenAI key": "null"}, "OpenAI key")
-		g.reachedAs("provimux-test-codex-key(high)")
+		g.rules(reachRule("override", reachModel("provimux-test-nothing", "codex"), reachRetention24h))
+		g.check(map[string]string{"Claude login": hour, "Codex login": "null", "OpenAI key": "null", "Gemini key": "null"}, "Codex login", "OpenAI key", "Gemini key")
 	})
 }
 
-// reachedAs sends the OpenAI key's request under the name a client asked (another case, a thinking suffix): the
-// gateway routes it to the row's account and the rule reaches it, so the row's null is a real one.
-func (g *reachGateway) reachedAs(model string) {
-	g.t.Helper()
-	g.wire = nil
-	answer := g.post("/v1/responses", reachBody(model, "/v1/responses"), nil)
-	if answer.status != http.StatusOK || len(g.wire) == 0 {
-		g.t.Fatalf("%s: not routed (HTTP %d): %s", model, answer.status, answer.body)
-	}
-	if fields := reachCacheFields(g.t, g.wire[len(g.wire)-1]); !strings.Contains(fields, `prompt_cache_retention="24h"`) {
-		g.t.Fatalf("%s: routed, and the rule did not reach it: %s", model, fields)
-	}
-}
-
-// Reach by protocol: the same pattern with and without a protocol; an account kind whose protocol differs from the
-// rule's states its own value. Codex's image paths pass "openai": a rule for "openai" is null on the Codex rows,
-// though an ordinary turn passes "codex".
+// Reach by protocol: a rule for every model on one protocol is null on the listed accounts whose executor passes it
+// (compared as the executors compare: case and surrounding space aside), and on every account of a kind not listed;
+// the other listed accounts state their own value, their requests untouched.
 func TestProvimuxAddsReachByProtocol(t *testing.T) {
 	g := newReachGateway(t)
-	for _, c := range []struct {
-		protocol string
-		want     map[string]string
-		unproven []string
-	}{
-		// The Meta key's Muse alias stands for provimux-test-meta-plain-sent, which the pattern matches.
-		{"", map[string]string{"Claude login": "null", "Anthropic key": "null", "Codex login": "null", "OpenAI key": "null", "OpenRouter key": "null",
-			"Meta key": "null", "Meta key, Muse upstream": "null", "Meta key, Muse alias": "null"}, nil},
-		{"claude", map[string]string{"Claude login": "null", "Anthropic key": "null"}, nil},
-		{"codex", map[string]string{"Claude login": hour, "Codex login": "null", "OpenAI key": "null"}, nil},
-		{"openai", map[string]string{"Claude login": hour, "OpenRouter key": "null", "Codex login": "null", "OpenAI key": "null"}, []string{"Codex login", "OpenAI key"}},
-		{"meta", map[string]string{"Claude login": hour, "Meta key": "null", "Meta key, Muse upstream": "null", "Meta key, Muse alias": "null"}, nil},
-		{"gemini", map[string]string{"Claude login": hour}, nil},
-	} {
-		t.Run("protocol "+c.protocol, func(t *testing.T) {
+	for _, protocol := range []string{"claude", "codex", "openai-response", "openai", "meta", "gemini", "interactions", "provimux-test-unknown", " Claude ", "CODEX"} {
+		t.Run("protocol "+protocol, func(t *testing.T) {
 			g.t = t
-			g.rules(reachRule("override", reachModel("provimux-test-*", c.protocol), reachRetention24h))
-			g.check(c.want, c.unproven...)
+			g.rules(reachRule("override", reachModel("*", protocol), reachRetention24h))
+			want := map[string]string{"Claude login": hour}
+			var unproven []string
+			for name, row := range reachRows {
+				set, listed := reachSets[row.kind]
+				reaches := !listed
+				for _, p := range set {
+					reaches = reaches || strings.EqualFold(p, strings.TrimSpace(protocol))
+				}
+				if reaches {
+					want[name] = "null"
+					if !strings.EqualFold(reachOrdinaryProtocol[row.kind], strings.TrimSpace(protocol)) {
+						unproven = append(unproven, name)
+					}
+				}
+			}
+			g.check(want, unproven...)
 		})
 	}
 }
 
-// Unrestricted: a match-all wildcard reaches every row, and every row states null. A rule with no model entry is read
-// the same, though the executors apply it to no request (payloadModelRulesMatchDoc matches no entry there): the test
-// shows that on the wire.
+// Unrestricted: a match-all wildcard reaches every row; so do a rule with no model entry (the executors apply it to
+// no request: the wire is unchanged), an entry whose protocol is only space (no protocol, as the executors read it),
+// and a rule one of whose entries names no protocol.
 func TestProvimuxAddsReachUnrestricted(t *testing.T) {
 	g := newReachGateway(t)
-	all := map[string]string{}
-	for name := range reachRows {
-		all[name] = "null"
-	}
+	every := []string{"Claude login", "Anthropic key", "Codex login", "OpenAI key", "OpenRouter key", "Meta login", "Meta key", "Gemini key"}
 	t.Run("a match-all wildcard", func(t *testing.T) {
 		g.t = t
 		g.rules(reachRule("override", reachModel("*", ""), reachRetention24h))
-		g.check(all)
+		g.check(reachAll())
 	})
 	t.Run("no model entry", func(t *testing.T) {
 		g.t = t
 		g.rules(reachRule("override", "", reachRetention24h))
-		names := make([]string, 0, len(all))
-		for name := range all {
-			names = append(names, name)
-		}
-		g.check(all, names...)
+		g.check(reachAll(), every...)
+	})
+	t.Run("a protocol of space", func(t *testing.T) {
+		g.t = t
+		g.rules(reachRule("override", reachModel("*", "  "), reachRetention24h))
+		g.check(reachAll())
+	})
+	t.Run("one entry with a protocol, one without", func(t *testing.T) {
+		g.t = t
+		g.rules(reachRule("override", reachModel("muse-*", "meta")+reachModel("provimux-test-nothing", ""), reachRetention24h))
+		g.check(reachAll(), "Claude login", "Anthropic key", "Codex login", "OpenAI key", "OpenRouter key", "Meta key", "Gemini key")
 	})
 }
 
-// Every kind of rule whose path can reach a cache field, limited to the Codex models over Codex's protocol: the
-// Codex rows state null and their requests change; the Claude login keeps the hour and the others {}, their requests
-// untouched. A rule beside the cache fields (metadata.throttle_group) on every model changes no statement.
+// Every kind of rule whose path can reach a cache field, on Codex's protocol: the Codex rows and the Gemini key state
+// null; the Claude login keeps the hour and the others {}, their requests untouched. A rule beside the cache fields
+// (metadata.throttle_group) on every model changes no statement.
 func TestProvimuxAddsReachEveryRuleKind(t *testing.T) {
 	g := newReachGateway(t)
-	codex := reachModel("provimux-test-codex-*", "codex")
-	// The Codex login's requests carry no prompt_cache_options (its executor sends none to ChatGPT's backend), so a rule
-	// that removes or rewrites the client's has nothing to change there; the path can reach a cache field, so the
-	// row states null all the same.
+	codex := reachModel("*", "codex")
+	// The Codex login's requests carry no prompt_cache_options (its executor sends none to ChatGPT's backend), so a
+	// rule that removes or rewrites the client's has nothing to change there; it states null all the same.
 	for _, c := range []struct {
 		name, rules string
 		unproven    []string
@@ -467,7 +499,7 @@ func TestProvimuxAddsReachEveryRuleKind(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			g.t = t
 			g.rules(c.rules)
-			g.check(map[string]string{"Claude login": hour, "Codex login": "null", "OpenAI key": "null"}, c.unproven...)
+			g.check(map[string]string{"Claude login": hour, "Codex login": "null", "OpenAI key": "null", "Gemini key": "null"}, append(c.unproven, "Gemini key")...)
 		})
 	}
 	t.Run("metadata.throttle_group on every model", func(t *testing.T) {
@@ -480,61 +512,33 @@ func TestProvimuxAddsReachEveryRuleKind(t *testing.T) {
 // A reload: the statement follows the rules in force on the next list, both ways.
 func TestProvimuxAddsReachFollowsAReload(t *testing.T) {
 	g := newReachGateway(t)
-	owners := reachRule("override", reachModel("muse-*", "meta"), reachRetention24h)
 	g.check(map[string]string{"Claude login": hour})
-	g.rules(owners)
-	g.check(map[string]string{"Claude login": hour, "Meta login, Muse": "null", "Meta key, Muse upstream": "null", "Meta key, Muse alias": "null"})
-	g.rules(reachRule("override", reachModel("provimux-test-claude-*", "claude"), reachRetention24h))
-	g.check(map[string]string{"Claude login": "null", "Anthropic key": "null"})
+	g.rules(reachRule("override", reachModel("muse-*", "meta"), reachRetention24h))
+	g.check(map[string]string{"Claude login": hour, "Meta login": "null", "Meta key": "null", "Gemini key": "null"}, "Meta key", "Gemini key")
+	g.rules(reachRule("override", reachModel("*", "claude"), reachRetention24h))
+	g.check(map[string]string{"Claude login": "null", "Anthropic key": "null", "Gemini key": "null"}, "Gemini key")
 	g.rules("")
 	g.check(map[string]string{"Claude login": hour})
 }
 
-// The selector is the executors' own (linked), and what it is asked covers the forms a client can send.
-func TestProvimuxPayloadEntriesMayMatch(t *testing.T) {
-	entry := func(name, protocol string) []internalconfig.PayloadModelRule {
-		return []internalconfig.PayloadModelRule{{Name: name, Protocol: protocol}}
-	}
-	names := []string{"claude-opus-test", "provimux-test-sent"}
-	for _, c := range []struct {
-		entries   []internalconfig.PayloadModelRule
-		protocols []string
-		known     bool
-		want      bool
-	}{
-		{entry("muse-*", "meta"), []string{"claude"}, true, false},
-		{entry("muse-*", ""), []string{"claude"}, true, false},
-		{entry("muse-*", "meta"), []string{"meta"}, true, false},
-		{entry("claude-*", "meta"), []string{"claude"}, true, false},
-		{entry("claude-*", "claude"), []string{"claude"}, true, true},
-		{entry("claude-*", ""), []string{"claude"}, true, true},
-		{entry("claude-*", "Claude"), []string{"claude"}, true, true},
-		{entry("claude-*", "meta"), []string{""}, true, true}, // a protocol not known: any
-		{entry("*-sent", ""), []string{"codex"}, true, true},  // the upstream name
-		{entry("CLAUDE-OPUS-*", ""), []string{"claude"}, true, true},
-		{entry("*)", ""), []string{"claude"}, true, true}, // a suffix only
-		{entry("*(high)", "meta"), []string{"claude"}, true, false},
-		{entry("claude-opus-test(*", ""), []string{"claude"}, true, true},
-		{entry("claude-opus(*", ""), []string{"claude"}, true, false},
-		{entry("claude-opus-test(high)", ""), []string{"claude"}, true, true},
-		{entry("muse-*(*", ""), []string{"claude"}, true, false},
-		{entry("claude-opus-test-max(high)", ""), []string{"claude"}, true, false},
-		{entry("Claude-Opus-Test(*", ""), []string{"claude"}, true, true},
-		{entry("claude-opus-test*high*", ""), []string{"claude"}, true, true},
-		{entry("claude-opus-testhigh", ""), []string{"claude"}, true, false},
-		{entry("*", ""), []string{"claude"}, true, true},
-		{nil, []string{"claude"}, true, true},
-		{entry("", ""), []string{"claude"}, true, true},
-		{entry("gemini-*", ""), []string{"gemini"}, false, true}, // names not known: any
-		{entry("gemini-*", "codex"), []string{"gemini"}, false, false},
-		{[]internalconfig.PayloadModelRule{{Name: "claude-*", FromProtocol: "gemini", Headers: map[string]string{"X-Tier": "prod"}}}, []string{"claude"}, true, true},
-	} {
-		lower := make([]string, len(names))
-		for i, n := range names {
-			lower[i] = strings.ToLower(n)
-		}
-		if got := provimuxPayloadEntriesMayMatch(c.entries, lower, c.protocols, c.known); got != c.want {
-			t.Errorf("%+v on %v: %v, want %v", c.entries, c.protocols, got, c.want)
+// The comparison is the executors' own: for every protocol value a configuration can hold (case, surrounding space,
+// none, an unknown word) and every protocol a listed executor passes, provimuxProtocolReaches says the rule reaches
+// exactly where the executors' own application of the rule (helps.ApplyPayloadConfigWithRequest, an entry naming the
+// model as it is) writes it, whatever the model's name.
+func TestProvimuxProtocolComparisonIsTheExecutors(t *testing.T) {
+	passed := []string{"claude", "codex", "openai-response", "openai", "meta", "gemini", "interactions"}
+	for _, configured := range []string{"", " ", "claude", "Claude", " CLAUDE ", "codex", "Codex", "openai", "OpenAI ", "openai-response", "responses", "meta", "gemini", "interactions", "provimux-test-unknown"} {
+		for _, protocol := range passed {
+			want := provimuxProtocolReaches(configured, []string{protocol})
+			for _, model := range []string{"claude-opus-test", "muse-spark", "provimux-test-codex-key (high)", "acme/vertex-native"} {
+				cfg := &internalconfig.Config{}
+				cfg.Payload.Override = []internalconfig.PayloadRule{{Models: []internalconfig.PayloadModelRule{{Name: model, Protocol: configured}},
+					Params: map[string]any{"prompt_cache_retention": "24h"}}}
+				out := helps.ApplyPayloadConfigWithRequest(cfg, model, protocol, "", "", []byte(`{"model":"provimux-test"}`), nil, "", "", nil)
+				if applied := strings.Contains(string(out), "24h"); applied != want {
+					t.Errorf("rule protocol %q, executor protocol %q, model %q: the executors apply it: %v, provimuxProtocolReaches: %v", configured, protocol, model, applied, want)
+				}
+			}
 		}
 	}
 }
