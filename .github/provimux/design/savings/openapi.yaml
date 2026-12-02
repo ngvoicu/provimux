@@ -620,8 +620,8 @@ components:
             `no_entry` (their answers named no providers.dev entry; days recorded before prices came by entry are
             among them), `no_price` (the entry they named publishes no price for the tokens they used),
             `prices_not_held` (no providers.dev summary is held to price them by, or none was held for their entry when
-            they were answered and its price states a dated change: which side of it they fell on is not known, and
-            they stay unpriced). Empty when every request is priced.
+            they were answered: those stay unpriced for good, whatever a later summary says). Empty when every request
+            is priced.
             A client treats a value it does not know as an unknown reason.
     Price:
       type: object
