@@ -1,11 +1,14 @@
 package cliproxy
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	sdkauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -18,6 +21,12 @@ import (
 // maxTokens and maxOutputTokens per id). The answer states no thinking levels and no modalities:
 // those stay unknown for such a model. Ids upstream's own catalog tool skips as internal or
 // experimental are not added.
+//
+// Since 8.1.9 upstream adds such models itself (addAntigravityCatalogModelInfos, after this
+// function, skipping ids already present), from its own parse of the same answer. Here its rules
+// hold too: the business-only orchestrator ids are learned only for a business account, and a
+// field the answer states that is not recorded here (modalities, thinking levels) is taken from
+// upstream's parse.
 
 type provimuxAntigravityList struct {
 	fetchedAt time.Time
@@ -61,9 +70,10 @@ func provimuxAntigravityModels(cfg *config.Config, auth *coreauth.Auth, catalog 
 			known[normalizeAntigravityFetchedModelID(model.ID)] = struct{}{}
 		}
 	}
+	business := provimuxAntigravityBusiness(auth)
 	ids := make([]string, 0, len(hints.ModelIDs))
 	for id := range hints.ModelIDs {
-		if _, ok := known[id]; !ok && !provimuxAntigravityInternal(id) {
+		if _, ok := known[id]; !ok && !provimuxAntigravityInternal(id) && (business || !provimuxAntigravityBusinessOnly(id)) {
 			ids = append(ids, id)
 		}
 	}
@@ -77,6 +87,9 @@ func provimuxAntigravityModels(cfg *config.Config, auth *coreauth.Auth, catalog 
 			}
 			model.ContextLength, model.MaxCompletionTokens = description.MaxTokens, description.MaxOutputTokens
 		}
+		if parsed, ok := hints.catalogModels[id]; ok {
+			provimuxAntigravityFill(model, parsed)
+		}
 		learned = append(learned, model)
 	}
 	provimuxNoteAntigravityList(auth, hints, learned)
@@ -84,6 +97,46 @@ func provimuxAntigravityModels(cfg *config.Config, auth *coreauth.Auth, catalog 
 		models = append(models, provimuxComposeLearned("antigravity", model))
 	}
 	return models
+}
+
+// provimuxAntigravityBusinessOnly are the ids upstream offers only to a business account
+// (addAntigravityCatalogModelInfos).
+func provimuxAntigravityBusinessOnly(id string) bool {
+	switch id {
+	case sdkauth.AntigravityOrchestratorProModelID, sdkauth.AntigravityOrchestratorProG1ModelID, sdkauth.AntigravityOrchestratorWorkerModelID:
+		return true
+	}
+	return false
+}
+
+// provimuxAntigravityBusiness is upstream's test for a business account, as in
+// antigravityModelsForHintsWithConfig.
+func provimuxAntigravityBusiness(auth *coreauth.Auth) bool {
+	mode := helps.AntigravityAuthMode(auth)
+	return mode == helps.AntigravityAuthModeBusinessAgentPlatformPaygo || mode == helps.AntigravityAuthModeBusinessLicensedEnterprise
+}
+
+// provimuxAntigravityFill takes from upstream's parse of the account's answer what the model does
+// not hold yet; a value already held stays.
+func provimuxAntigravityFill(model *ModelInfo, parsed sdkauth.AntigravityCatalogModel) {
+	if model.DisplayName == model.ID && parsed.DisplayName != "" {
+		model.DisplayName, model.Description = parsed.DisplayName, parsed.DisplayName
+	}
+	if model.ContextLength == 0 {
+		model.ContextLength = parsed.InputTokenLimit
+	}
+	if model.MaxCompletionTokens == 0 {
+		model.MaxCompletionTokens = parsed.OutputTokenLimit
+	}
+	if len(model.SupportedInputModalities) == 0 && len(parsed.InputModalities) > 0 {
+		model.SupportedInputModalities = slices.Clone(parsed.InputModalities)
+	}
+	if len(model.SupportedOutputModalities) == 0 && len(parsed.OutputModalities) > 0 {
+		model.SupportedOutputModalities = slices.Clone(parsed.OutputModalities)
+	}
+	if model.Thinking == nil && len(parsed.ThinkingLevels) > 0 {
+		model.Thinking = &registry.ThinkingSupport{Levels: slices.Clone(parsed.ThinkingLevels)}
+	}
 }
 
 // provimuxNoteAntigravityList records an account's ids and learned models for the status endpoint

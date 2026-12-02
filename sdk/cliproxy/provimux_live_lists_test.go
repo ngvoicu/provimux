@@ -18,6 +18,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	sdkauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -782,6 +783,21 @@ func TestProvimuxCopilotLearnsOfferedModels(t *testing.T) {
 	}
 }
 
+// A Fusion tier's id is upstream's own model (8.1.9), never a learned one, even when the account
+// lists it as an ordinary chat model.
+func TestProvimuxCopilotLearnsNoFusionTier(t *testing.T) {
+	for _, id := range []string{"fusion-standard", "fusion-high", "fusion-max", "gpt-copilot-neon"} {
+		var model copilot.Model
+		raw := `{"id":"` + id + `","model_picker_enabled":true,"policy":{"state":"enabled"},"capabilities":{"type":"chat"},"supported_endpoints":["/chat/completions"]}`
+		if err := json.Unmarshal([]byte(raw), &model); err != nil {
+			t.Fatal(err)
+		}
+		if offered, want := provimuxCopilotOffered(model), id == "gpt-copilot-neon"; offered != want {
+			t.Fatalf("%s: offered %v, want %v", id, offered, want)
+		}
+	}
+}
+
 func TestProvimuxAntigravityLearnsWithTheVendorsFields(t *testing.T) {
 	provimuxLiveReset(t)
 	server := provimuxServe(t, map[string]func(http.ResponseWriter, *http.Request){
@@ -814,6 +830,35 @@ func TestProvimuxAntigravityLearnsWithTheVendorsFields(t *testing.T) {
 	off.Models.LiveLists = new(false)
 	if got := provimuxAntigravityModels(off, auth, registry.GetAntigravityModels(), antigravityModelCapabilityHints{ModelIDs: hints.ModelIDs}); len(got) != 1 {
 		t.Fatalf("with live lists off only the catalog's models: %v", liveIDs(got))
+	}
+}
+
+// Upstream (8.1.9) offers the account's models the catalog lacks itself, with its own rules: the
+// orchestrator ids only to a business account, and the answer's modalities and thinking levels.
+// The learned models follow both.
+func TestProvimuxAntigravityLearnsByUpstreamsRules(t *testing.T) {
+	provimuxLiveReset(t)
+	parsed, ok := sdkauth.ParseAntigravityModelCapabilityHints([]byte(`{"models":{` +
+		`"gemini-pro-orchestrator":{"displayName":"Business model"},` +
+		`"gemini-5-krypton":{"displayName":"Gemini 5 Krypton","maxTokens":1000,"maxOutputTokens":200,"supportedMimeTypes":{"image/png":true,"text/plain":true}}}}`))
+	if !ok {
+		t.Fatal("invalid fixture")
+	}
+	hints := convertSDKCapabilityHints(parsed)
+	for _, business := range []bool{false, true} {
+		auth := &coreauth.Auth{ID: "antigravity-b", Provider: "antigravity", Attributes: map[string]string{}}
+		if business {
+			auth.Attributes["auth_mode"] = helps.AntigravityAuthModeBusinessLicensedEnterprise
+		}
+		models := provimuxAntigravityModels(provimuxOn(), auth, registry.GetAntigravityModels(), hints)
+		if got := hasLiveID(models, sdkauth.AntigravityOrchestratorProModelID) != nil; got != business {
+			t.Fatalf("business=%v: orchestrator learned=%v", business, got)
+		}
+		krypton := hasLiveID(models, "gemini-5-krypton")
+		if krypton == nil || krypton.DisplayName != "Gemini 5 Krypton" || krypton.ContextLength != 1000 || krypton.MaxCompletionTokens != 200 ||
+			strings.Join(krypton.SupportedInputModalities, ",") != "image,text" {
+			t.Fatalf("business=%v: krypton = %+v", business, krypton)
+		}
 	}
 }
 
