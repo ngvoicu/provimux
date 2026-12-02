@@ -15,7 +15,6 @@ import (
 
 func init() {
 	coreauth.SetProvimuxAnswerEntry(provimuxBuiltinKind, provimuxOwnExecutor, provimuxVouches, provimuxEntryOfAnswer)
-	coreauth.SetProvimuxContract1Entry(provimuxContract1EntryOfAnswer)
 }
 
 // provimuxVouches reports whether no plugin made or changed auth: a plugin's credential never names an entry.
@@ -30,14 +29,6 @@ func provimuxEntryOfAnswer(auth *coreauth.Auth, sent cliproxyexecutor.ProvimuxSe
 	provider := provimuxAnswerProvider(auth, sent)
 	// That row's provider and the model that was sent.
 	return modellists.EntryRef(provider, modellists.EntryModel(provider, sent.Model))
-}
-
-// provimuxContract1EntryOfAnswer is the entry contract 1 (frozen) names for the same answer, as pmx.3 named it: the
-// same, but a Devin request id is its model in Devin's catalog first (modellists.EntryModelContract1). Only the record
-// keeps it, for the rows of include=accounts and include=figures and the selection of contract 1's figures.
-func provimuxContract1EntryOfAnswer(auth *coreauth.Auth, sent cliproxyexecutor.ProvimuxSentRequest) string {
-	provider := provimuxAnswerProvider(auth, sent)
-	return modellists.EntryRef(provider, modellists.EntryModelContract1(provider, sent.Model))
 }
 
 // provimuxAnswerProvider is the provider of the map's row for what auth's attempt sent, or "".
