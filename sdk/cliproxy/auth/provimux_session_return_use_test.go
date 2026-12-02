@@ -58,7 +58,7 @@ func TestProvimuxSessionReturnCountsFromTheMessage(t *testing.T) {
 			for range stream.Chunks {
 			}
 			before := provimuxReturned.Load()
-			if err := f.turn(header, "", "", nil); err != nil {
+			if err := f.turn(header, "", provimuxSRScope("sk-client-one"), nil); err != nil {
 				t.Fatal(err)
 			}
 			got, _ := f.binding(key)
@@ -97,7 +97,7 @@ func TestProvimuxSessionReturnTokenRotatedDuringTheAnswer(t *testing.T) {
 			header := http.Header{"X-Session-Affinity": {"refresh"}}
 			key := f.fellBack(header, "")
 			done := make(chan error, 1)
-			go func() { done <- f.turn(header, `,"note":"hold-long-answer"`, "", nil) }()
+			go func() { done <- f.turn(header, `,"note":"hold-long-answer"`, provimuxSRScope("sk-client-one"), nil) }()
 			<-entered
 			f.age(90 * time.Second)
 			base, _ := f.m.GetByID(f.low)
@@ -109,7 +109,7 @@ func TestProvimuxSessionReturnTokenRotatedDuringTheAnswer(t *testing.T) {
 				t.Fatalf("setup: %v %+v %v", err, next, errAnswer)
 			}
 			before := provimuxReturned.Load()
-			if err := f.turn(header, "", "", nil); err != nil {
+			if err := f.turn(header, "", provimuxSRScope("sk-client-one"), nil); err != nil {
 				t.Fatal(err)
 			}
 			got, _ := f.binding(key)
@@ -132,14 +132,14 @@ func TestProvimuxSessionReturnOffAndOnStartsAfresh(t *testing.T) {
 	f.age(90 * time.Second)
 	f.rule(time.Minute)
 	before := provimuxReturned.Load()
-	if err := f.turn(header, "", "", nil); err != nil {
+	if err := f.turn(header, "", provimuxSRScope("sk-client-one"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := f.binding(key); got != f.low || provimuxReturned.Load() != before {
 		t.Fatalf("first request after switching on: bound %q; want it left alone", got)
 	}
 	f.age(90 * time.Second)
-	if err := f.turn(header, "", "", nil); err != nil {
+	if err := f.turn(header, "", provimuxSRScope("sk-client-one"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := f.binding(key); got != f.high || provimuxReturned.Load()-before != 1 {
@@ -165,13 +165,13 @@ func TestProvimuxSessionReturnRefusedMessageIsNotUse(t *testing.T) {
 		f.m.MarkResult(t.Context(), Result{AuthID: id, Provider: f.providers[0], Model: provimuxSRModel,
 			Error: &Error{HTTPStatus: http.StatusTooManyRequests, Message: "synthetic quota"}, RetryAfter: &retry})
 	}
-	if err := f.turn(header, "", "", nil); err == nil || len(calls.take()) != 0 || !f.noteOf(key).Equal(routed) {
+	if err := f.turn(header, "", provimuxSRScope("sk-client-one"), nil); err == nil || len(calls.take()) != 0 || !f.noteOf(key).Equal(routed) {
 		t.Fatalf("want a refusal before selection, no call, and no note: %v", err)
 	}
 	for _, id := range []string{f.low, f.high} {
 		expireSessionAffinityPriorityModelCooldown(t, f.m, id, provimuxSRModel)
 	}
-	if err := f.turn(header, "", "", nil); err != nil {
+	if err := f.turn(header, "", provimuxSRScope("sk-client-one"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := f.binding(key); got != f.high || provimuxReturned.Load()-before != 1 {
