@@ -146,7 +146,7 @@ Consequences:
 - **The price list copy** follows the store in use: every round, idle ones and the clean flush included, compares the downloaded list with that store's copy and writes it when the store has none or an older, different one; there is no memory of which store was last given it (third review, finding 7). An idle round makes this one read only once a list was downloaded.
 - **Write volume**: at most one write of the days with deltas every 10 s while there is traffic, none when idle. bbolt reuses the pages of the replaced value, so the file grows with the days kept, not with the writes. Each such round also reads those days and `meta` (about 2 ms for a year of days, section "Why not one key per counter").
 - **A query waits for a round in progress**, and a round for a query: at most one store write (about 9 ms) or one range read. `HandleUsage` waits for neither.
-- **Prices.** A row read from the store keeps the price it was written with (`basis` `recorded`). A row that exists only in the deltas, or was stored without a price, is valued with the current list and counted in `floating_requests` (`basis` `current`) until a write records its price. A row whose write is in flight or failed is therefore never `recorded`.
+- **Prices.** A row's price is decided once, when its first answer is recorded, from the summary held then (`02-prices.md` section 5), and kept with its deltas: a row read from the store and a row only in the deltas are valued with that price alike (`basis` `recorded`), whether its write is pending, in flight or failed. A row without one is unpriced. Nothing is valued with the list held at the read.
 
 ### When the store is off or failing
 
