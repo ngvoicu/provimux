@@ -436,13 +436,13 @@ func TestADayKeepsItsPrices(t *testing.T) {
 	env.round()
 	d := storedDay(t, store, today)
 	r := d.rows[rowKey{k: "oauth", p: "claude", m: "claude-opus-5-5", e: "anthropic/claude-opus-5-5"}]
-	if r.pm != "anthropic/claude-opus-5-5" || r.pmm != matchEntry || d.prices["anthropic/claude-opus-5-5"].In != 4 {
+	if r.pm != "anthropic/claude-opus-5-5" || r.pmm != matchEntry || d.prices[priceID{e: "anthropic/claude-opus-5-5"}].In != 4 {
 		t.Fatalf("a row first written without a price gets one later: %+v %+v", r, d.prices)
 	}
 	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(99, 99, nil)}, testNow.Add(time.Hour))
 	env.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
 	env.round()
-	if d = storedDay(t, store, today); d.prices["anthropic/claude-opus-5-5"].In != 4 {
+	if d = storedDay(t, store, today); d.prices[priceID{e: "anthropic/claude-opus-5-5"}].In != 4 {
 		t.Fatalf("a later price change leaves the day's prices alone: %+v", d.prices)
 	}
 }

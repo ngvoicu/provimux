@@ -155,7 +155,8 @@ func (r *recorder) HandleUsage(ctx context.Context, record coreusage.Record) {
 	}
 	pk := pendingKey{k: s.kind, p: s.provider, h: s.host, m: s.model, key: s.key, e: s.entry}
 	if s.entry != "" && r.opts.priceChanges != nil {
-		pk.pp = periodOf(r.opts.priceChanges(s.entry), s.answered)
+		changes, held := r.opts.priceChanges(s.entry)
+		pk.pp = periodOf(changes, held, s.answered)
 	}
 	r.inMu.Lock()
 	d := r.incoming[s.day]

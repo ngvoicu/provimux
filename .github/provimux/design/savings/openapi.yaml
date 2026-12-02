@@ -619,7 +619,9 @@ components:
             Why requests of this model in the range have no price, one value per reason that applies, sorted:
             `no_entry` (their answers named no providers.dev entry; days recorded before prices came by entry are
             among them), `no_price` (the entry they named publishes no price for the tokens they used),
-            `prices_not_held` (no providers.dev summary is held to price them by). Empty when every request is priced.
+            `prices_not_held` (no providers.dev summary is held to price them by, or none was held for their entry when
+            they were answered and its price states a dated change: which side of it they fell on is not known, and
+            they stay unpriced). Empty when every request is priced.
             A client treats a value it does not know as an unknown reason.
     Price:
       type: object
@@ -643,7 +645,13 @@ components:
             `providers.dev`. Clients treat a value they do not know as another source.
         id:
           type: string
-          description: The providers.dev entry the price was taken from, e.g. claude-subscription/claude-opus-5-5.
+          description: The providers.dev entry the price was taken from, e.g. claude-subscription/claude-opus-5-5, as the entry writes it.
+        period:
+          type: string
+          description: |
+            The price period the price is of, beside the entry and never part of id: the instant, in RFC 3339 UTC, of
+            the latest change of the entry's price (an introductory price's list_from, next_change.at) at or before the
+            answers it prices. Left out before the entry's first change and for an entry whose price states none.
         match:
           type: string
           description: |
