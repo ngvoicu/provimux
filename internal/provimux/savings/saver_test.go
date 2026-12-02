@@ -284,7 +284,7 @@ func TestRowLimit(t *testing.T) {
 	env.record(claudeRecord("model-new", "", 1, 0, 0, 0))
 	env.round()
 	d = storedDay(t, store, today)
-	if d.rows[rowKey{k: "oauth", p: "claude", m: "model-0000", e: "anthropic/model-0000"}].n.Req != 2 || d.rows[rowKey{k: "oauth", p: "claude", m: otherValue, c: otherValue}].n.Req != 2 {
+	if d.rows[rowKey{k: "oauth", p: "claude", m: "model-0000", e: "anthropic/model-0000", pp: periodUnknown}].n.Req != 2 || d.rows[rowKey{k: "oauth", p: "claude", m: otherValue, c: otherValue}].n.Req != 2 {
 		t.Fatal("existing rows merge, new ones fold")
 	}
 }
@@ -423,26 +423,32 @@ func TestIDsUseTheStoredSecret(t *testing.T) {
 	}
 }
 
+// A day keeps the prices decided when its rows' first answers were recorded: a row answered with no list held (its
+// period unknown) has no price and never gets one; a row answered with the list held has its price, and a later
+// price change leaves it and the day's prices alone.
 func TestADayKeepsItsPrices(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
+	unknown := rowKey{k: "oauth", p: "claude", m: "claude-opus-5-5", e: "anthropic/claude-opus-5-5", pp: periodUnknown}
+	held := rowKey{k: "oauth", p: "claude", m: "claude-opus-5-5", e: "anthropic/claude-opus-5-5"}
 	env.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
 	env.round()
-	if d := storedDay(t, store, today); d.rows[rowKey{k: "oauth", p: "claude", m: "claude-opus-5-5", e: "anthropic/claude-opus-5-5"}].pm != "" {
+	if d := storedDay(t, store, today); d.rows[unknown] == nil || d.rows[unknown].pm != "" {
 		t.Fatal("no price list yet: no pm")
 	}
 	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	env.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
 	env.round()
 	d := storedDay(t, store, today)
-	r := d.rows[rowKey{k: "oauth", p: "claude", m: "claude-opus-5-5", e: "anthropic/claude-opus-5-5"}]
-	if r.pm != "anthropic/claude-opus-5-5" || r.pmm != matchEntry || d.prices[priceID{e: "anthropic/claude-opus-5-5"}].In != 4 {
-		t.Fatalf("a row first written without a price gets one later: %+v %+v", r, d.prices)
+	r := d.rows[held]
+	if d.rows[unknown].pm != "" || r == nil || r.pm != "anthropic/claude-opus-5-5" || r.pmm != matchEntry ||
+		d.prices[priceID{e: "anthropic/claude-opus-5-5"}].In != 4 {
+		t.Fatalf("a row answered with the list held has its price, the earlier one none: %+v %+v", r, d.prices)
 	}
 	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(99, 99, nil)}, testNow.Add(time.Hour))
 	env.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
 	env.round()
-	if d = storedDay(t, store, today); d.prices[priceID{e: "anthropic/claude-opus-5-5"}].In != 4 {
+	if d = storedDay(t, store, today); d.prices[priceID{e: "anthropic/claude-opus-5-5"}].In != 4 || d.rows[held].n.Req != 2 {
 		t.Fatalf("a later price change leaves the day's prices alone: %+v", d.prices)
 	}
 }

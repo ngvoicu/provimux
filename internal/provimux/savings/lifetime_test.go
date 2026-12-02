@@ -1,6 +1,7 @@
 package savings
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,8 +28,12 @@ func TestACacheWriteIsPricedAtItsReportedLifetime(t *testing.T) {
 	t.Cleanup(func() { modellists.SetFiguresHeld(nil) })
 	// date-safe: a fixed instant the summary's price is read at; nothing compares it with today.
 	at := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
-	book := priceBook{at: at, priceOf: modellists.PriceOf}
-	_, p, ok := book.resolvePrice(ref, "")
+	found := priceAt(modellists.PriceOf, ref, at)
+	ok := found != nil
+	var p price
+	if ok {
+		p = *found
+	}
 	if !ok {
 		t.Fatal("the entry has a price")
 	}
@@ -57,7 +62,8 @@ func TestACacheWriteIsPricedAtItsReportedLifetime(t *testing.T) {
 }
 
 // An unpriced model says why, per reason that applies: its answers named no entry; the entry it named publishes no
-// price for its tokens (here, no cache-read rate for its cache reads); no providers.dev summary is held.
+// price for its tokens (here, no cache-read rate for its cache reads); no providers.dev summary was held when it was
+// answered. Each reason is the one of when the row's first answer was recorded: a later list changes none.
 func TestUnpricedReasons(t *testing.T) {
 	env := newTestEnv(t, nil)
 	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-haiku-5-5": pp(1, 5, nil)}, testNow)
@@ -76,8 +82,12 @@ func TestUnpricedReasons(t *testing.T) {
 		t.Fatalf("reasons %v", got)
 	}
 	env.prices.set(nil, testNow) // nothing held
-	if got = reasons(env.query(t, "period=today")); got["claude-haiku-5-5"][0] != unpricedPricesNotHeld {
-		t.Fatalf("reasons without a dataset %v", got)
+	if again := reasons(env.query(t, "period=today")); fmt.Sprint(again) != fmt.Sprint(got) {
+		t.Fatalf("a later list changed the reasons: %v, then %v", got, again)
+	}
+	env.record(claudeRecord("claude-haiku-5-5", "", 10, 0, 0, 1)) // answered while nothing is held
+	if got = reasons(env.query(t, "period=today")); fmt.Sprint(got["claude-haiku-5-5"]) != fmt.Sprint([]string{unpricedNoPrice, unpricedPricesNotHeld}) {
+		t.Fatalf("reasons with one answered while nothing was held %v", got)
 	}
 }
 
@@ -97,7 +107,12 @@ func TestAFiveMinuteWriteNeedsItsOwnRate(t *testing.T) {
 	t.Cleanup(func() { modellists.SetFiguresHeld(nil) })
 	// date-safe: a fixed instant the summary's price is read at; nothing compares it with today.
 	at := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
-	_, p, ok := (&priceBook{at: at, priceOf: modellists.PriceOf}).resolvePrice(ref, "")
+	found := priceAt(modellists.PriceOf, ref, at)
+	ok := found != nil
+	var p price
+	if ok {
+		p = *found
+	}
 	if !ok || p.Cw1h == nil || *p.Cw1h != 16 || p.Cw5m != nil {
 		t.Fatalf("fixture: the entry publishes a 1-hour write rate of 16 and no 5-minute one: %+v", p)
 	}
