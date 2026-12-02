@@ -182,10 +182,13 @@ type deltaDay struct {
 	rows    map[pendingKey]*counters
 	regular int // combinations that are not folded
 	asked   map[string]*counters
+	// prices is the price of each entry and period decided when its first answer of these deltas was recorded (nil:
+	// none: no summary held then, or no price for it). A new row takes its price from here, and from nowhere else.
+	prices map[priceID]*price
 }
 
 func newDeltaDay() *deltaDay {
-	return &deltaDay{rows: map[pendingKey]*counters{}, asked: map[string]*counters{}}
+	return &deltaDay{rows: map[pendingKey]*counters{}, asked: map[string]*counters{}, prices: map[priceID]*price{}}
 }
 
 // add adds n to a combination. A combination already present takes no new slot; beyond maxRows
@@ -220,12 +223,20 @@ func (d *deltaDay) addAll(other *deltaDay) {
 	for _, name := range slices.Sorted(maps.Keys(other.asked)) {
 		d.addAsked(name, *other.asked[name])
 	}
+	for id, p := range other.prices {
+		if _, decided := d.prices[id]; !decided {
+			d.prices[id] = p // the earlier deltas decided first
+		}
+	}
 }
 
 // mergePending adds deltas to the rows by key id (01-recording.md section 5). A repeat of a row takes
 // no slot; a new combination beyond the row limit goes to the ~other row of its kind, provider and
-// host.
-func (d *dayRows) mergePending(pending map[pendingKey]*counters, secret []byte) {
+// host. A row the deltas create takes the price decided when its first answer was recorded, and the day that price
+// unless it already has one for that entry and period; a row the day already had keeps what it has, priced or not
+// (02-prices.md section 5).
+func (d *dayRows) mergePending(delta *deltaDay, secret []byte) {
+	pending := delta.rows
 	keys := slices.Collect(maps.Keys(pending))
 	slices.SortFunc(keys, comparePendingKeys)
 	for _, pk := range keys {
@@ -250,29 +261,15 @@ func (d *dayRows) mergePending(pending map[pendingKey]*counters, secret []byte) 
 			d.rows[k] = r
 			if !k.folded() {
 				d.regular++
+				if p := delta.prices[priceID{e: k.e, pp: k.pp}]; p != nil && k.e != "" {
+					r.pm, r.pmm = k.e, matchEntry
+					if id := (priceID{e: k.e, pp: k.pp}); !has(d.prices, id) {
+						d.prices[id] = *p
+					}
+				}
 			}
 		}
 		r.n.add(*pending[pk])
-	}
-}
-
-// assignPrices gives every row without a price the price of its entry in the price period its answers fell in, and the
-// day that price unless it already has one for that entry and period (02-prices.md section 5). Once set, neither
-// changes. A row with no entry, whose entry has no price, or whose period cannot be priced (periodUnknown on an entry
-// that states a change) has none. The row's pm is its entry; its period stays in its own field.
-func (d *dayRows) assignPrices(book *priceBook) {
-	for k, r := range d.rows {
-		if r.pm != "" || k.folded() {
-			continue
-		}
-		ref, p, ok := book.resolvePrice(k.e, k.pp)
-		if !ok {
-			continue
-		}
-		r.pm, r.pmm = ref.ID, ref.Match
-		if id := (priceID{e: ref.ID, pp: k.pp}); !has(d.prices, id) {
-			d.prices[id] = p
-		}
 	}
 }
 
