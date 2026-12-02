@@ -337,6 +337,11 @@ components:
             write a lifetime the client never asked for. A tool takes null as unknown and refuses a
             paid action that depends on it.
 
+            A statement is as fresh as the list it was read from: after a configuration change,
+            read the list again. A reload commits the new configuration a moment before it replaces
+            the executors, so for that instant a list can state the new configuration while a
+            request still leaves under the old one.
+
             Today the gateway adds one value: `{"cache.retention": "1h"}` exactly where the account
             takes Claude Code's fingerprint (a Claude OAuth token, or a claude-code-cli fingerprint
             profile on the account or on the claude-api-key entry its token matches; on a Kimi
