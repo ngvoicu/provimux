@@ -10,30 +10,36 @@ To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux
 In plain words:
 
 - **"Unknown" only where a payload rule can really change the cache.** Since pmx.4, one payload rule that could
-  touch a cache field made every model's cache lifetime "unknown" (`adds: null`), whatever models the rule was for.
-  On a gateway with the common rule that gives Meta's Muse models a 24-hour retention, every Claude and GPT account
-  said "unknown", so Pi showed no cache countdown, sent no refresh and no summary, and declared no lifetime.
-- **What changes:** such a rule now makes "unknown" only the rows it can apply to: the models its names match (by the
-  name in the list, the upstream model behind an alias, the name in any case or with a thinking suffix) on the
-  accounts whose protocol it allows. With the Muse rule, a Claude login within its plan states the 1-hour cache
-  again, and an Anthropic key, a Codex login and an OpenAI key state that Provimux adds nothing.
-- **What stays unknown:** the rows the rule can reach (the Muse rows in that example; Provimux does not state the
-  rule's own value); every row under a rule with no model restriction or a match-all wildcard; and, under a rule
-  with any model restriction, Antigravity, Copilot and Devin accounts, which choose the model they send themselves,
-  and accounts served by a plugin.
+  touch a cache field made every model's cache lifetime "unknown" (`adds: null`), whatever the rule was for. On a
+  gateway with the common rule that gives Meta's Muse models a 24-hour retention, every Claude and GPT account said
+  "unknown", so Pi showed no cache countdown, sent no refresh and no summary, and declared no lifetime.
+- **What changes:** a rule that names a protocol on each of its model entries now makes "unknown" only the accounts
+  whose requests can go out under one of those protocols. With the Muse rule limited to Meta's protocol, a Claude
+  login within its plan states the 1-hour cache again, and an Anthropic key, a Codex login and an OpenAI key state
+  that Provimux adds nothing.
+- **To narrow a rule, give it a protocol.** A rule limited only by model names still makes every account
+  "unknown", as in pmx.4: the gateway accepts and rewrites model names in more ways than a list can foresee.
+- **What stays unknown:** every account a rule's protocol can reach (in the example, the Meta accounts, on every
+  model; Provimux does not state the rule's own value); every account under a rule with an entry without a protocol,
+  a rule with no model entry, or a match-all wildcard without a protocol; and, under any such rule, the accounts of
+  a kind whose request paths are not all proven yet: Gemini, Vertex, AI Studio, Kimi, xAI, Antigravity, Copilot,
+  Devin, and accounts served by a plugin. During a configuration reload, an account is "unknown" where the old and
+  the new configuration disagree, until the reload has replaced its executor.
 - **Needs:** nothing new; pi-provimux and pi-cache-keeper read the statement per account row as before.
 
 In detail:
 
-- **`adds` is `null` only where a cache-reaching rule can apply** (`/v1/models?include=entries` and the console's
-  model routes alike). A rule still reaches the cache by its path, exactly as in pmx.4. Whether it applies is
-  decided by the executors' own matching of its model entries, linked, not copied, asked about every name a request
-  for the row's model on its account can present (the name in the list, without the account's prefix, its alias,
-  every upstream model, in any case, with any thinking suffix) under each protocol that account kind's executor
-  passes. The client's format, headers and body conditions are read as matching. Every other row states what the
-  account adds by itself, as before pmx.4. Tested on the wire both ways: a row that states a value sends exactly the
-  cache fields it sends with no rule; a row that states `null` is one the rule really changes, or one listed as
-  undecidable in advance. A configuration reload changes the statement on the next list.
+- **`adds` is the account's own statement only where no cache-reaching rule can apply to any of its requests**
+  (`/v1/models?include=entries` and the console's model routes alike; the same on every model of the account). A
+  rule still reaches the cache by its path, exactly as in pmx.4. It cannot apply where every model entry of it names a
+  protocol that the account's executor never passes, compared by the executors' own selector (case and surrounding
+  space aside, as they compare). The executors' protocols, proven on the wire per request path: the Claude
+  executor's accounts (a Claude login, an Anthropic key) `claude`; Codex (login, key, WebSocket) `codex`,
+  `openai-response` for a compaction, `openai` for an image request; OpenAI-compatible keys `openai`,
+  `openai-response` for a compaction; Meta `meta`. A test reads the executors' source and fails when one of these gains a call with
+  another protocol or reaches another executor.
+- **Reloads.** A reload commits the configuration before it replaces the executors; a list read in between states a
+  value only where the committed configuration and the one the account's executor still holds both give it.
 - **A note on rules with no model entry:** they stay `null` everywhere, as before, although the executors apply
   such a rule to no request today.
 
