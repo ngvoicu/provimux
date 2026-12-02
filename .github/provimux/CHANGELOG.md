@@ -5,7 +5,7 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
-## v8.1.8-pmx.5 (unreleased)
+## v8.1.8-pmx.5 (2026-12-02)
 
 In plain words:
 
