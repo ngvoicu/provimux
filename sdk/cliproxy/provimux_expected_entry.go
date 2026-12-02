@@ -309,30 +309,38 @@ func provimuxPayloadMayTouchCacheFields(cfg *config.Config) bool {
 // tools, the Responses format's input, and a content of any of them.
 var provimuxCacheControlContainers = map[string]bool{"system": true, "messages": true, "tools": true, "input": true, "content": true}
 
+// provimuxCacheFields are the keys of a body's cache fields, matched as whole path components, never inside another key
+// (metadata.throttle_group holds no ttl): Claude's cache_control (with its ttl and type); OpenAI's and Codex's
+// prompt_cache_options (with its ttl, mode and breakpoints), prompt_cache_retention, and a prompt_cache_breakpoint
+// marker on an input item or part.
+var provimuxCacheFields = map[string]bool{"cache_control": true, "prompt_cache_options": true, "prompt_cache_retention": true,
+	"prompt_cache_breakpoint": true}
+
 // provimuxPathMayReachCacheFields reports whether a payload rule's path may select a cache field of the body or
-// something that holds one: Claude's cache_control and its ttl; OpenAI's and Codex's prompt_cache_options (ttl, mode),
-// prompt_cache_retention and a prompt_cache_breakpoint marker. The executor hands a rule's path to ojson as written
-// (helps/payload_helpers.go: buildPayloadPath), and ojson's own path parser is not exported, so this reads the path
-// conservatively ("can"):
-//   - after any leading colons (ojson's key escape, ":system.1.cache_control.ttl"), a path that mentions cache_control,
-//     prompt_cache or ttl anywhere, or holds a wildcard (* or ?), can;
+// something that holds one. The executor hands a rule's path to ojson as written (helps/payload_helpers.go:
+// buildPayloadPath), and ojson's own path parser is not exported, so this reads the path conservatively ("can"):
+//   - after any leading colons (ojson's key escape, ":system.1.cache_control.ttl"), a path one of whose components (in
+//     any case) is a cache field (provimuxCacheFields), or that holds a wildcard (* or ?), can;
 //   - so can a path that is empty, starts at the root or a modifier (".", "@"), or holds a query, an escape, a quote, a
 //     pipe or another colon (#, (, \, ", |, :, ...);
 //   - otherwise a path whose first step is system, messages, tools or input (in any case) can when it ends at one of
 //     them as a whole, at an element of an array (a number, -1) or at a content; one that ends at another plain key
 //     beside the breakpoints (messages.0.content.0.text, tools.0.description) cannot, nor can one outside them
-//     (max_tokens, reasoning.effort).
+//     (max_tokens, reasoning.effort, metadata.throttle_group).
 func provimuxPathMayReachCacheFields(rulePath string) bool {
 	p := strings.TrimLeft(strings.TrimSpace(rulePath), ":")
-	lower := strings.ToLower(p)
-	if p == "" || strings.Contains(lower, "cache_control") || strings.Contains(lower, "prompt_cache") || strings.Contains(lower, "ttl") ||
-		strings.ContainsAny(p, "*?") {
+	if p == "" || strings.ContainsAny(p, "*?") {
 		return true
 	}
 	if strings.HasPrefix(p, ".") || strings.HasPrefix(p, "@") || strings.ContainsAny(p, "\\|#@()!=<>\"'`:, ") {
 		return true
 	}
-	steps := strings.Split(lower, ".")
+	steps := strings.Split(strings.ToLower(p), ".")
+	for _, step := range steps {
+		if provimuxCacheFields[step] {
+			return true
+		}
+	}
 	switch steps[0] {
 	case "system", "messages", "tools", "input":
 	default:
