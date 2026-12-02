@@ -96,7 +96,7 @@ func TestProvimuxKeyRulesFollowEndpointAcrossReload(t *testing.T) {
 				router := gin.New()
 				router.GET("/v1/models", openai.NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, svc.coreManager)).OpenAIModels)
 				rec := httptest.NewRecorder()
-				router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models?include=accounts", nil))
+				router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models?include=entries", nil))
 				var offered []string
 				for _, model := range ojson.GetBytes(rec.Body.Bytes(), "data").Array() {
 					for _, account := range model.Get("accounts").Array() {
@@ -107,7 +107,7 @@ func TestProvimuxKeyRulesFollowEndpointAcrossReload(t *testing.T) {
 				}
 				slices.Sort(offered)
 				if !slices.Equal(offered, []string{"shown"}) {
-					t.Errorf("GET /v1/models?include=accounts offers %v on the key's account, want [shown]", offered)
+					t.Errorf("GET /v1/models?include=entries offers %v on the key's account, want [shown]", offered)
 				}
 
 				// A forced refresh of the live lists leaves the fixed key alone.

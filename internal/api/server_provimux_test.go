@@ -26,7 +26,6 @@ var provimuxManagementPaths = []string{
 	"/v8/management/provimux/model-lists",
 	"/v8/management/provimux/savings",
 	"/v8/management/provimux/restart-drain",
-	"/v8/management/provimux/figures",
 	"/v8/management/provimux/session-return",
 }
 
