@@ -90,15 +90,13 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	var accounts map[string][]modelAccount
 	if wantsAccounts(c) {
 		accounts = h.modelAccounts()
-		provimuxFillAnswered(c, accounts) // Provimux: what each row's answers to this caller's key said (answered-by.md 4.4)
 	}
-	// Provimux: include=figures also gives the accounts, filled for this caller (prices-and-cache.md 5)
-	figures := wantsFigures(c)
-	accounts = h.provimuxFiguresAccounts(c, figures, accounts)
-	// Provimux: include=entries, contract 2: the accounts with the entry each is expected to answer as, and what the
-	// gateway adds (prices-and-cache.md 5.2)
+	// Provimux: include=entries, contract 2: the accounts with the entries their answers named, the entry each is
+	// expected to answer as, and what the gateway adds (prices-and-cache.md 5.2)
 	entries := wantsEntries(c)
-	accounts = h.provimuxEntriesAccounts(c, entries, accounts)
+	if entries {
+		accounts = h.provimuxEntriesAccounts(c)
+	}
 	filteredModels := make([]map[string]any, len(allModels))
 	for i, model := range allModels {
 		filteredModel := map[string]any{
@@ -128,17 +126,9 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 		filteredModels[i] = filteredModel
 	}
 
-	// Provimux: the figures of the entries the listed rows' answered name (prices-and-cache.md 5), and contract 2's
-	// number (5.2)
-	if figures || entries {
-		body := gin.H{"object": "list", "data": filteredModels}
-		if figures {
-			body["figures"] = provimuxListFigures(filteredModels)
-		}
-		if entries {
-			body["contract"] = modellists.EntriesContract
-		}
-		h.WriteModelListResponse(c, h.HandlerType(), body)
+	// Provimux: contract 2's number (prices-and-cache.md 5.2)
+	if entries {
+		h.WriteModelListResponse(c, h.HandlerType(), gin.H{"object": "list", "data": filteredModels, "contract": modellists.EntriesContract})
 		return
 	}
 

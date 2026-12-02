@@ -809,7 +809,7 @@ func TestProvimuxSessionRouteNotRunning(t *testing.T) {
 }
 
 // TestProvimuxSessionRouteRouteFields is row 6 at this level: a route holds exactly the fields of a row of
-// GET /v1/models?include=accounts (the handler's own test compares the JSON of the two answers).
+// GET /v1/models?include=entries (the handler's own test compares the JSON of the two answers).
 func TestProvimuxSessionRouteRouteFields(t *testing.T) {
 	auth := &Auth{ID: "sr-route-fields", Provider: "claude", Status: StatusActive, Attributes: map[string]string{"priority": "3", "api_key": "sk-x", "base_url": "https://api.example.test:8443/v1?q=1"}}
 	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: "sr-route-fields-model"}})
