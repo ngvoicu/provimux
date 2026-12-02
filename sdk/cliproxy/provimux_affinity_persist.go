@@ -46,6 +46,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/home"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -597,6 +598,45 @@ func provimuxAffinityAccount(secret []byte, identity string) string {
 	return hex.EncodeToString(provimuxAffinityMAC(secret, "provimux affinity account\x00"+identity)[:16])
 }
 
+// provimuxAffinityScopeToken names a caller scope on disk: an HMAC of it under the snapshot's key.
+// Since 8.1.10 upstream keeps a binding per caller scope (an unsalted hash of the client key); the
+// file holds only this token.
+func provimuxAffinityScopeToken(secret []byte, scope string) string {
+	return hex.EncodeToString(provimuxAffinityMAC(secret, "provimux affinity scope\x00"+scope)[:16])
+}
+
+// provimuxAffinityScopesBack turns each session's scope token back into the caller scope of a client
+// key configured now, and leaves out the sessions of any other: a key removed since, or a scope no
+// configured key makes (another access provider's). It returns how many it left out.
+func (s *Service) provimuxAffinityScopesBack(state *coreauth.ProvimuxAffinityState, secret []byte) int {
+	if state == nil {
+		return 0
+	}
+	scopes := map[string]string{} // token -> scope
+	if cfg := s.currentConfig(); cfg != nil {
+		for _, key := range cfg.APIKeys {
+			if scope := cliproxysession.CallerScope(key); scope != "" {
+				scopes[provimuxAffinityScopeToken(secret, scope)] = scope
+			}
+		}
+	}
+	left := 0
+	kept := state.Sessions[:0]
+	for _, session := range state.Sessions {
+		if session.Scope != "" {
+			scope, known := scopes[session.Scope]
+			if !known {
+				left++
+				continue
+			}
+			session.Scope = scope
+		}
+		kept = append(kept, session)
+	}
+	state.Sessions = kept
+	return left
+}
+
 // provimuxAffinityAccountIdentities: auth ID -> stable vendor identity ("" when it has none).
 func (s *Service) provimuxAffinityAccountIdentities() map[string]string {
 	out := map[string]string{}
@@ -872,12 +912,14 @@ func (s *Service) provimuxAffinityRestore(state *coreauth.ProvimuxAffinityState,
 	for token := range ambiguous {
 		delete(accounts, token)
 	}
+	unknownScopes := s.provimuxAffinityScopesBack(state, secret)
 	restored, errRestore := coreauth.ProvimuxAffinityRestore(s.coreManager.Selector(), state, accounts, now)
+	restored.UnknownScopes = unknownScopes
 	if errRestore != nil {
 		log.Warnf("session affinity: last run's bindings not restored: %v", errRestore)
 		return &restored, errRestore.Error()
 	}
-	log.Infof("session affinity: %d bindings of the last run restored (%d expired, %d for accounts no longer here, %d of conversations this build names differently %v)", restored.Sessions, restored.Expired, restored.UnknownAccounts, restored.OtherBuild, restored.OtherBuildKinds)
+	log.Infof("session affinity: %d bindings of the last run restored (%d expired, %d for accounts no longer here, %d for client keys no longer here, %d of conversations this build names differently %v)", restored.Sessions, restored.Expired, restored.UnknownAccounts, restored.UnknownScopes, restored.OtherBuild, restored.OtherBuildKinds)
 	return &restored, ""
 }
 
@@ -1019,6 +1061,11 @@ func (s *Service) provimuxAffinityWriteLocked(rt *provimuxAffinityRuntime, snaps
 			kept = append(kept, session)
 		}
 		state.Sessions = kept
+		for i := range state.Sessions {
+			if scope := state.Sessions[i].Scope; scope != "" {
+				state.Sessions[i].Scope = provimuxAffinityScopeToken(secret, scope) // never the scope's hash itself
+			}
+		}
 		sealed, errSeal := provimuxAffinitySeal(secret, state)
 		if errSeal != nil {
 			return errSeal

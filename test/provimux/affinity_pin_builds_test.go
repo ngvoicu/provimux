@@ -59,11 +59,11 @@ func TestProvimuxAffinityPinAcrossBuilds(t *testing.T) {
 		want                 string // "whole", "kinds: <at least these kinds>" or "same"
 	}{
 		{"the explicit session key's syntax (the review's edit)", selector,
-			`cacheKey := provider + "::" + primaryID + "::" + modelKey`, `cacheKey := provider + ":" + primaryID + "::" + modelKey`, "whole"},
+			`cacheKey := sessionAffinityCacheKey(provider, primaryID, modelKey, callerScope)`, `cacheKey := strings.Replace(sessionAffinityCacheKey(provider, primaryID, modelKey, callerScope), "::", ":", 1)`, "whole"},
 		{"the fallback (parent, conversation) key's syntax", selector,
-			`fallbackKey = provider + "::" + fallbackID + "::" + modelKey`, `fallbackKey = provider + "::fb:" + fallbackID + "::" + modelKey`, "kinds: conv,pck"},
+			`fallbackKey = sessionAffinityCacheKey(provider, fallbackID, modelKey, callerScope)`, `fallbackKey = sessionAffinityCacheKey(provider, "fb:"+fallbackID, modelKey, callerScope)`, "kinds: conv,pck"},
 		{"the key a result refreshes", selector,
-			`cacheKey := ns + "::" + primaryID + "::" + nsModel`, `cacheKey := ns + ":" + primaryID + "::" + nsModel`, "whole"},
+			`cacheKey := sessionAffinityCacheKey(ns, primaryID, nsModel, callerScope)`, `cacheKey := strings.Replace(sessionAffinityCacheKey(ns, primaryID, nsModel, callerScope), "::", ":", 1)`, "whole"},
 		{"how a Claude Code session is named", info,
 			"info.AgentName = \"main\"\n\t\t\tinfo.SessionID = \"claude:\" + sid\n", "info.AgentName = \"main\"\n\t\t\tinfo.SessionID = \"cc:\" + sid\n", "kinds: claude"},
 		{"recency: a refreshed group goes to the front of the eviction order", cache,
@@ -71,18 +71,18 @@ func TestProvimuxAffinityPinAcrossBuilds(t *testing.T) {
 		{"recency: the selection sequence counts by two", cache,
 			`c.bindingSequence++`, `c.bindingSequence += 2`, "whole"},
 		{"lifetime: a new or reused binding lives two TTLs", cache,
-			`c.replaceAliasGroupsLocked(authID, now.Add(c.ttl), aliases, binding, previousGroups...)`, `c.replaceAliasGroupsLocked(authID, now.Add(2*c.ttl), aliases, binding, previousGroups...)`, "whole"},
+			`c.replaceAliasGroupsLocked(authID, now.Add(c.ttl), aliases, binding, crossAccount, previousGroups...)`, `c.replaceAliasGroupsLocked(authID, now.Add(2*c.ttl), aliases, binding, crossAccount, previousGroups...)`, "whole"},
 		{"lifetime: a successful result renews for two TTLs", cache,
-			`c.replaceAliasGroupsLocked(expectedAuthID, now.Add(c.ttl), aliases, entry.binding, entry)`, `c.replaceAliasGroupsLocked(expectedAuthID, now.Add(2*c.ttl), aliases, entry.binding, entry)`, "whole"},
+			`c.replaceAliasGroupsLocked(expectedAuthID, now.Add(c.ttl), aliases, entry.binding, entry.crossAccount, entry)`, `c.replaceAliasGroupsLocked(expectedAuthID, now.Add(2*c.ttl), aliases, entry.binding, entry.crossAccount, entry)`, "whole"},
 		{"expiry: an expired entry is still used", cache,
 			`	if !now.Before(entry.expiresAt) {
 		c.removeAliasGroupLocked(entry)
-		return "", false
+		return "", nil, "", false, false
 	}
 
 	aliases := compactSessionAliases(mergeSessionAliases([]string{sessionID}, entry.aliases...))`, `	if false {
 		c.removeAliasGroupLocked(entry)
-		return "", false
+		return "", nil, "", false, false
 	}
 
 	aliases := compactSessionAliases(mergeSessionAliases([]string{sessionID}, entry.aliases...))`, "whole"},
@@ -91,21 +91,21 @@ func TestProvimuxAffinityPinAcrossBuilds(t *testing.T) {
 		{"the third review's edit: an expired entry still used for two seconds", cache,
 			`	if !now.Before(entry.expiresAt) {
 		c.removeAliasGroupLocked(entry)
-		return "", false
+		return "", nil, "", false, false
 	}
 
 	aliases := compactSessionAliases(mergeSessionAliases([]string{sessionID}, entry.aliases...))`, `	if !now.Before(entry.expiresAt.Add(2 * time.Second)) {
 		c.removeAliasGroupLocked(entry)
-		return "", false
+		return "", nil, "", false, false
 	}
 
 	aliases := compactSessionAliases(mergeSessionAliases([]string{sessionID}, entry.aliases...))`, "whole"},
 		{"the third review's edit: a smaller default capacity", cache,
 			"defaultMaxSessionEntries = 65536", "defaultMaxSessionEntries = 4", "whole"},
 		{"harmless: a hit's own renewal (Pick binds again at once, with one TTL)", cache,
-			`c.replaceAliasGroupsLocked(entry.authID, now.Add(c.ttl), aliases, entry.binding, entry)
-	return entry.authID, true`, `c.replaceAliasGroupsLocked(entry.authID, now.Add(2*c.ttl), aliases, entry.binding, entry)
-	return entry.authID, true`, "same"},
+			`c.replaceAliasGroupsLocked(entry.authID, now.Add(c.ttl), aliases, entry.binding, entry.crossAccount, entry)
+	var aliasIDs []string`, `c.replaceAliasGroupsLocked(entry.authID, now.Add(2*c.ttl), aliases, entry.binding, entry.crossAccount, entry)
+	var aliasIDs []string`, "same"},
 		{"harmless: a log line", selector,
 			`"session-affinity: cache hit | session=%s`, `"session-affinity: cache hit (edited) | session=%s`, "same"},
 	} {
