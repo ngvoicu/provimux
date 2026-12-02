@@ -1,5 +1,5 @@
 {
-  "about": "Answers of a gateway whose model list is models-figures.json: what each says of itself. `statement` is components/schemas/AnswerStatement of ../openapi.yaml; over HTTP and SSE its values are the X-Provimux-* headers, on the Responses WebSocket fields of response.created. The markers are made with an example key and name nobody. An answer's entry is read from the request the gateway sent for it; each one here is in the `answered` of its row in models-figures.json.",
+  "about": "Answers of a gateway whose model list is models-entries.json: what each says of itself. `statement` is components/schemas/AnswerStatement of ../openapi.yaml; over HTTP and SSE its values are the X-Provimux-* headers, on the Responses WebSocket fields of response.created. The markers are made with an example key and name nobody. An answer's entry is read from the request the gateway sent for it; each one here is in the `answered` of its row in models-entries.json.",
   "answers": [
     {
       "what": "The Claude login answered `opus`. The vendor named a dated id for the model asked: both are given, and the entry is the route's.",
@@ -49,7 +49,7 @@
       }
     },
     {
-      "what": "Two Claude keys with no base URL serve `fast-or-deep`, each set on another model: the three X-CPA-AUTH headers are the same for both. The marker says which key answered and the entry says what it was. The gateway holds no figures for this entry: it is no key of figures.entries.",
+      "what": "Two Claude keys with no base URL serve `fast-or-deep`, each set on another model: the three X-CPA-AUTH headers are the same for both. The marker says which key answered and the entry says what it was.",
       "asked_for": "fast-or-deep",
       "transport": "http",
       "headers": {

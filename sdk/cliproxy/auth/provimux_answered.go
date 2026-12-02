@@ -62,17 +62,6 @@ type provimuxEntryHooks struct {
 
 var provimuxAnswerEntry atomic.Pointer[provimuxEntryHooks]
 
-// provimuxContract1Entry gives the entry contract 1 (frozen) names for an answer, as pmx.3 did; set once by
-// sdk/cliproxy (SetProvimuxContract1Entry). Without it contract 1 names what the answer's entry is.
-var provimuxContract1Entry atomic.Pointer[func(auth *Auth, sent cliproxyexecutor.ProvimuxSentRequest) string]
-
-// SetProvimuxContract1Entry sets the function that gives contract 1's entry of an answer. The first call holds.
-func SetProvimuxContract1Entry(entry func(auth *Auth, sent cliproxyexecutor.ProvimuxSentRequest) string) {
-	if entry != nil {
-		provimuxContract1Entry.CompareAndSwap(nil, &entry)
-	}
-}
-
 // SetProvimuxAnswerEntry sets the functions that decide an answer's entry. The first call holds and later calls do
 // nothing: sdk/cliproxy makes it while the program initialises, before any code that imports the gateway runs, so no
 // embedding can replace them.
@@ -153,10 +142,7 @@ func (m *Manager) provimuxServingExecutor(auth *Auth) ProviderExecutor {
 // written to its client.
 type ProvimuxAnsweredItem struct {
 	Entry string // the answer's entry (contract 2, X-Provimux-Entry); "" = none
-	// Contract1Entry is the entry contract 1 (frozen) names for the same answers, as pmx.3 did; it differs from Entry
-	// only for a Devin request id whose catalog model and listing row differ.
-	Contract1Entry string
-	At             time.Time
+	At    time.Time
 }
 
 // provimuxAnsweredHooks are the record's functions, set by sdk/cliproxy (SetProvimuxAnswered): name gives the row an
@@ -253,10 +239,6 @@ func publishProvimuxAnswer(attemptCtx context.Context, meta map[string]any, auth
 		if sent, okSent := provimuxSentByBuiltin(attemptCtx, auth); okSent {
 			statement.Provimux.ModelSent = sent.Model
 			statement.Provimux.Entry = provimuxAnswerEntry.Load().entry(auth, sent)
-			statement.Provimux.Contract1Entry = statement.Provimux.Entry
-			if contract1 := provimuxContract1Entry.Load(); contract1 != nil {
-				statement.Provimux.Contract1Entry = (*contract1)(auth, sent)
-			}
 		}
 		if hooks := provimuxAnsweredRecord.Load(); hooks != nil && origin.ShippedGateway() {
 			called, _ := attemptCtx.Value(provimuxCalledNameKey{}).(string)

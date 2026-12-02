@@ -19,26 +19,20 @@ type modelAccount struct {
 	// Kind is "oauth" for a subscription login and "apikey" for an API key.
 	Kind     string `json:"kind"`
 	Priority int    `json:"priority"`
-	// Account is the account's marker (Provimux, answered-by.md 2): X-Provimux-Account on every answer it gives. Left
-	// out with models.answered-by off.
-	Account string `json:"account,omitempty"`
-	// Answered is what this credential's answers for this model to the caller's key said of themselves (answered-by.md
-	// 4.4 as amended on 2026-11-27), by day; present wherever Account is.
-	Answered   *[]modelAnswered `json:"answered,omitempty"`
-	credential string           // the credential's id, never sent
-	// answered1 and answered2 are the row's `answered` as contract 1 (include=accounts, include=figures; as pmx.3
-	// named answers) and contract 2 (include=entries) give it; never sent. They differ only for a Devin request id
-	// whose catalog model and listing row differ. Contract 1's figures are selected from answered1.
-	answered1, answered2 *[]modelAnswered
+	// Account, Answered, Expected and Adds are Provimux's contract 2 (include=entries; prices-and-cache.md 5.2), on a
+	// row of that answer alone: include=accounts gives the plain row. Account is the account's marker (answered-by.md
+	// 2), X-Provimux-Account on every answer it gives; left out with models.answered-by off. Answered is what this
+	// credential's answers for this model to the caller's key named, by day; present wherever Account is.
+	Account  string           `json:"account,omitempty"`
+	Answered *[]modelAnswered `json:"answered,omitempty"`
 	// Host is the host of an API key's base URL, when it has one: an OpenAI-compatible entry's name is the operator's
 	// choice, so the host is what tells the upstream service. Only the host: no credentials, port, path or query.
 	Host string `json:"host,omitempty"`
-	// Expected and Adds are contract 2's (include=entries; prices-and-cache.md 5.2): the entry the gateway expects
-	// for this model on this account where its routing leaves no doubt (null otherwise), and what it adds to a request
-	// that selects a published value. Present wherever Account is, with include=entries only.
+	// Expected: the entry the gateway expects for this model on this account where its routing leaves no doubt (null
+	// otherwise). Adds: what it adds to a request that selects a published value.
 	Expected *modellists.ExpectedEntry `json:"expected,omitempty"`
 	Adds     *map[string]string        `json:"adds,omitempty"`
-	auth     *coreauth.Auth            // the credential, never sent
+	auth     *coreauth.Auth            // the credential, never sent (Provimux: contract 2's rows)
 }
 
 // wantsAccounts reports whether the request asked for the accounts of each model (`?include=accounts`).
@@ -71,9 +65,7 @@ func (h *OpenAIAPIHandler) modelAccounts() map[string][]modelAccount {
 			continue
 		}
 		account := modelAccount{Provider: auth.Provider, Kind: auth.AuthKind(), Priority: auth.Priority(), Host: auth.BaseURLHost()}
-		account.Account = auth.ProvimuxAccountMarker() // Provimux: answered-by.md 2
-		account.credential = auth.ID                   // Provimux: whose `answered` the row gives (answered-by.md 4.4)
-		account.auth = auth                            // Provimux: contract 2's expected entry and adds
+		account.auth = auth // Provimux: contract 2's row of this credential (never sent)
 		for _, model := range modelRegistry.GetModelsForClient(auth.ID) {
 			if model == nil || model.ID == "" {
 				continue
