@@ -56,6 +56,9 @@ type options struct {
 	store    func() (localStore, error) // currentLocalStore
 	// priceOf is modellists.PriceOf: an entry's price in effect at an instant, from the summaries Provimux holds.
 	priceOf func(ref string, at time.Time) (modellists.PublishedPrice, bool)
+	// priceChanges is modellists.PriceChanges: the instants an entry's price in effect changes at, for the period an
+	// answer is priced in.
+	priceChanges func(ref string) []time.Time
 	// dataset is the providers.dev dataset the summaries are of, for the answer; "" when none is held.
 	dataset func() (version string, generatedAt time.Time)
 	// entryOf is the entry an answer named, read on its usage record's context (SetEntryOf); "" when none.
@@ -75,6 +78,7 @@ func defaultOptions() options {
 		location:        serverLocation(),
 		store:           currentLocalStore,
 		priceOf:         modellists.PriceOf,
+		priceChanges:    modellists.PriceChanges,
 		dataset:         heldDataset,
 		entryOf:         entryOfRecord,
 		accountProvider: registry.ProvimuxClientProvider,

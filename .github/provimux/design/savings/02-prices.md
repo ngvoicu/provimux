@@ -50,14 +50,16 @@ A model served by a subscription is valued at the API list price providers.dev p
 
 Only tokens are stored, so the dollars are computed when the page asks. If they were computed with today's list, last March's total would move whenever a price changes, and the owner's "saved $X in March" would not be a number that stays.
 
-So each day's value carries a `prices` map and each row a `pm` (the price id) and `pmm` (the match). When the saver writes a day (`01-recording.md` section 5, step 2), every row without `pm` is resolved with the prices then in use; on a hit the row gets `pm` and `pmm`, and the day's `prices` gets the price under that id unless it already has one. Once set, neither is changed: a day is valued with the first price it saw for an id.
+So each day's value carries a `prices` map and each row a `pm` (the price id) and `pmm` (the match). When the saver writes a day (`01-recording.md` section 5, step 2), every row without `pm` is resolved with the prices then held; on a hit the row gets `pm` and `pmm`, and the day's `prices` gets the price under that id unless it already has one. Once set, neither is changed: a day is valued with the first price it saw for an id.
+
+**A request is priced by the instant it was answered, in UTC** (`RequestedAt` plus its latency, else when its usage record came), never by the local day it is counted under or by when the day is saved. Where an entry's price changes (R4: an introductory price until its `list_from`, `next_change` from its `at`), each answer falls in a **price period**: the latest change at or before its instant, written as that instant in RFC 3339 UTC, or none before the first change. The period is part of the row (`pp`), so one day can hold the same entry in two rows either side of a change, each priced in its own period: its start, or just before the first change. The price id is the entry, and after the entry's first change the entry, `@` and the period (`google/gemini-3.8-flash@2027-01-01T00:00:00Z`). An entry whose price states no change has no period, and its rows and prices are exactly as before. `TestSavingsPricesEachRequestAtItsInstantAcrossAChange` (1M uncached input of Gemini 3.8 Flash at 23:59Z on 31 December and 1M at 00:01Z on 1 January, one local day in Bucharest: $0.75 + $1.50), `TestSavingsPricesARequestSavedAfterAChangeAtItsOwnInstant` (answered before, saved after: $0.75), `TestSavingsPricesEachRequestAtItsInstantAcrossANextChange`, `TestSavingsADayWithoutAChangeIsUnchanged`.
 
 When a range is read:
 
 | Row | Valued with | Counted as |
 |---|---|---|
 | has `pm` | the day's `prices[pm]` | priced; `models[].price.basis` `recorded` |
-| has no `pm`, and resolves today | today's price | priced, and in `estimate.floating_requests`; basis `current` |
+| has no `pm`, and resolves today | the price held today, in the row's period | priced, and in `estimate.floating_requests`; basis `current` |
 | has no `pm`, and does not resolve | nothing | `estimate.unpriced_requests`, `unpriced_tokens`; `models[].price` null |
 
 So an entry whose summary arrives later is valued back to its first day, marked as floating, and a day recorded offline gets a value as soon as the summaries are held. Reads never write. A price a day recorded before 2026-12-01 (`src` `openrouter` or `provimux`) is no longer used: its row has no entry, so it is unpriced.
