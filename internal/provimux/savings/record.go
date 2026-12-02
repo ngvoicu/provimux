@@ -18,7 +18,8 @@ type sample struct {
 	kind           string
 	provider, host string
 	model, key     string
-	entry          string // the providers.dev entry the answer named; "" where it named none
+	entry          string    // the providers.dev entry the answer named; "" where it named none
+	answered       time.Time // when it was answered: RequestedAt plus the latency, else when the record came
 	n              counters
 	asked          string // the model name the client sent, without a thinking suffix; "" when unknown
 }
@@ -45,6 +46,10 @@ func sampleOf(ctx context.Context, record coreusage.Record, location *time.Locat
 		at = now
 	}
 	s.day = at.In(location).Format(time.DateOnly)
+	s.answered = now
+	if !record.RequestedAt.IsZero() {
+		s.answered = record.RequestedAt.Add(max(record.Latency, 0))
+	}
 
 	s.n.Req = 1
 	if record.Failed || internallogging.GetResponseStatus(ctx) >= 400 {
@@ -149,6 +154,9 @@ func (r *recorder) HandleUsage(ctx context.Context, record coreusage.Record) {
 		s.entry = entry
 	}
 	pk := pendingKey{k: s.kind, p: s.provider, h: s.host, m: s.model, key: s.key, e: s.entry}
+	if s.entry != "" && r.opts.priceChanges != nil {
+		pk.pp = periodOf(r.opts.priceChanges(s.entry), s.answered)
+	}
 	r.inMu.Lock()
 	d := r.incoming[s.day]
 	if d == nil {

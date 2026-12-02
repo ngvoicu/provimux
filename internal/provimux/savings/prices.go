@@ -74,8 +74,60 @@ type priceRef struct {
 // priceBook is the prices in use: the summaries Provimux holds from providers.dev, read at an instant.
 type priceBook struct {
 	priceOf func(ref string, at time.Time) (modellists.PublishedPrice, bool)
+	// changes is modellists.PriceChanges: the instants at which an entry's price in effect changes.
+	changes func(ref string) []time.Time
 	at      time.Time
 	held    bool // a providers.dev dataset is held to price by
+}
+
+// A request is priced by the instant it was answered, in UTC, never by the day it is counted under or by when it is
+// saved (02-prices.md section 5): its price period is the latest of the entry's price changes at or before that instant
+// (modellists.PriceChanges: an introductory price's list_from, next_change.at), written as that instant in RFC 3339
+// UTC, or "" before the first and for an entry whose price states no change. A row is one period's, and a day keeps one
+// price per entry and period.
+
+// periodOf is the price period an answer at the instant at falls in, among changes (in order).
+func periodOf(changes []time.Time, at time.Time) string {
+	period := ""
+	for _, change := range changes {
+		if at.Before(change) {
+			break
+		}
+		period = change.UTC().Format(time.RFC3339Nano)
+	}
+	return period
+}
+
+// priceKey is a day's price id of an entry in a period: the entry, and after its first price change "@" and the
+// period.
+func priceKey(entry, period string) string {
+	if period == "" {
+		return entry
+	}
+	return entry + "@" + period
+}
+
+// entryOfPriceKey is the entry a day's price id names.
+func entryOfPriceKey(key string) string {
+	entry, _, _ := strings.Cut(key, "@")
+	return entry
+}
+
+// instantOf is the instant a period of entry is priced at: its start; before the entry's first change, the instant just
+// before it; for an entry whose price states no change, the book's. Never the clock where a change separates two
+// prices.
+func (b *priceBook) instantOf(entry, period string) time.Time {
+	if period != "" {
+		if at, err := time.Parse(time.RFC3339Nano, period); err == nil {
+			return at
+		}
+	}
+	if b.changes != nil {
+		if changes := b.changes(entry); len(changes) > 0 && !b.at.Before(changes[0]) {
+			return changes[0].Add(-time.Nanosecond)
+		}
+	}
+	return b.at
 }
 
 // unpricedReason is why a row with entry (none: "") that got no price has none.
@@ -90,14 +142,14 @@ func (b *priceBook) unpricedReason(entry string) string {
 	}
 }
 
-// resolvePrice is the price of an entry, or none: no entry, no summary held for it, a billing of not_applicable, or no
-// input or output price.
-func (b *priceBook) resolvePrice(entry string) (ref priceRef, p price, ok bool) {
+// resolvePrice is the price of an entry in a price period, or none: no entry, no summary held for it, a billing of
+// not_applicable, or no input or output price.
+func (b *priceBook) resolvePrice(entry, period string) (ref priceRef, p price, ok bool) {
 	entry = strings.TrimSpace(entry)
 	if b == nil || b.priceOf == nil || entry == "" {
 		return priceRef{}, price{}, false
 	}
-	published, found := b.priceOf(entry, b.at)
+	published, found := b.priceOf(entry, b.instantOf(entry, period))
 	if !found || published.Input == nil || published.Output == nil {
 		return priceRef{}, price{}, false
 	}

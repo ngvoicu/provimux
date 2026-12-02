@@ -613,9 +613,9 @@ func build(req Request, days []queryDay, book *priceBook) *Response {
 			)
 			if dayPrice, ok := qd.rows.prices[r.pm]; r.pm != "" && ok && dayPrice.usable() {
 				p, valued = dayPrice, true
-				ref = priceRef{ID: r.pm, Source: dayPrice.Src, Match: r.pmm}
+				ref = priceRef{ID: entryOfPriceKey(r.pm), Source: dayPrice.Src, Match: r.pmm}
 			} else if !k.folded() {
-				ref, p, valued = book.resolvePrice(k.e)
+				ref, p, valued = book.resolvePrice(k.e, k.pp)
 				recent = valued
 			}
 			var cost, without float64
