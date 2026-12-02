@@ -83,6 +83,7 @@ func TestProvimuxExpectedEntryNoneUnderAModelRule(t *testing.T) {
 func TestProvimuxAdds(t *testing.T) {
 	h := newSentHarness(t, sentMatrixConfig)
 	logins := sentLogins(t, h)
+	model := map[*coreauth.Auth]string{logins["claude"]: "provimux-test-claude-login", logins["claude-oat"]: "provimux-test-claude-oat", logins["codex"]: "provimux-test-codex-login"}
 	for name, want := range map[*coreauth.Auth]string{
 		// The harness's login holds a token that is not a Claude login's: the executor adds nothing to it.
 		logins["claude"]:                             "",
@@ -93,7 +94,7 @@ func TestProvimuxAdds(t *testing.T) {
 		{Provider: "claude", Attributes: map[string]string{"auth_kind": "oauth"}, Metadata: map[string]any{"access_token": "sk-ant-oat01-fixture"}}: "1h",
 		{Provider: "claude", Attributes: map[string]string{"auth_kind": "apikey", "fingerprint_profile": "claude-code-cli"}}:                        "1h",
 	} {
-		adds := coreauth.ProvimuxAdds(name)
+		adds := h.service.coreManager.ProvimuxAdds(name, model[name])
 		if adds == nil || adds["cache.retention"] != want || (want == "" && len(adds) != 0) {
 			t.Fatalf("%s: adds %v, want %q", name.ID, adds, want)
 		}
@@ -138,7 +139,7 @@ func TestProvimuxAddsOnTheWire(t *testing.T) {
 		id   string
 		auth *coreauth.Auth
 	}{{"provimux-test-claude-oat", logins["claude-oat"]}, {"provimux-test-claude-login", logins["claude"]}} {
-		states := coreauth.ProvimuxAdds(account.auth)["cache.retention"] == "1h"
+		states := h.service.coreManager.ProvimuxAdds(account.auth, account.id)["cache.retention"] == "1h"
 		for _, stream := range []bool{false, true} {
 			for _, turn := range turns {
 				sent = nil
