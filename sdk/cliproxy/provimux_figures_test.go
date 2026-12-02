@@ -12,8 +12,6 @@ import (
 	"time"
 
 	moejson "github.com/MoeForge/moego/json"
-	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/buildinfo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists/pdentries"
@@ -24,8 +22,8 @@ import (
 	logtest "github.com/sirupsen/logrus/hooks/test"
 )
 
-// The figures in the listings' round, held, on disk and shown on GET /v8/management/provimux/figures.
-// Every fetch goes to pdentries, a stand-in of providers.dev's API on loopback; none reaches the real site.
+// The entry summaries in the listings' round: held, and on disk. Every fetch goes to pdentries, a stand-in of
+// providers.dev's API on loopback; none reaches the real site.
 
 // provimuxFiguresReset gives the test an empty figures store, a clock it sets, and puts everything back.
 func provimuxFiguresReset(t *testing.T) {
@@ -33,7 +31,7 @@ func provimuxFiguresReset(t *testing.T) {
 	reset := func() {
 		st := provimuxFigures
 		st.mu.Lock()
-		st.doc, st.fromCache, st.cacheRead, st.failure, st.failures, st.next, st.lastLogged = nil, false, false, nil, 0, time.Time{}, ""
+		st.doc, st.cacheRead, st.failures, st.next, st.lastLogged = nil, false, 0, time.Time{}, ""
 		st.mu.Unlock()
 	}
 	reset()
@@ -121,48 +119,36 @@ func provimuxFiguresConfig() *config.Config {
 	return cfg
 }
 
-type provimuxFiguresAnswer struct {
-	ObservedAt string `json:"observed_at"`
-	Options    struct {
-		PublishedLists bool `json:"published_lists"`
-	} `json:"options"`
-	Figures struct {
-		Contract       int                           `json:"contract"`
-		Source         string                        `json:"source"`
-		State          string                        `json:"state"`
-		DatasetVersion *string                       `json:"dataset_version"`
-		GeneratedAt    *string                       `json:"generated_at"`
-		FetchedAt      *string                       `json:"fetched_at"`
-		Entries        map[string]moejson.RawMessage `json:"entries"`
-	} `json:"figures"`
-	HeldEntries int  `json:"held_entries"`
-	FromCache   bool `json:"from_cache"`
-	LastFailure *struct {
-		At         string `json:"at"`
-		Category   string `json:"category"`
-		HTTPStatus *int   `json:"http_status"`
-	} `json:"last_failure"`
+// provimuxFiguresSeen is what a test reads of the store: held or none, the document, whether it is the disk copy
+// provimuxFiguresSeedDisk wrote (fetched at provimuxFiguresSeededAt), and the consecutive failures.
+type provimuxFiguresSeen struct {
+	State     string
+	Document  *modellists.FiguresDocument
+	FromCache bool
+	Failures  int
 }
 
-// provimuxFiguresGet answers GET /v8/management/provimux/figures as the server does, and how long it took.
-func provimuxFiguresGet(t *testing.T, cfg *config.Config, query string) (provimuxFiguresAnswer, string, time.Duration) {
-	t.Helper()
-	gin.SetMode(gin.TestMode)
-	handler := management.NewHandlerWithoutConfigFilePath(cfg, nil)
-	recorder := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(recorder)
-	ctx.Request = httptest.NewRequest(http.MethodGet, "/v8/management/provimux/figures"+query, nil)
-	started := time.Now()
-	handler.ProvimuxFigures(ctx)
-	elapsed := time.Since(started)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", recorder.Code, recorder.Body.String())
+func provimuxFiguresStateOf() provimuxFiguresSeen {
+	st := provimuxFigures
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	seen := provimuxFiguresSeen{State: "none", Document: st.doc, Failures: st.failures}
+	if st.doc != nil {
+		seen.State = "held"
+		seen.FromCache = st.doc.FetchedAt.Equal(provimuxFiguresSeededAt)
 	}
-	var answer provimuxFiguresAnswer
-	if err := moejson.Unmarshal(recorder.Body.Bytes(), &answer); err != nil {
-		t.Fatal(err)
+	return seen
+}
+
+// provimuxFiguresFailedAs reports whether the log has the warning of a failed fetch of the summaries, with the code
+// text (provimuxLiveFailureText: "network", "http 500", "invalid_response", ...).
+func provimuxFiguresFailedAs(entries []*log.Entry, code string) bool {
+	for _, entry := range entries {
+		if entry.Level == log.WarnLevel && strings.Contains(entry.Message, "prices and cache lifetimes from providers.dev: fetch failed ("+code) {
+			return true
+		}
 	}
-	return answer, recorder.Body.String(), elapsed
+	return false
 }
 
 // A first round fetches the three pages, holds the figures, writes the disk copy and shows them; the next
@@ -185,15 +171,10 @@ func TestProvimuxFiguresRoundFetchesHoldsAndWrites(t *testing.T) {
 	if got := len(server.Requests()); got != 3 {
 		t.Fatalf("requests = %d", got)
 	}
-	// date-safe: the store's clock and the fixture's dataset, read back as the answer writes them.
-	answer, _, _ := provimuxFiguresGet(t, cfg, "?all=true")
-	if answer.Figures.State != "held" || answer.HeldEntries != 450 || len(answer.Figures.Entries) != 450 || answer.FromCache ||
-		answer.LastFailure != nil || *answer.Figures.DatasetVersion != "c37885999c67cfaa" || *answer.Figures.FetchedAt != "2026-11-26T12:00:00Z" ||
-		answer.Figures.Contract != 1 || answer.Figures.Source != "https://providers.dev" || !answer.Options.PublishedLists {
-		t.Fatalf("held: %+v", answer)
-	}
-	if selected, _, _ := provimuxFiguresGet(t, cfg, ""); selected.HeldEntries != 450 || len(selected.Figures.Entries) != 0 || selected.Figures.State != "held" {
-		t.Fatalf("without all=true no route names an entry yet: %+v", selected)
+	// date-safe: the store's clock and the fixture's dataset, read back from the held document.
+	if seen := provimuxFiguresStateOf(); seen.State != "held" || len(seen.Document.Summaries) != 450 || seen.Failures != 0 ||
+		seen.Document.DatasetVersion != "c37885999c67cfaa" || !seen.Document.FetchedAt.Equal(now) || modellists.HeldFigures() != seen.Document {
+		t.Fatalf("held: %+v", seen)
 	}
 	// date-safe: the fixture dataset's day in the log line, read from the document.
 	line := false
@@ -235,19 +216,18 @@ func TestProvimuxFiguresRoundFetchesHoldsAndWrites(t *testing.T) {
 			t.Fatalf("request %d: User-Agent %q", i, agents)
 		}
 	}
-	// date-safe: the store's clock, 6 hours on, read back as the answer writes it.
-	answer, _, _ = provimuxFiguresGet(t, cfg, "?all=true")
-	if answer.HeldEntries != 450 || *answer.Figures.FetchedAt != "2026-11-26T18:00:00Z" || answer.LastFailure != nil {
-		t.Fatalf("after 304: %+v", answer)
+	// date-safe: the store's clock, 6 hours on, read back from the held document.
+	if seen := provimuxFiguresStateOf(); len(seen.Document.Summaries) != 450 || !seen.Document.FetchedAt.Equal(now) || seen.Failures != 0 {
+		t.Fatalf("after 304: %+v", seen)
 	}
 	stored, err := modellists.NewStore(dir).ReadFigures(liveModelListNow())
-	if err != nil || !stored.FetchedAt.Equal(now) || len(stored.Entries) != 450 {
+	if err != nil || !stored.FetchedAt.Equal(now) || len(stored.Summaries) != 450 {
 		t.Fatalf("the disk copy keeps the answer's time: %v", err)
 	}
 }
 
-// A failure keeps the held figures and records a code; the retry follows 10 minutes, 1 hour, then 6 hours;
-// a document older than the held one is refused; a success clears the failure.
+// A failure keeps the held summaries and logs a code; the retry follows 10 minutes, 1 hour, then 6 hours;
+// a document older than the held one is refused; a success clears the count of failures.
 func TestProvimuxFiguresFailuresKeepTheHeldDocument(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxFiguresReset(t)
@@ -262,14 +242,13 @@ func TestProvimuxFiguresFailuresKeepTheHeldDocument(t *testing.T) {
 	version, _, entries := provimuxFiguresEntries(t, 450)
 
 	cases := []struct {
-		name     string
-		page     func(offset int, body []byte) (int, []byte)
-		dataset  func()
-		category string
-		status   *int
-		wait     time.Duration
+		name    string
+		page    func(offset int, body []byte) (int, []byte)
+		dataset func()
+		code    string
+		wait    time.Duration
 	}{
-		{"500", func(int, []byte) (int, []byte) { return http.StatusInternalServerError, []byte("{}") }, nil, modellists.FailureHTTP, new(500), 10 * time.Minute},
+		{"500", func(int, []byte) (int, []byte) { return http.StatusInternalServerError, []byte("{}") }, nil, "http_status 500", 10 * time.Minute},
 		{"a dataset that changes between pages", func(offset int, body []byte) (int, []byte) {
 			if offset == 0 {
 				return 0, nil
@@ -278,11 +257,11 @@ func TestProvimuxFiguresFailuresKeepTheHeldDocument(t *testing.T) {
 		}, func() {
 			// date-safe: a published dataset's generated_at, compared only with the held one's.
 			server.SetDataset(entries, version, "2026-11-26T13:00:00Z")
-		}, modellists.FailureResponse, nil, time.Hour},
+		}, modellists.FailureResponse, time.Hour},
 		{"older than the held one", nil, func() {
 			// date-safe: a published dataset's generated_at, compared only with the held one's.
 			server.SetDataset(entries[:300], "ds-older", "2026-11-20T00:00:00Z")
-		}, modellists.FailureResponse, nil, 6 * time.Hour},
+		}, modellists.FailureResponse + ", older than the held document", 6 * time.Hour},
 	}
 	for _, tc := range cases {
 		server.SetPage(tc.page)
@@ -290,12 +269,12 @@ func TestProvimuxFiguresFailuresKeepTheHeldDocument(t *testing.T) {
 			tc.dataset()
 		}
 		provimuxFigures.request()
+		hook := provimuxCaptureLog(t)
 		svc.provimuxFiguresRound(t.Context(), cfg)
-		answer, _, _ := provimuxFiguresGet(t, cfg, "?all=true")
-		if answer.Figures.State != "held" || answer.HeldEntries != 450 || *answer.Figures.DatasetVersion != version || answer.LastFailure == nil ||
-			answer.LastFailure.Category != tc.category || (tc.status == nil) != (answer.LastFailure.HTTPStatus == nil) ||
-			(tc.status != nil && *answer.LastFailure.HTTPStatus != *tc.status) || answer.LastFailure.At != "2026-11-26T12:00:00Z" {
-			t.Fatalf("%s: %+v %+v", tc.name, answer, answer.LastFailure)
+		seen := provimuxFiguresStateOf()
+		if seen.State != "held" || len(seen.Document.Summaries) != 450 || seen.Document.DatasetVersion != version || seen.Failures == 0 ||
+			!provimuxFiguresFailedAs(hook.AllEntries(), tc.code+")") {
+			t.Fatalf("%s: %+v %v", tc.name, seen, hook.AllEntries())
 		}
 		if provimuxFigures.due(now.Add(tc.wait-time.Second)) || !provimuxFigures.due(now.Add(tc.wait)) {
 			t.Fatalf("%s: retry not after %s", tc.name, tc.wait)
@@ -306,18 +285,17 @@ func TestProvimuxFiguresFailuresKeepTheHeldDocument(t *testing.T) {
 	server.SetDataset(entries[:420], "ds-new", "2026-11-27T00:00:00Z")
 	provimuxFigures.request()
 	svc.provimuxFiguresRound(t.Context(), cfg)
-	answer, _, _ := provimuxFiguresGet(t, cfg, "?all=true")
-	if answer.LastFailure != nil || answer.HeldEntries != 420 || *answer.Figures.DatasetVersion != "ds-new" || provimuxFigures.failures != 0 {
-		t.Fatalf("after a success: %+v", answer)
+	if seen := provimuxFiguresStateOf(); seen.Failures != 0 || len(seen.Document.Summaries) != 420 || seen.Document.DatasetVersion != "ds-new" {
+		t.Fatalf("after a success: %+v", seen)
 	}
 }
 
-// The status endpoint in its three states, as an operator reads it: off, none (with the failure), held.
-func TestProvimuxFiguresStatusInThreeStates(t *testing.T) {
+// None (after a network failure), then held: what the store holds in each.
+func TestProvimuxFiguresNoneThenHeld(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxFiguresReset(t)
 	liveModelLists.cache.Store(modellists.NewStore(t.TempDir()))
-	// date-safe: the store's and the handler's clock are set to it.
+	// date-safe: the store's clock is set to it.
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	liveModelListNow = func() time.Time { return now }
 	cfg := provimuxFiguresConfig()
@@ -326,36 +304,19 @@ func TestProvimuxFiguresStatusInThreeStates(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
 	provimuxFiguresBase = closed.URL + pdentries.Path
+	hook := provimuxCaptureLog(t)
 	svc.provimuxFiguresRound(t.Context(), cfg)
-	none, noneBody, _ := provimuxFiguresGet(t, cfg, "?all=true")
-	if none.Figures.State != "none" || none.HeldEntries != 0 || len(none.Figures.Entries) != 0 || none.Figures.DatasetVersion != nil ||
-		none.LastFailure == nil || none.LastFailure.Category != "network" || none.LastFailure.HTTPStatus != nil {
-		t.Fatalf("none: %s", noneBody)
+	if seen := provimuxFiguresStateOf(); seen.State != "none" || seen.Document != nil || seen.Failures != 1 ||
+		!provimuxFiguresFailedAs(hook.AllEntries(), "network); no figures are held") || modellists.HeldFigures() != nil {
+		t.Fatalf("none: %+v %v", seen, hook.AllEntries())
 	}
 
 	provimuxFiguresStandIn(t)
 	provimuxFigures.request()
 	svc.provimuxFiguresRound(t.Context(), cfg)
-	held, heldBody, _ := provimuxFiguresGet(t, cfg, "?all=true")
-	if held.Figures.State != "held" || held.HeldEntries != 450 || held.LastFailure != nil {
-		t.Fatalf("held: %.400s", heldBody)
+	if seen := provimuxFiguresStateOf(); seen.State != "held" || len(seen.Document.Summaries) != 450 || seen.Failures != 0 {
+		t.Fatalf("held: %+v", seen)
 	}
-
-	off := provimuxFiguresConfig()
-	off.Models.PublishedLists = new(false)
-	offAnswer, offBody, _ := provimuxFiguresGet(t, off, "?all=true")
-	if offAnswer.Figures.State != "off" || offAnswer.Options.PublishedLists || offAnswer.HeldEntries != 0 || len(offAnswer.Figures.Entries) != 0 ||
-		offAnswer.Figures.DatasetVersion != nil || offAnswer.LastFailure != nil {
-		t.Fatalf("off: %s", offBody)
-	}
-	home := provimuxFiguresConfig()
-	home.Home.Enabled = true
-	if homeAnswer, homeBody, _ := provimuxFiguresGet(t, home, "?all=true"); homeAnswer.Figures.State != "off" || homeAnswer.Options.PublishedLists {
-		t.Fatalf("home: %s", homeBody)
-	}
-	t.Logf("off: %s", offBody)
-	t.Logf("none: %s", noneBody)
-	t.Logf("held (first 600 bytes): %.600s", heldBody)
 }
 
 // providers.dev unreachable at start, with a disk copy: the start never waits, the disk copy is held at
@@ -375,7 +336,7 @@ func TestProvimuxFiguresUnreachableAtStartWithDiskCopy(t *testing.T) {
 	server.SetHang(release)
 	t.Cleanup(func() { close(release) })
 	provimuxFiguresPageTimeout = 2 * time.Second
-	cfg := provimuxFiguresConfig()
+	hook := provimuxCaptureLog(t)
 	svc, auth := provimuxDevinLoginAt(t, filepath.Join(dir, "config.yaml"))
 	svc.cfgMu.Lock()
 	svc.cfg.Models.PublishedLists = new(true)
@@ -402,27 +363,26 @@ func TestProvimuxFiguresUnreachableAtStartWithDiskCopy(t *testing.T) {
 	for len(server.Requests()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	// A client's paths while it hangs: a login's registration and the status endpoint.
+	// A client's path while it hangs: a login's registration.
 	registering := time.Now()
 	svc.registerModelsForAuth(t.Context(), auth)
 	registered := time.Since(registering)
-	answer, _, answered := provimuxFiguresGet(t, cfg, "?all=true")
-	if len(server.Requests()) == 0 || provimuxFiguresStateOf().Failure != nil {
+	if len(server.Requests()) == 0 || provimuxFiguresStateOf().Failures != 0 {
 		t.Fatal("premise: the request is under way and has not ended")
 	}
-	if answer.Figures.State != "held" || !answer.FromCache || answer.HeldEntries != 450 || *answer.Figures.FetchedAt != provimuxFiguresSeededAt.Format(time.RFC3339) {
-		t.Fatalf("the disk copy, with its dates: %+v", answer)
+	if seen := provimuxFiguresStateOf(); seen.State != "held" || !seen.FromCache || len(seen.Document.Summaries) != 450 {
+		t.Fatalf("the disk copy, with its dates: %+v", seen)
 	}
-	if held > 250*time.Millisecond || registered > 250*time.Millisecond || answered > 50*time.Millisecond {
-		t.Fatalf("the start waited: disk copy held after %s, registration %s, status answered in %s", held, registered, answered)
+	if held > 250*time.Millisecond || registered > 250*time.Millisecond {
+		t.Fatalf("the start waited: disk copy held after %s, registration %s", held, registered)
 	}
-	t.Logf("providers.dev hanging: the disk copy held %s after the round started; while the request hung, a login registered in %s and the status answered in %s",
-		held, registered, answered)
-	for provimuxFiguresStateOf().Failure == nil && time.Now().Before(deadline) {
+	t.Logf("providers.dev hanging: the disk copy held %s after the round started; while the request hung, a login registered in %s",
+		held, registered)
+	for provimuxFiguresStateOf().Failures == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	state := provimuxFiguresStateOf()
-	if state.Failure == nil || state.Failure.Category != modellists.FailureNetwork || state.State != "held" || len(state.Document.Entries) != 450 {
+	if state.Failures != 1 || state.State != "held" || len(state.Document.Summaries) != 450 || !provimuxFiguresFailedAs(hook.AllEntries(), "network") {
 		t.Fatalf("after the page timed out: %+v", state)
 	}
 	if ids := provimuxRegistered(auth); len(ids) != 4 {
@@ -439,9 +399,10 @@ func TestProvimuxFiguresUnreachableAtStartWithoutDiskCopy(t *testing.T) {
 	closed.Close()
 	provimuxFiguresBase = closed.URL + pdentries.Path
 	cfg := provimuxFiguresConfig()
+	hook := provimuxCaptureLog(t)
 	(&Service{cfg: cfg}).provimuxFiguresRound(t.Context(), cfg)
 	state := provimuxFiguresStateOf()
-	if state.State != "none" || state.Document != nil || state.FromCache || state.Failure == nil || state.Failure.Category != modellists.FailureNetwork {
+	if state.State != "none" || state.Document != nil || state.Failures != 1 || !provimuxFiguresFailedAs(hook.AllEntries(), "network") {
 		t.Fatalf("state = %+v", state)
 	}
 }
@@ -486,15 +447,15 @@ func TestProvimuxFiguresDamagedOrForeignFileAtStart(t *testing.T) {
 			provimuxFigures.request()
 			svc.provimuxFiguresRound(t.Context(), cfg)
 			stored, err := modellists.NewStore(dir).ReadFigures(liveModelListNow())
-			if err != nil || len(stored.Entries) != 450 {
+			if err != nil || len(stored.Summaries) != 450 {
 				t.Fatalf("replaced by the next accepted document: %v", err)
 			}
 		})
 	}
 }
 
-// The switch off, and Home mode: the round sends nothing and does not read the disk copy, and the status
-// says off with no figure, whatever is held. Turned on again, the next round reads the copy and asks.
+// The switch off, and Home mode: the round sends nothing and does not read the disk copy. Turned on again, the next
+// round reads the copy and asks.
 func TestProvimuxFiguresSwitchOffAndHomeMode(t *testing.T) {
 	for _, mode := range []string{"published-lists false", "home mode"} {
 		t.Run(mode, func(t *testing.T) {
@@ -533,9 +494,6 @@ func TestProvimuxFiguresSwitchOffAndHomeMode(t *testing.T) {
 			if len(server.Requests()) != 0 || read || held != nil {
 				t.Fatalf("off: %d requests, disk copy read %v", len(server.Requests()), read)
 			}
-			if answer, body, _ := provimuxFiguresGet(t, cfg, "?all=true"); answer.Figures.State != "off" || len(answer.Figures.Entries) != 0 || answer.HeldEntries != 0 {
-				t.Fatalf("off: %s", body)
-			}
 
 			// On again (a reload): the disk copy, then the request.
 			on := provimuxFiguresConfig()
@@ -571,7 +529,7 @@ func TestProvimuxFiguresOffInATestBinary(t *testing.T) {
 	provimuxFiguresBase = provimuxFiguresDefaultBase()
 	cfg := provimuxFiguresConfig()
 	(&Service{cfg: cfg}).provimuxFiguresRound(t.Context(), cfg)
-	if state := provimuxFiguresStateOf(); state.State != "none" || state.Failure != nil {
+	if state := provimuxFiguresStateOf(); state.State != "none" || state.Failures != 0 {
 		t.Fatalf("a test binary fetched: %+v", state)
 	}
 }

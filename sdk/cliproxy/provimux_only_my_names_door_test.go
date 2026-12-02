@@ -420,7 +420,7 @@ func TestProvimuxOnlyMyNamesDoorServesHisNames(t *testing.T) {
 }
 
 // D1: every list lists exactly his names: /v1/models in the OpenAI and Claude shapes,
-// ?include=accounts, /v1/models/<id>, /v1beta/models and /v1beta/models/<id>, the Codex client
+// ?include=entries, /v1/models/<id>, /v1beta/models and /v1beta/models/<id>, the Codex client
 // catalog, Grok's, /muse-code/models. No held-back name appears in any of them.
 func TestProvimuxOnlyMyNamesDoorListsOnlyHisNames(t *testing.T) {
 	d := newNamesDoor(t, true)
@@ -479,9 +479,9 @@ func TestProvimuxOnlyMyNamesDoorListsOnlyHisNames(t *testing.T) {
 	d.vendor.mu.Lock()
 	d.vendor.requests = nil
 	d.vendor.mu.Unlock()
-	status, body = d.do("GET", "/v1/models?include=accounts", nil, "")
+	status, body = d.do("GET", "/v1/models?include=entries", nil, "")
 	if got := ids(body, "id"); status != 200 || !slices.Equal(got, namesServedIDs) {
-		t.Fatalf("/v1/models?include=accounts: %d %v", status, got)
+		t.Fatalf("/v1/models?include=entries: %d %v", status, got)
 	}
 	if status, _ := d.do("GET", "/v1/models/held-compat", nil, ""); status != http.StatusNotFound {
 		t.Fatalf("/v1/models/held-compat: %d", status)

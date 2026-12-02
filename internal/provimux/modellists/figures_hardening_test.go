@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -48,7 +47,7 @@ func TestFiguresDocumentWithoutAReadableEntryIsRefused(t *testing.T) {
 	fixture, _ := loadFiguresFixture(t)
 	entries := figuresVolume(t, 450)
 	seed, err := fetchFiguresFrom(newFiguresStandIn(t, entries, fixture.Version, fixture.Generated), nil)
-	if err != nil || len(seed.Document.Entries) != 450 {
+	if err != nil || len(seed.Document.Summaries) != 450 {
 		t.Fatalf("seed: %v", err)
 	}
 	held := seed.Document
@@ -70,7 +69,7 @@ func TestFiguresDocumentWithoutAReadableEntryIsRefused(t *testing.T) {
 			}
 		}
 	}
-	if len(held.Entries) != 450 || held.DatasetVersion != fixture.Version {
+	if len(held.Summaries) != 450 || held.DatasetVersion != fixture.Version {
 		t.Fatal("the held document was changed")
 	}
 }
@@ -94,7 +93,7 @@ func TestFiguresGeneratedFarAheadOfTheClockIsRefused(t *testing.T) {
 		t.Fatalf("ahead: %v after %d requests", err, len(server.Requests()))
 	}
 	result, err = fetch(inTime)
-	if err != nil || len(result.Document.Entries) != 450 {
+	if err != nil || len(result.Document.Summaries) != 450 {
 		t.Fatalf("24 hours ahead exactly: %v", err)
 	}
 
@@ -106,7 +105,7 @@ func TestFiguresGeneratedFarAheadOfTheClockIsRefused(t *testing.T) {
 	if doc, errRead := store.ReadFigures(tooEarly); !errors.Is(errRead, ErrAhead) || doc != nil || !store.warned["bad:"+FiguresFileName] {
 		t.Fatalf("a disk copy ahead of the clock: %v", errRead)
 	}
-	if doc, errRead := NewStore(dir).ReadFigures(inTime); errRead != nil || len(doc.Entries) != 450 {
+	if doc, errRead := NewStore(dir).ReadFigures(inTime); errRead != nil || len(doc.Summaries) != 450 {
 		t.Fatalf("a disk copy 24 hours ahead exactly: %v", errRead)
 	}
 
@@ -154,7 +153,7 @@ func TestFiguresRedirectOnlyToTheSameHostOverHTTPS(t *testing.T) {
 	secure := httptest.NewTLSServer(http.HandlerFunc(moved))
 	t.Cleanup(secure.Close)
 	result, err := FetchFigures(context.Background(), secure.Client(), secure.URL+pdentries.Path, nil, "provimux/test", figuresTestNow, 5*time.Second)
-	if err != nil || len(result.Document.Entries) != len(fixture.Entries) {
+	if err != nil || len(result.Document.Summaries) != len(fixture.Entries) {
 		t.Fatalf("the same host over https: %v", err)
 	}
 
@@ -177,141 +176,6 @@ func TestFiguresRedirectOnlyToTheSameHostOverHTTPS(t *testing.T) {
 	}
 }
 
-// Values only a broken summary carries are left out where they are read, never the entry or the document: a
-// negative cache write price, a price_from not of the contract's form (the entry's price is left out), a real
-// client's item without lifetime_s (no measurement), a window or a tier too large to carry.
-func TestFiguresValuesOnlyABrokenSummaryCarriesAreLeftOut(t *testing.T) {
-	_, byRef := loadFiguresFixture(t)
-	perUse, reference := byRef["anthropic/claude-opus-5-5"], byRef["claude-subscription/claude-opus-5-5"]
-	read := func(raw json.RawMessage) Figures {
-		t.Helper()
-		entry, err := ReadEntrySummary(raw)
-		if err != nil {
-			t.Fatalf("the entry was left out: %v", err)
-		}
-		return entry
-	}
-	base := read(perUse)
-	usd := map[string]any{"name": "token", "quantity": 1000000}
-
-	t.Run("a negative cache write price", func(t *testing.T) {
-		entry := read(pdentries.Edit(perUse, func(m map[string]any) {
-			pricing := m["pricing"].(map[string]any)
-			pricing["rules"] = append(pricing["rules"].([]any),
-				map[string]any{"when": nil, "meter": "text.cache_write", "operation": "set", "amount": -5, "currency": "USD", "unit": usd},
-				map[string]any{"when": map[string]any{"kind": "predicate", "field": "cache.retention_s", "op": "eq", "value": 600},
-					"meter": "text.cache_write", "operation": "set", "amount": -1, "currency": "USD", "unit": usd})
-		}))
-		if len(entry.Price.CacheWrite) != len(base.Price.CacheWrite) || entry.Price.OtherRates != base.Price.OtherRates {
-			t.Fatalf("cache_write %+v", entry.Price.CacheWrite)
-		}
-		for _, rate := range entry.Price.CacheWrite {
-			if rate.Price < 0 {
-				t.Fatalf("a negative cache write price was kept: %+v", entry.Price.CacheWrite)
-			}
-		}
-	})
-
-	t.Run("price_from not of the contract's form", func(t *testing.T) {
-		if entry := read(reference); entry.Price.Billing != "reference" || entry.Price.Reference == nil || *entry.Price.Reference != "anthropic/claude-opus-5-5" {
-			t.Fatalf("premise: %+v", entry.Price)
-		}
-		for _, value := range []string{"", "anthropic", "/claude-opus-5-5", "anthropic/"} {
-			price := read(pdentries.Edit(reference, func(m map[string]any) { m["price_from"] = value })).Price
-			if price.Billing != "unknown" || price.Reference != nil || price.Input != nil || price.Output != nil || price.CacheRead != nil ||
-				len(price.CacheWrite) != 0 || len(price.Tiers) != 0 {
-				t.Fatalf("price_from %q: %+v", value, price)
-			}
-		}
-	})
-
-	t.Run("a real client's item without lifetime_s", func(t *testing.T) {
-		for name, edit := range map[string]func(map[string]any){
-			"missing": func(item map[string]any) { delete(item, "lifetime_s") },
-			"null":    func(item map[string]any) { item["lifetime_s"] = nil },
-		} {
-			entry := read(pdentries.Edit(perUse, func(m map[string]any) {
-				// date-safe: a measurement's day inside a summary; nothing compares it with today.
-				item := map[string]any{"retention_profile": "short", "basis": "measured", "date": "2026-11-20", "lifetime_s": 0,
-					"client": "agent+cliproxyapi", "client_label": "x", "client_kind": "proxy", "parameter": nil, "value": nil,
-					"checks": 3, "hits": 3, "first_miss_s": nil, "chosen": false}
-				edit(item)
-				lifetime := m["cache_lifetime"].(map[string]any)
-				lifetime["lifetimes"] = append(lifetime["lifetimes"].([]any), item)
-			}))
-			short := entry.Cache.Short
-			if short.Basis != base.Cache.Short.Basis || !reflect.DeepEqual(short.RelyOnS, base.Cache.Short.RelyOnS) ||
-				len(short.ThroughProvimux) != len(base.Cache.Short.ThroughProvimux) {
-				t.Fatalf("lifetime_s %s became a measurement: %+v", name, short)
-			}
-		}
-	})
-
-	// A chosen measurement with an empty client id names no client, so it is left out of measured_with, and the record
-	// is read back from the disk copy as it was written.
-	t.Run("a chosen measurement with an empty client id", func(t *testing.T) {
-		if base.Cache.Short.Safe.Basis != BasisMeasured {
-			t.Fatalf("premise: the short profile's safe value is not measured: %+v", base.Cache.Short.Safe)
-		}
-		raw := pdentries.Edit(perUse, func(m map[string]any) {
-			lifetime := m["cache_lifetime"].(map[string]any)
-			for _, client := range []string{"", "provimux-test-client"} {
-				// date-safe: a measurement's day inside a summary; nothing compares it with today.
-				lifetime["lifetimes"] = append(lifetime["lifetimes"].([]any), map[string]any{"retention_profile": "short", "basis": "measured",
-					"date": "2026-11-20", "lifetime_s": 300, "client": client, "client_label": nil, "client_kind": nil,
-					"parameter": nil, "value": nil, "checks": 3, "hits": 3, "first_miss_s": nil, "chosen": true})
-			}
-		})
-		entry := read(raw)
-		want := append([]FiguresClient{}, base.Cache.Short.Safe.MeasuredWith...)
-		want = append(want, FiguresClient{Client: "provimux-test-client"})
-		got := entry.Cache.Short.Safe.MeasuredWith
-		if len(got) != len(want) {
-			t.Fatalf("measured_with %+v, want %+v", got, want)
-		}
-		for i := range want {
-			if got[i].Client != want[i].Client {
-				t.Fatalf("measured_with %+v, want %+v", got, want)
-			}
-		}
-		dir := t.TempDir()
-		doc := &FiguresDocument{Schema: FiguresSchema, Providers: strings.Join(FigureProviders(), ","), DatasetVersion: "ds-provimux-test",
-			GeneratedAt: time.Unix(0, 0).UTC(), FetchedAt: time.Unix(0, 0).UTC(), Total: 1,
-			Pages:     []FiguresPage{{Offset: 0, ETag: `W/"provimux-test"`, Count: 1, Refs: []string{EntryRef(entry.Provider, entry.Model)}}},
-			Summaries: map[string]json.RawMessage{EntryRef(entry.Provider, entry.Model): raw}}
-		if err := NewStore(dir).WriteFigures(doc); err != nil {
-			t.Fatal(err)
-		}
-		back, err := NewStore(dir).ReadFigures(time.Unix(0, 0).UTC())
-		if err != nil || len(back.Entries) != 1 || back.Unread != 0 {
-			t.Fatalf("the disk copy: %v, %d entries, %d unread", err, len(back.Entries), back.Unread)
-		}
-	})
-
-	t.Run("a window or a tier too large to carry", func(t *testing.T) {
-		entry := read(pdentries.Edit(perUse, func(m map[string]any) {
-			safe := m["safe"].(map[string]any)
-			safe["input_window"].(map[string]any)["value"] = 1e30
-			safe["max_output"].(map[string]any)["value"] = float64(1 << 54)
-			price := safe["price"].(map[string]any)
-			for _, source := range price["sources"].([]any) {
-				if source.(map[string]any)["source"] == price["source"] {
-					source.(map[string]any)["tiers"] = []any{
-						map[string]any{"input_tokens_above": 1e30, "input": 1, "output": 2, "cache_read": nil, "cache_write": nil},
-						map[string]any{"input_tokens_above": 200000, "input": 8, "output": 30, "cache_read": nil, "cache_write": nil},
-					}
-				}
-			}
-		}))
-		if entry.InputWindow.Tokens != nil || entry.InputWindow.AtLeast || entry.MaxOutput.Tokens != nil {
-			t.Fatalf("a window too large was kept: %+v %+v", entry.InputWindow, entry.MaxOutput)
-		}
-		if len(entry.Price.Tiers) != 1 || entry.Price.Tiers[0].InputTokensAbove != 200000 {
-			t.Fatalf("tiers %+v", entry.Price.Tiers)
-		}
-	})
-}
-
 // A page of exactly 8 MB is read; one of 8 MB and one byte is refused. Both are whole JSON (the padding is
 // whitespace after it), so the size check decides and not the decoder.
 func TestFiguresPageOfEightMegabytes(t *testing.T) {
@@ -323,7 +187,7 @@ func TestFiguresPageOfEightMegabytes(t *testing.T) {
 		result, err := FetchFigures(context.Background(), server.Client(), server.URL+pdentries.Path, nil, "provimux/test", figuresTestNow, 10*time.Second)
 		server.Close()
 		if size == maxFiguresPageBytes {
-			if err != nil || len(result.Document.Entries) != len(fixture.Entries) {
+			if err != nil || len(result.Document.Summaries) != len(fixture.Entries) {
 				t.Fatalf("exactly 8 MB: %v", err)
 			}
 			continue
@@ -377,7 +241,7 @@ func TestFiguresSameEntryOnANewPageAndAHeldOne(t *testing.T) {
 		return 0, nil
 	})
 	seed, err := fetchFiguresFrom(server, nil)
-	if err != nil || len(seed.Document.Entries) != 450 || second == nil {
+	if err != nil || len(seed.Document.Summaries) != 450 || second == nil {
 		t.Fatalf("seed: %v", err)
 	}
 	server.SetPage(func(offset int, body []byte) (int, []byte) {
@@ -399,7 +263,7 @@ func TestFiguresSameEntryOnANewPageAndAHeldOne(t *testing.T) {
 	if result.Document != nil || !strings.Contains(err.Error(), "on two pages") || len(server.Requests())-before != 2 {
 		t.Fatalf("%v after %d requests", err, len(server.Requests())-before)
 	}
-	if len(seed.Document.Entries) != 450 {
+	if len(seed.Document.Summaries) != 450 {
 		t.Fatal("the held document was changed")
 	}
 }

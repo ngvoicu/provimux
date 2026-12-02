@@ -61,7 +61,7 @@ func TestProvimuxAnsweredAliasesAndPrivacy(t *testing.T) {
 			for _, name := range []string{"team/pool", "team/pool", "team/pool", "team/forced", "forced", "pool", "pool", "pool", "pool", "pool(high)"} {
 				// Reader A checks before and after a call by key B. No other synthetic traffic.
 				at := clock.Now()
-				old := reviewGet(t, h, "/v1/models?include=accounts", sentClientKey)
+				old := reviewGet(t, h, "/v1/models?include=entries", sentClientKey)
 				clock.add(2 * time.Second)
 				h.stand.reset()
 				a := h.post("/v1/chat/completions", chatBody(name, false, ""), sentHeader("Authorization", "Bearer "+sentOtherClientKey))
@@ -94,7 +94,7 @@ func TestProvimuxAnsweredAliasesAndPrivacy(t *testing.T) {
 				// Per client key: key B's list and the management
 				// list give B's answers; reader A's list does not change at all.
 				h.wantAnswered(sentOtherClientKey, row, a.get(logging.ProvimuxAccountHeader), ts, lst...)
-				after := reviewGet(t, h, "/v1/models?include=accounts", sentClientKey)
+				after := reviewGet(t, h, "/v1/models?include=entries", sentClientKey)
 				if !bytes.Equal(old, after) {
 					t.Fatal("reader A's list reflects key B's call")
 				}
@@ -137,7 +137,7 @@ func TestProvimuxAnsweredHiddenOldName(t *testing.T) {
 		t.Fatal("fixture history was erased")
 	}
 	for _, key := range []string{sentClientKey, sentOtherClientKey} {
-		for _, tail := range []string{"", "?include=accounts", "?include=figures", "?include=accounts,figures", "?include=figures&include=accounts"} {
+		for _, tail := range []string{"", "?include=accounts", "?include=entries", "?include=accounts,entries", "?include=entries&include=accounts"} {
 			b := reviewGet(t, h, "/v1/models"+tail, key)
 			if bytes.Contains(b, []byte(model)) {
 				t.Errorf("%s exposes the hidden row or entry: %s", tail, b)
@@ -196,7 +196,7 @@ func TestProvimuxAnsweredSameMarkerRows(t *testing.T) {
 	if ans.status != 200 || len(r) != 1 || r[0].Host != "api.meta.ai" {
 		t.Fatalf("fixture %d %v", ans.status, r)
 	}
-	for _, p := range []struct{ path, key, keyRows string }{{"/v1/models?include=accounts", sentClientKey, "data"}, {"/v8/management/provimux/model-routes", namesManagementKey, "models"}} {
+	for _, p := range []struct{ path, key, keyRows string }{{"/v1/models?include=entries", sentClientKey, "data"}, {"/v8/management/provimux/model-routes", namesManagementKey, "models"}} {
 		raw := reviewGet(t, h, p.path, p.key)
 		matched := 0
 		for _, m := range ojson.GetBytes(raw, p.keyRows).Array() {
@@ -397,7 +397,7 @@ func TestProvimuxAnsweredOffHomeBytes(t *testing.T) {
 	take := func() map[string]string {
 		r := map[string]string{}
 		r["plain"] = string(reviewGet(t, h, "/v1/models", sentClientKey))
-		r["accounts"] = string(reviewGet(t, h, "/v1/models?include=accounts", sentClientKey))
+		r["accounts"] = string(reviewGet(t, h, "/v1/models?include=entries", sentClientKey))
 		r["management"] = string(reviewGet(t, h, "/v8/management/provimux/model-routes", namesManagementKey))
 		for _, stream := range []bool{false, true} {
 			ans := h.post("/v1/chat/completions", chatBody("review-public", stream, ""), nil)

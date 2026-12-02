@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/buildinfo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -23,8 +22,7 @@ import (
 // 6 hours; the held document stays, however old. The switch is the listings' (models.published-lists, off
 // in Home mode and, unset, in a test binary): off, nothing is fetched and the disk copy is not read. Nothing
 // a client asks for waits for it, and nothing of a model list, a route or a request to a vendor depends on
-// it: GET /v8/management/provimux/figures reads what is held (provimuxFiguresStateOf), and so does
-// GET /v1/models?include=figures (provimuxFiguresHeld).
+// it: the lists' values and Savings read what is held (provimuxFiguresHeld).
 
 // provimuxFiguresBase is providers.dev's entries resource; tests point it at a stand-in. In a test binary it
 // is empty, so a test that turns the switch on for the listings never reaches the real site for figures.
@@ -43,9 +41,7 @@ var provimuxFiguresPageTimeout = 30 * time.Second
 type provimuxFiguresStore struct {
 	mu         sync.Mutex
 	doc        *modellists.FiguresDocument // never changed once installed
-	fromCache  bool
 	cacheRead  bool
-	failure    *management.ProvimuxLiveListFailure
 	failures   int       // consecutive
 	next       time.Time // the next fetch is due
 	lastLogged string    // dataset version of the last accepted-document line
@@ -90,10 +86,10 @@ func (st *provimuxFiguresStore) loadCache(cache *modellists.Store) {
 		st.mu.Unlock()
 		return
 	}
-	st.doc, st.fromCache = doc, true
+	st.doc = doc
 	st.mu.Unlock()
 	log.Infof("prices and cache lifetimes from providers.dev: dataset %s of %s, %d entries, read from the disk cache",
-		provimuxShortVersion(doc.DatasetVersion), doc.GeneratedAt.UTC().Format(time.DateOnly), len(doc.Entries))
+		provimuxShortVersion(doc.DatasetVersion), doc.GeneratedAt.UTC().Format(time.DateOnly), len(doc.Summaries))
 }
 
 // provimuxFiguresRound is the figures' part of a round, with the switch on: the disk copy once, then the request
@@ -136,9 +132,9 @@ func (s *Service) refreshFigures(ctx context.Context, cfg *config.Config) {
 		return
 	}
 	st.mu.Lock()
-	st.failure, st.failures = nil, 0
+	st.failures = 0
 	st.next = now.Add(provimuxPublishedInterval)
-	st.doc, st.fromCache = accepted, false
+	st.doc = accepted
 	logged := st.lastLogged == accepted.DatasetVersion
 	st.lastLogged = accepted.DatasetVersion
 	st.mu.Unlock()
@@ -147,7 +143,7 @@ func (s *Service) refreshFigures(ctx context.Context, cfg *config.Config) {
 	}
 	if !logged {
 		line := "prices and cache lifetimes from providers.dev: dataset %s of %s, %d entries"
-		args := []any{provimuxShortVersion(accepted.DatasetVersion), accepted.GeneratedAt.UTC().Format(time.DateOnly), len(accepted.Entries)}
+		args := []any{provimuxShortVersion(accepted.DatasetVersion), accepted.GeneratedAt.UTC().Format(time.DateOnly), len(accepted.Summaries)}
 		if accepted.Unread > 0 {
 			line += " (%d left out: not readable)"
 			args = append(args, accepted.Unread)
@@ -167,7 +163,6 @@ func (s *Service) provimuxFiguresFailed(err error, held *modellists.FiguresDocum
 		category = modellists.FailureResponse
 	}
 	st.mu.Lock()
-	st.failure = &management.ProvimuxLiveListFailure{At: now, Category: category, HTTPStatus: status}
 	wait := provimuxPublishedInterval
 	if st.failures < len(provimuxPublishedBackoff) {
 		wait = provimuxPublishedBackoff[st.failures]
@@ -191,23 +186,7 @@ func (s *Service) provimuxFiguresFailed(err error, held *modellists.FiguresDocum
 	log.Warnf("prices and cache lifetimes from providers.dev: fetch failed (%s); %s", text, kept)
 }
 
-// provimuxFiguresStateOf reports the held figures for GET /v8/management/provimux/figures.
-func provimuxFiguresStateOf() management.ProvimuxFiguresState {
-	st := provimuxFigures
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	state := management.ProvimuxFiguresState{State: "none", FromCache: st.fromCache, Document: st.doc}
-	if st.failure != nil {
-		failure := *st.failure
-		state.Failure = &failure
-	}
-	if st.doc != nil {
-		state.State = "held"
-	}
-	return state
-}
-
-// provimuxFiguresHeld is the held document for GET /v1/models?include=figures (prices-and-cache.md 5).
+// provimuxFiguresHeld is the held document, for the readers of modellists.HeldFigures (prices-and-cache.md 4.0).
 func provimuxFiguresHeld() *modellists.FiguresDocument {
 	st := provimuxFigures
 	st.mu.Lock()
@@ -216,6 +195,5 @@ func provimuxFiguresHeld() *modellists.FiguresDocument {
 }
 
 func init() {
-	management.SetProvimuxFiguresSource(provimuxFiguresStateOf)
 	modellists.SetFiguresHeld(provimuxFiguresHeld)
 }
