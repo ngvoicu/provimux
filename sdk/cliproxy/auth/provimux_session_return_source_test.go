@@ -18,14 +18,44 @@ import (
 // it again.
 
 // provimuxCacheReads is every place in this package, outside Provimux's own files and tests, that reads a binding out
-// of the session cache, by function. Pick honours it; LookupAffinity only observes (it selects nothing); and
-// boundAuthForRequest is used only where session-affinity-rebind-on is "never", where the rule is not in effect.
+// of the session cache, by method and function, and every caller of the selector's own readers. Pick honours a
+// binding, after the rule (and its keepalive branch, which the rule notes and never returns); LookupAffinity only
+// observes (it selects nothing); explicitAffinityBinding is Pick's look-up; and peekRequestBinding (with its wrappers
+// boundAuthForRequest and peekBoundAuthForRequest) is used only where session-affinity-rebind-on is "never" for the
+// model (rebindNeverForModel), where the rule is not in effect. As of 8.1.11.
 var provimuxCacheReads = map[string][]string{
-	"GetAndRefresh":       {"selector.go:Pick"},
-	"Get":                 {"selector.go:LookupAffinity", "selector.go:Pick", "selector.go:boundAuthForRequest"},
-	"latestSessionAuth":   {"selector.go:Pick"},
-	"boundAuthForRequest": {"conductor_execution.go:normalizeSessionAffinityNeverTerminalError", "conductor_home.go:findAllAntigravityCreditsCandidateAuths", "conductor_selection.go:shouldRetryAfterErrorWithAttempted"},
+	"Get":                           {"selector.go:LookupAffinity"},
+	"GetAndRefreshWithBinding":      {"selector.go:explicitAffinityBinding"},
+	"PeekWithBinding":               {"selector.go:explicitAffinityBinding", "selector.go:peekRequestBinding"},
+	"getWithAffinityOnly":           {"selector.go:Pick"},
+	"latestParentAffinityAuth":      {"selector.go:Pick", "selector.go:pickAntigravityKeepaliveReadOnly"},
+	"latestSessionAuth":             {"selector.go:LookupAffinity", "selector.go:peekRequestBinding"},
+	"latestSessionAuthWithState":    {"selector.go:Pick", "selector.go:pickAntigravityKeepaliveReadOnly"},
+	"latestSessionBindingWithState": {"selector.go:explicitAffinityBinding", "selector.go:ownSessionCrossAccountHistory"},
+	"peekWithAffinityOnly":          {"selector.go:pickAntigravityKeepaliveReadOnly"},
+	"releasedSessionHistory":        {"selector.go:Pick"},
+	// The selector's readers, by caller.
+	"explicitAffinityBinding": {"selector.go:Pick", "selector.go:pickAntigravityKeepaliveReadOnly"},
+	"peekRequestBinding":      {"conductor_home.go:findAllAntigravityCreditsCandidateAuths", "conductor_selection.go:shouldRetryAfterErrorWithAttempted", "selector.go:peekBoundAuthForRequest"},
+	"peekBoundAuthForRequest": {"conductor_home.go:isSessionAffinityBoundToOtherAuth", "selector.go:boundAuthForRequest"},
+	"boundAuthForRequest":     {"conductor_execution.go:normalizeSessionAffinityNeverTerminalError"},
 }
+
+// provimuxCacheWrites are the session cache's methods that read no binding for a selection: they write, refresh,
+// remove or count. Every other method called on the cache is a read and must be in provimuxCacheReads.
+var provimuxCacheWrites = map[string]bool{
+	"CompareAndDelete": true, "InvalidateAuthCount": true, "InvalidateSessions": true, "InvalidationEpoch": true,
+	"MarkCrossAccount": true, "MarkSessionCrossAccountForAuth": true, "Stop": true, "Touch": true,
+	"setAliasesWithCrossAccountPreserveForeignOwnersIfEpoch": true, "setSessionAliasesPreserveForeignOwnersIfEpoch": true,
+}
+
+// provimuxNeverOnlyReaders are read only where rebind-on is "never" for the model: a caller outside the selector's own
+// wrappers must test that first, unless it is an observer.
+var provimuxNeverOnlyReaders = map[string]bool{"peekRequestBinding": true, "boundAuthForRequest": true, "peekBoundAuthForRequest": true}
+
+// provimuxBindingObservers read a binding and choose no account with it. isSessionAffinityBoundToOtherAuth (8.1.9)
+// marks an Antigravity credits attempt on another account than the binding's as a cross-account one.
+var provimuxBindingObservers = map[string]bool{"conductor_home.go:isSessionAffinityBoundToOtherAuth": true}
 
 func TestProvimuxSessionReturnPickIsWhereBindingsAreHonoured(t *testing.T) {
 	fset := token.NewFileSet()
@@ -66,17 +96,17 @@ func TestProvimuxSessionReturnPickIsWhereBindingsAreHonoured(t *testing.T) {
 					onCache = true
 				}
 				switch {
-				case method == "boundAuthForRequest":
-				case onCache && (method == "Get" || method == "GetAndRefresh" || method == "latestSessionAuth"):
+				case method == "explicitAffinityBinding" || provimuxNeverOnlyReaders[method]:
+				case onCache && !provimuxCacheWrites[method]:
 				default:
 					return true
 				}
 				where := name + ":" + fn.Name.Name
 				got[method] = append(got[method], where)
-				if method == "boundAuthForRequest" {
+				if provimuxNeverOnlyReaders[method] && name != "selector.go" && !provimuxBindingObservers[where] {
 					before := string(src[fset.Position(fn.Body.Pos()).Offset:fset.Position(call.Pos()).Offset])
-					if !strings.Contains(before, "rebindOnNever") {
-						t.Errorf("%s reads a binding with boundAuthForRequest without testing rebindOnNever first", where)
+					if !strings.Contains(before, "rebindNeverForModel") && !strings.Contains(before, "rebindOnNever") {
+						t.Errorf("%s reads a binding with %s without testing rebind-on never first", where, method)
 					}
 				}
 				return true
@@ -94,7 +124,7 @@ func TestProvimuxSessionReturnPickIsWhereBindingsAreHonoured(t *testing.T) {
 	}
 	for method := range got {
 		if _, known := provimuxCacheReads[method]; !known {
-			t.Errorf("unexpected read %s in %v", method, got[method])
+			t.Errorf("unexpected read %s in %v: a method on the cache that is not a known write is a read; classify it", method, got[method])
 		}
 	}
 }
@@ -143,12 +173,14 @@ func TestProvimuxSessionReturnTwoLines(t *testing.T) {
 			if d.Name.Name != "Pick" || d.Recv == nil || !strings.Contains(text(d.Recv), "SessionAffinitySelector") {
 				continue
 			}
+			// Since 8.1.9 the first look-up is upstream's keepalive branch (it looks the binding up read-only), then
+			// explicitAffinityBinding: the rule is the statement right before the branch.
 			for i, stmt := range d.Body.List {
 				ifStmt, ok := stmt.(*ast.IfStmt)
-				if !ok || ifStmt.Init == nil || !strings.Contains(text(ifStmt.Init), "s.cache.GetAndRefresh(cacheKey)") {
+				if !ok || ifStmt.Init != nil || text(ifStmt.Cond) != "isKeepalive" || !strings.Contains(text(ifStmt.Body), "pickAntigravityKeepaliveReadOnly") {
 					continue
 				}
-				if i > 0 && text(d.Body.List[i-1]) == `s.provimuxReturn(explicitID != "" && !isSubagent && !isFork, cacheKey, fallbackKey, available, now)` {
+				if i > 0 && text(d.Body.List[i-1]) == `s.provimuxReturn(explicitID != "" && !isSubagent && !isFork, cacheKey, fallbackKey, provimuxMayUse(isKeepalive, available), now)` {
 					foundCall = true
 				}
 			}
