@@ -7,7 +7,8 @@ To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux
 
 ## Unreleased
 
-**Provimux names providers.dev entries and passes no values (contract 2); contract 1 of the figures is frozen.**
+**Provimux names providers.dev entries and passes no values (contract 2); contract 1 of the figures is removed.**
+Tools read contract 2 only: pi-provimux and pi-cache-keeper read providers.dev by the entries it names.
 
 - **`GET /v1/models?include=entries` (contract 2).** Each account row gains `expected`, the entry Provimux expects
   for the model on that account where nothing between the route and the wire can change it (`null` otherwise: a
@@ -18,9 +19,9 @@ To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux
   key its token matches, Kimi's Claude-format requests included; never to a probe, a title helper or a subagent
   without the 1-hour opt-in). The answer says `"contract": 2`. It passes no price,
   lifetime or limit: a tool reads them from providers.dev by the entries named. The console's routes
-  (`/v8/management/provimux/model-routes`) carry the same two keys, `adds` as `{}` where nothing is added. Reading
-  the list moves no routing. A Devin answer is named by its providers.dev listing row (R3) in contract 2 and in
-  `X-Provimux-Entry`, and as pmx.3 named it (Devin's catalog first) in contract 1.
+  (`/v8/management/provimux/model-routes`) carry the same two keys. `adds` is `{}` where Provimux adds nothing and
+  `null` where that is unknown (below). Reading the list moves no routing. A Devin answer is named by its
+  providers.dev listing row (R3), in contract 2 and in `X-Provimux-Entry`, never by Devin's catalog.
 - **On Claude usage credits, no added hour, as Claude Code.** A Claude login (Claude Code's fingerprint) gets the
   1-hour cache on its ordinary turns only while it is within its plan. When Anthropic's answer says the account draws
   on usage credits (`Anthropic-Ratelimit-Unified-Status: rejected` with an overage status `allowed` or
@@ -35,15 +36,26 @@ To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux
   (`cloak` mode `never` or `uncloak`), Provimux adds no hour to any request, whether or not the client placed its own
   cache markers, and its `adds` is `{}`. Before, such an account got the hour only on a request without markers of
   its own. Default cloaking is unchanged.
-- **`adds` is `{}` where a payload rule can change a `cache_control`** or its ttl (read conservatively, a
-  colon-prefixed path included), so it never states an hour the body will not carry.
+- **`adds` is `null`, unknown, where a payload rule can reach a request's cache fields:** Claude's `cache_control`
+  or its ttl, and OpenAI's and Codex's `prompt_cache_options` (`ttl`, `mode`), `prompt_cache_retention` or a
+  breakpoint's marker (read conservatively, a colon-prefixed path included, whatever models the rule is limited to),
+  on every account. Such a rule runs last and can write a lifetime the client never asked for: an override of a
+  Codex key's `prompt_cache_options.ttl` to `30m` sends 30 minutes where the client asked for 12 hours. `{}` keeps
+  meaning that Provimux adds nothing. A tool takes `null` as unknown, and refuses a paid action on it.
+- **Where `adds` states the hour, it is what Provimux adds to the breakpoints that carry no ttl.** With no payload
+  rule in the way, it never states an hour Provimux will not add, but a ttl the client wrote can still change what
+  the body carries: with the default cloaking, a client's own `5m` on its first tool left both listings saying `1h`
+  and the wire with no hour at all (the known limitation below).
 - **Known limitation: a client's own ttl.** Claude Code's disguise replaces the client's cache marker on the first
   user message and on the system blocks it moves (on a legacy reminder model such as `claude-sonnet-4-6` the system
   marker is lost), and a 1h after a breakpoint without the hour is cut to 5 minutes (design 5.2). Unchanged in this release; a fix is planned.
-- **Contract 1 is frozen.** `include=figures` and `/v8/management/provimux/figures` answer exactly as before in the
-  release that brings contract 2 and in the two releases after it, then go. Their billing kinds, cache prices worked
-  out from rules, `other_rates` and `rely_on_s` are no longer used anywhere else in Provimux. A pmx.3 disk copy is read
-  as it is, so an upgrade without network keeps its figures until the next fetch.
+- **Contract 1 is removed.** `GET /v1/models?include=figures` and `GET /v8/management/provimux/figures` are gone with
+  everything that existed only for them: the figures record (prices, cache prices worked out from rules,
+  `other_rates`, `rely_on_s`), the second name of each answer kept for it, and the reading of pmx.3's disk copy (it
+  is ignored with one warning and replaced by the next fetch). `include=figures` is now an unknown value and is
+  ignored. `include=accounts` is again the owner patches' plain account list (provider, kind, priority, and an API
+  key's host): it carries no marker, no `answered` and no value, and is no source of values. The accounts with
+  their markers and what their answers named are contract 2's (`include=entries`).
 - **Every provider the request map can name is fetched.** The entries and listings of `deepseek`, `moonshotai`,
   `mistral`, `groq`, `cerebras`, `fireworks-ai` and `togetherai` join the twelve, and each summary is held exactly
   as providers.dev gave it. The disk copy (`model-lists/figures.json`) has a new schema.
