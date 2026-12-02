@@ -37,12 +37,6 @@ func decodeMeta(data []byte) (metaValue, []byte, error) {
 // endpoints write it (provimuxTime).
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
-// book is the prices in use now: the summaries Provimux holds, read at the gateway's clock.
-func (r *recorder) book() *priceBook {
-	version, _ := r.opts.dataset()
-	return &priceBook{priceOf: r.opts.priceOf, changes: r.opts.priceChanges, at: r.opts.now(), held: version != ""}
-}
-
 func (r *recorder) logOnce(key, format string, args ...any) {
 	if !r.logged[key] {
 		r.logged[key] = true
@@ -217,7 +211,6 @@ func (r *recorder) saveRound(ctx context.Context) {
 		r.failed(errFirst)
 		return
 	}
-	book := r.book()
 	wrote, failedAny := false, false
 	for _, day := range work {
 		rows, inStore := stored[day]
@@ -227,9 +220,8 @@ func (r *recorder) saveRound(ctx context.Context) {
 		if rows == nil {
 			rows = r.newDayRowsNow()
 		}
-		rows.mergePending(r.deltas[day].rows, state.secret)
+		rows.mergePending(r.deltas[day], state.secret)
 		rows.mergeAsked(r.deltas[day].asked)
-		rows.assignPrices(book)
 		data, errEncode := rows.encode(day)
 		if errEncode != nil {
 			log.Errorf("savings: encode %s: %v", dayKey(day), errEncode)

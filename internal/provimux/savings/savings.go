@@ -57,7 +57,8 @@ type options struct {
 	// priceOf is modellists.PriceOf: an entry's price in effect at an instant, from the summaries Provimux holds.
 	priceOf func(ref string, at time.Time) (modellists.PublishedPrice, bool)
 	// priceChanges is modellists.PriceChanges: the instants an entry's price in effect changes at, and whether its
-	// schedule is held, for the period an answer is priced in. nil: no entry's price states a change.
+	// schedule is held, for the period an answer is priced in. nil: no entry's price states a change, and the schedule
+	// is taken as held while a dataset is.
 	priceChanges func(ref string) ([]time.Time, bool)
 	// dataset is the providers.dev dataset the summaries are of, for the answer; "" when none is held.
 	dataset func() (version string, generatedAt time.Time)
