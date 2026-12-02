@@ -81,9 +81,10 @@ func provimuxNoteCopilotList(authID string, models []copilot.Model, now time.Tim
 }
 
 // provimuxCopilotOffered mirrors the conditions under which upstream's resolver routes a model:
-// not "auto", enabled by policy, shown in the picker, a chat model with a known endpoint.
+// not "auto" and not a Fusion tier's id (upstream offers those itself, since 8.1.9), enabled by
+// policy, shown in the picker, a chat model with a known endpoint.
 func provimuxCopilotOffered(model copilot.Model) bool {
-	if model.ID == "auto" || (model.Policy.State != "" && model.Policy.State != "enabled") ||
+	if model.ID == "auto" || copilot.ModelTier(copilot.ModelPrefix+model.ID) != "" || (model.Policy.State != "" && model.Policy.State != "enabled") ||
 		(model.Picker != nil && !*model.Picker) || (model.Capabilities.Type != "" && model.Capabilities.Type != "chat") {
 		return false
 	}
