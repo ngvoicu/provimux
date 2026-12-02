@@ -393,3 +393,67 @@ func TestSavingsAnEntryIDWithAnAtSignStaysAsItIs(t *testing.T) {
 		})
 	}
 }
+
+// The chief's case: a request answered at 23:59Z on 31 December, before Gemini 3.8 Flash's introductory price ends,
+// is priced then ($0.75). The Mac sleeps; at wake the gateway holds a refreshed summary that has dropped the elapsed
+// change and states the list price alone ($1.50), and only then is the day saved and read. The row keeps $0.75: its
+// price was decided when its answer was recorded, and is never derived again from a later summary.
+func TestSavingsARefreshBeforeTheSaveChangesNoPrice(t *testing.T) {
+	pinnedSummaries(t, flashRef)
+	held := modellists.HeldFigures()
+	// date-safe: an instant before the entry's list_from; the clock is set to it and later.
+	at := time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC)
+	env := periodEnv(t, at)
+	env.record(uncached(flashRef, at))
+	var flash map[string]any
+	if err := json.Unmarshal(held.Summary(flashRef), &flash); err != nil {
+		t.Fatal(err)
+	}
+	delete(flash["pricing"].(map[string]any), "introductory") // the refreshed summary: the change has elapsed
+	refreshed, _ := json.Marshal(flash)
+	doc := &modellists.FiguresDocument{Summaries: map[string]json.RawMessage{flashRef: refreshed}}
+	modellists.SetFiguresHeld(func() *modellists.FiguresDocument { return doc })
+	env.clock.Set(at.Add(8 * time.Hour))
+	if got := env.costOf(t, "from=2027-01-01&to=2027-01-01"); !near(got, 0.75) { // date-safe: the request's local day
+		t.Fatalf("read before the save: $%v, want $0.75", got)
+	}
+	env.round()
+	if got := env.costOf(t, "from=2027-01-01&to=2027-01-01"); !near(got, 0.75) { // date-safe: the same day
+		t.Fatalf("saved after the refresh: $%v, want $0.75", got)
+	}
+}
+
+// A change published and elapsed between the answer and the save: acme/acme-small answered at its one price ($0.50),
+// then a summary whose next_change, already past, states $2.00. The row keeps $0.50.
+func TestSavingsAChangePublishedAfterTheAnswerChangesNoPrice(t *testing.T) {
+	pinnedSummaries(t, smallRef)
+	held := modellists.HeldFigures()
+	// date-safe: instants the clock is set to; the change's instant is compared only with them.
+	at := time.Date(2027, 1, 20, 10, 0, 0, 0, time.UTC)
+	env := periodEnv(t, at)
+	env.record(uncached(smallRef, at))
+	var small map[string]any
+	if err := json.Unmarshal(held.Summary(smallRef), &small); err != nil {
+		t.Fatal(err)
+	}
+	publication := small["price_at_publication"].(map[string]any)
+	rates := publication["rates"].([]any)
+	dearer := make([]any, 0, len(rates))
+	for _, rate := range rates {
+		copied := map[string]any{}
+		for k, v := range rate.(map[string]any) {
+			copied[k] = v
+		}
+		copied["amount"] = copied["amount"].(float64) * 4
+		dearer = append(dearer, copied)
+	}
+	publication["next_change"] = map[string]any{"at": "2027-01-20T10:30:00Z", "rates": dearer}
+	changed, _ := json.Marshal(small)
+	doc := &modellists.FiguresDocument{Summaries: map[string]json.RawMessage{smallRef: changed}}
+	modellists.SetFiguresHeld(func() *modellists.FiguresDocument { return doc })
+	env.clock.Set(at.Add(time.Hour))
+	env.round()
+	if got := env.costOf(t, "from=2027-01-20&to=2027-01-20"); !near(got, 0.5) { // date-safe: the request's day
+		t.Fatalf("$%v, want $0.50", got)
+	}
+}
