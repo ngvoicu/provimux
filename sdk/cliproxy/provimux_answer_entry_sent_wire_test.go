@@ -444,7 +444,7 @@ func TestProvimuxEntryFrozenAndSchemaCapture(t *testing.T) {
 		if e = os.WriteFile(filepath.Join(dir, "statements.json"), raw, 0600); e != nil {
 			t.Fatal(e)
 		}
-		os.WriteFile(filepath.Join(dir, "client.json"), reviewGet(t, h, "/v1/models?include=accounts", sentClientKey), 0600)
+		os.WriteFile(filepath.Join(dir, "client.json"), reviewGet(t, h, "/v1/models?include=entries", sentClientKey), 0600)
 		os.WriteFile(filepath.Join(dir, "management.json"), reviewGet(t, h, "/v8/management/provimux/model-routes", namesManagementKey), 0600)
 	}
 }
