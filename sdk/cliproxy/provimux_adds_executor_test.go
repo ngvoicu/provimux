@@ -221,9 +221,10 @@ func provimuxAddsFollowCredits(t *testing.T) {
 }
 
 // adds never claims what a payload rule can change: with a rule that can remove or change a cache_control or its ttl
-// (the review's filter, an override of a ttl or of a whole message), both lists state null (unknown) for the
-// fingerprinted Claude login; with a rule beside the breakpoints, the hour, and the wire carries it on every
-// breakpoint. Streamed and not.
+// (the review's filter, an override of a ttl, of a whole cache_control or of a whole message, a filter of
+// prompt_cache_options), both lists state null (unknown) for the fingerprinted Claude login; with a rule beside the
+// cache fields (temperature, metadata.throttle_group, whose name holds "ttl" but no cache field), the hour, and the
+// wire carries it on every breakpoint. Streamed and not.
 func TestProvimuxAddsWithPayloadRules(t *testing.T) {
 	const model = "provimux-test-claude-login"
 	for _, c := range []struct {
@@ -235,6 +236,10 @@ func TestProvimuxAddsWithPayloadRules(t *testing.T) {
 		{"an override of a ttl", "payload:\n  override:\n    - models:\n        - name: \"*\"\n      params:\n        \"system.0.cache_control.ttl\": 5m\n", false, false},
 		{"an override of a whole message", "payload:\n  override-raw:\n    - models:\n        - name: \"claude-*\"\n      params:\n        \"messages.0\": '{\"role\":\"user\",\"content\":\"provimux-test\"}'\n", false, false},
 		{"a filter beside the breakpoints", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - temperature\n", true, false},
+		{"an override of metadata.throttle_group (holds no ttl)", codexRule("override", `"metadata.throttle_group": low`), true, false},
+		{"an override of temperature", codexRule("override", `temperature: 0.5`), true, false},
+		{"an override-raw of a whole cache_control", codexRule("override-raw", `"system.0.cache_control": '{"type":"ephemeral","ttl":"5m"}'`), false, false},
+		{"a filter of the client's prompt_cache_options", codexRule("filter", "- prompt_cache_options"), false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cfg := strings.Replace(sentMatrixConfig, "api-key: sk-provimux-test-claude-key", "api-key: provimux-test-claude-token\n          fingerprint-profile: claude-code-cli", 1) + c.rules
@@ -405,7 +410,9 @@ func provimuxListedAddsText(t *testing.T, h *sentHarness, model, provider string
 }
 
 // A Codex key's adds: {} where the gateway adds nothing and the client's own prompt_cache_options.ttl goes out as
-// written; null (unknown) where a payload rule can rewrite the cache fields. The rule here is the one of the executor's
+// written, also with a rule beside the cache fields (temperature, metadata.throttle_group: whole components, never a
+// substring); null (unknown) where a payload rule can rewrite a cache field: the ttl, the mode, the options whole, the
+// retention, a breakpoint marker. The rule here is the one of the executor's
 // own test (TestCodexAPIKeyPromptCacheTTLPayloadRules): an override of prompt_cache_options.ttl to 30m, which replaces
 // the client's 12h on the wire, so a client reading {} would price the 12h write the request does not get. Both lists,
 // streamed and not.
@@ -414,11 +421,17 @@ func TestProvimuxAddsCodexWithPayloadRules(t *testing.T) {
 	for _, c := range []struct {
 		name, rules string
 		adds, ttl   string // the adds both lists state, and the ttl on the wire
+		path, value string // another value the wire carries, where the rule writes one
 	}{
-		{"no rule", "", "{}", "12h"},
-		{"a filter beside the cache fields", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - temperature\n", "{}", "12h"},
-		{"an override of the ttl", "payload:\n  override:\n    - models:\n        - name: \"*\"\n      params:\n        \"prompt_cache_options.ttl\": 30m\n", "null", "30m"},
-		{"a filter of the retention", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - prompt_cache_retention\n", "null", "12h"},
+		{"no rule", "", "{}", "12h", "", ""},
+		{"a filter beside the cache fields", codexRule("filter", "- temperature"), "{}", "12h", "", ""},
+		{"an override of metadata.throttle_group (holds no ttl)", codexRule("override", `"metadata.throttle_group": low`), "{}", "12h", "metadata.throttle_group", "low"},
+		{"an override of temperature", codexRule("override", `temperature: 0.5`), "{}", "12h", "temperature", "0.5"},
+		{"an override of the ttl", codexRule("override", `"prompt_cache_options.ttl": 30m`), "null", "30m", "", ""},
+		{"an override of the mode", codexRule("override", `"prompt_cache_options.mode": explicit`), "null", "12h", "prompt_cache_options.mode", "explicit"},
+		{"a filter of the options", codexRule("filter", "- prompt_cache_options"), "null", "", "", ""},
+		{"a filter of the retention", codexRule("filter", "- prompt_cache_retention"), "null", "12h", "", ""},
+		{"a default of a breakpoint marker", codexRule("default", `"input.0.prompt_cache_breakpoint": true`), "null", "12h", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newSentHarness(t, sentMatrixConfig+c.rules)
@@ -444,9 +457,19 @@ func TestProvimuxAddsCodexWithPayloadRules(t *testing.T) {
 				if got := ojson.GetBytes([]byte(wire), "prompt_cache_options.ttl").String(); got != c.ttl {
 					t.Fatalf("stream %v: the wire's ttl %q, want %q: %s", stream, got, c.ttl, wire)
 				}
+				if c.path != "" {
+					if got := ojson.GetBytes([]byte(wire), c.path).String(); got != c.value {
+						t.Fatalf("stream %v: the wire's %s %q, want %q: %s", stream, c.path, got, c.value, wire)
+					}
+				}
 			}
 		})
 	}
+}
+
+// codexRule is a payload rule of kind (default, override, filter, ...) on every model, with its params as YAML lines.
+func codexRule(kind, params string) string {
+	return "payload:\n  " + kind + ":\n    - models:\n        - name: \"*\"\n      params:\n        " + params + "\n"
 }
 
 func TestProvimuxPathMayReachCacheFields(t *testing.T) {
@@ -476,7 +499,7 @@ func TestProvimuxPathMayReachCacheFields(t *testing.T) {
 		"max_*":                                  true,
 		"thinking.budget_tokens":                 false,
 		"metadata.user_id":                       false,
-		"context_management.edits.0.keep.0.ttl":  true,
+		"context_management.edits.0.keep.0.ttl":  false,
 		":system.1.cache_control.ttl":            true,
 		":messages.0.content.1.cache_control.ttl": true,
 		"::system":                        true,
@@ -502,6 +525,16 @@ func TestProvimuxPathMayReachCacheFields(t *testing.T) {
 		"input.0.content.0.text":                    false,
 		"reasoning.effort":                          false,
 		"instructions":                              false,
+		// whole components only: a cache field's name inside another key is not one
+		"metadata.throttle_group":          false,
+		"throttle":                         false,
+		"metadata.ttl":                     false,
+		"prompt_cache_key":                 false,
+		"metadata.cache_controller":        false,
+		"prompt_cache_options.breakpoints": true,
+		"input.0.prompt_cache_breakpoint":  true,
+		"metadata.prompt_cache_retention":  true,
+		"Cache_Control.TTL":                true,
 	} {
 		if got := provimuxPathMayReachCacheFields(path); got != want {
 			t.Errorf("%q: %v, want %v", path, got, want)
