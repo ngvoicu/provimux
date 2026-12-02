@@ -103,6 +103,13 @@ ids, or getting them at its first request) looks the same, and the fourth review
 (`TestProvimuxAffinityReplacedLoginPaths`). Upstream saves the ids it fills to the login file, so such a login is kept
 from the next start (`TestProvimuxAffinityIdentityAfterStart`).
 
+**The same client key, or nothing** (snapshot format 3). From CLIProxyAPI 8.1.10 upstream keeps one binding per
+caller scope: the scope, an unsalted hash of the client key, opens every key of the binding. The file never holds it:
+each entry's keys are written without it, and the scope as an HMAC under the installation key. A restore maps the HMAC
+back only to the scope of a client key in `api-keys` now; an entry of any other (a key removed since, or another
+access provider's principal) is left out and counted (`unknown_scopes`; `TestProvimuxAffinityClientKeys`). The rest
+of upstream's binding travels whole: its aliases, the alias and primary keys' sessions, and the cross-account mark.
+
 ## 5. Across builds: the pin
 
 Each file carries a pin: sample requests (`provimuxAffinityPinSamples`) and what the writing build's selector made of
@@ -149,7 +156,7 @@ conversation goes to another account once after the upgrade, where its cache is 
   "left_out_account_unverified": 0,   // the last write: account not the same throughout (section 4)
   "left_out_no_account_identity": 0,  // the last write: account without an identity (marker basis s)
   "last_error": "",
-  "restored_at_start": {"sessions": 0, "expired": 0, "unknown_accounts": 0, "other_build": 0, "other_build_kinds": []},
+  "restored_at_start": {"sessions": 0, "expired": 0, "unknown_accounts": 0, "unknown_scopes": 0, "other_build": 0, "other_build_kinds": []},
   "start_note": ""
 }
 ```
