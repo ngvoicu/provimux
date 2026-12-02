@@ -210,9 +210,9 @@ func heldLater(t *testing.T, refs ...string) func() {
 }
 
 // The re-check's case: 1M Gemini 3.8 Flash input answered at 00:01Z on 1 January, after its list_from, while the gateway
-// held no summary for it. Its schedule was unknown when it was answered, so once the summary arrives (a dated change)
-// the row stays unpriced for good, with the reason prices_not_held: never $0.75 (the introductory price, read as if it
-// were before the change), and not $1.50 inferred later either.
+// held no summary for it. Its schedule was unknown when it was answered, so once the summary arrives the row stays
+// unpriced for good, with the reason prices_not_held: never $0.75 (the introductory price, read as if it were before
+// the change), and not $1.50 inferred later either.
 func TestSavingsARequestAnsweredBeforeItsScheduleWasHeldStaysUnpriced(t *testing.T) {
 	arrive := heldLater(t, flashRef)
 	// date-safe: an instant after the entry's list_from; the clock is set to it.
@@ -241,8 +241,8 @@ func TestSavingsARequestAnsweredBeforeItsScheduleWasHeldStaysUnpriced(t *testing
 	}
 }
 
-// An entry whose price states no dated change is priced as before when its summary arrives late.
-func TestSavingsAnEntryWithoutAChangeIsPricedLate(t *testing.T) {
+// Unknown stays unknown, whatever the entry: an entry whose price states no dated change is not priced late either.
+func TestSavingsAnEntryWithoutAChangeIsNotPricedLate(t *testing.T) {
 	arrive := heldLater(t, smallRef)
 	// date-safe: an instant the clock is set to.
 	at := time.Date(2027, 1, 1, 0, 1, 0, 0, time.UTC)
@@ -251,8 +251,75 @@ func TestSavingsAnEntryWithoutAChangeIsPricedLate(t *testing.T) {
 	env.round()
 	arrive()
 	env.round()
-	if got := env.costOf(t, "from=2027-01-01&to=2027-01-01"); !near(got, 0.5) { // date-safe: the request's day
-		t.Fatalf("$%v, want $0.50", got)
+	answer := env.query(t, "from=2027-01-01&to=2027-01-01") // date-safe: the request's day
+	if answer.Totals.Estimate.PricedRequests != 0 || len(answer.Models) != 1 || answer.Models[0].Price != nil ||
+		len(answer.Models[0].UnpricedReasons) != 1 || answer.Models[0].UnpricedReasons[0] != unpricedPricesNotHeld {
+		t.Fatalf("%+v %+v", answer.Totals.Estimate, answer.Models)
+	}
+}
+
+// The narrow re-check's case: google-vertex/gemini-4-neon answered at 00:01Z after its change of 12 January, while no
+// summary was held. The first summary held states the change (next_change at 00:00Z), the refreshed one has dropped it,
+// as providers.dev's publisher does once it has passed, and states the new rates alone ($3.00). The row is unpriced
+// through both: never $3.00, never $2.00.
+func TestSavingsAnUnknownScheduleStaysUnknownThroughRefreshes(t *testing.T) {
+	const neon = "google-vertex/gemini-4-neon"
+	raw, err := os.ReadFile(filepath.Join("..", "modellists", "testdata", "reading-examples.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var examples struct {
+		Dataset struct {
+			Summaries []map[string]any `json:"summaries"`
+		} `json:"dataset"`
+	}
+	if err = json.Unmarshal(raw, &examples); err != nil {
+		t.Fatal(err)
+	}
+	var large map[string]any
+	for _, summary := range examples.Dataset.Summaries {
+		if summary["ref"] == largeRef {
+			large = summary
+		}
+	}
+	// acme/acme-large's summary (2, then 3) under the entry's id, its change on 12 January.
+	large["ref"], large["provider"], large["model"] = neon, "google-vertex", "gemini-4-neon"
+	publication := large["price_at_publication"].(map[string]any)
+	change := publication["next_change"].(map[string]any)
+	change["at"] = "2027-01-12T00:00:00Z" // date-safe: the entry's change, compared only with the answer's instant
+	first, _ := json.Marshal(large)
+	publication["rates"], publication["next_change"] = change["rates"], nil
+	refreshed, _ := json.Marshal(large)
+	var doc *modellists.FiguresDocument
+	modellists.SetFiguresHeld(func() *modellists.FiguresDocument { return doc })
+	t.Cleanup(func() { modellists.SetFiguresHeld(nil) })
+
+	// date-safe: an instant after the entry's change; the clock is set to it.
+	at := time.Date(2027, 1, 12, 0, 1, 0, 0, time.UTC)
+	env := periodEnv(t, at)
+	env.record(uncached(neon, at))
+	env.round()
+	for i, summary := range []json.RawMessage{first, refreshed} {
+		doc = &modellists.FiguresDocument{Summaries: map[string]json.RawMessage{neon: summary}}
+		env.clock.Set(at.Add(time.Duration(i+1) * time.Hour))
+		env.round()
+		answer := env.query(t, "from=2027-01-12&to=2027-01-12") // date-safe: the request's local day
+		if answer.Totals.Requests != 1 || answer.Totals.Estimate.PricedRequests != 0 || answer.Totals.Estimate.CostUSD != 0 ||
+			len(answer.Models) != 1 || answer.Models[0].Price != nil || answer.Models[0].UnpricedReasons[0] != unpricedPricesNotHeld {
+			t.Fatalf("summary %d: %+v %+v", i+1, answer.Totals.Estimate, answer.Models)
+		}
+	}
+	day := storedDay(t, env.store, "2027-01-12") // date-safe: the same day
+	for k, r := range day.rows {
+		if k.pp != periodUnknown || r.pm != "" || len(day.prices) != 0 {
+			t.Fatalf("the stored row: %+v %+v, prices %+v", k, r, day.prices)
+		}
+	}
+	// A request answered once the summary is held is priced as usual: $3.00 after the change.
+	env.record(uncached(neon, at.Add(3*time.Hour)))
+	env.round()
+	if answer := env.query(t, "from=2027-01-12&to=2027-01-12"); answer.Totals.Estimate.PricedRequests != 1 || !near(answer.Totals.Estimate.CostUSD, 3) { // date-safe: the same day
+		t.Fatalf("a request answered with the summary held: %+v", answer.Totals.Estimate)
 	}
 }
 
