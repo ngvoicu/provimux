@@ -56,7 +56,7 @@ func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string
 	manager := h.AuthManager
 	return func(modelID string) modellists.ModelValues {
 		list := routes[modelID]
-		// The order the accounts are tried in, as include=accounts lists them.
+		// The order the accounts are tried in, as include=entries lists them.
 		sort.SliceStable(list, func(i, j int) bool {
 			if list[i].priority != list[j].priority {
 				return list[i].priority > list[j].priority
