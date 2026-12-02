@@ -239,39 +239,6 @@ func provimuxModelMayGoUnnamed(kind string, auth *coreauth.Auth, model, upstream
 	return false
 }
 
-// provimuxAddsOf is what the gateway adds to an ordinary conversation turn for model on auth that selects a value
-// providers.dev publishes, by the control it selects (prices-and-cache.md 5.2, "adds"). Today one: the Claude executor
-// gives each cache breakpoint it owns that carries no ttl the 1-hour cache ("cache.retention": "1h") when the account
-// takes Claude Code's fingerprint and its latest answer did not say it draws on usage credits (then {}, as Claude Code
-// drops to 5 minutes there). That decision is the executors' own (provimuxClaudeAdds1hCache, their functions linked by
-// name), read here, not copied, on each read: Claude's executor for every request of a Claude account, Kimi's for a
-// request in Claude's format, which it sends through the Claude executor. The kinds of request it is not added to are
-// in the contract; TestProvimuxAddsOnTheWire and TestProvimuxAddsFollowTheExecutor send them.
-//
-// {} says the gateway adds nothing; nil (written as null) says it is unknown. A payload rule runs last, on the finished
-// body, and can write a lifetime the client never asked for or remove the one it did (Claude's cache_control and its
-// ttl, OpenAI's and Codex's prompt_cache_options and prompt_cache_retention, a breakpoint's marker). adds is nil where
-// such a rule can apply to a request for model that auth answers (provimuxPayloadMayReachCache: the executors' own
-// matching, linked by name); elsewhere it is what the account adds by itself.
-func provimuxAddsOf(m *coreauth.Manager, auth *coreauth.Auth, model string) map[string]string {
-	if auth == nil {
-		return map[string]string{}
-	}
-	cfg := provimuxExpectedConfig.Load()
-	if provimuxPayloadMayReachCache(cfg, m, auth, model) {
-		return nil
-	}
-	switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
-	case "claude", "kimi":
-	default:
-		return map[string]string{}
-	}
-	if provimuxClaudeAdds1hCache(cfg, auth) {
-		return map[string]string{"cache.retention": "1h"}
-	}
-	return map[string]string{}
-}
-
 // provimuxCacheControlContainers are the keys whose value can hold a cache breakpoint: Claude's system, messages and
 // tools, the Responses format's input, and a content of any of them.
 var provimuxCacheControlContainers = map[string]bool{"system": true, "messages": true, "tools": true, "input": true, "content": true}
