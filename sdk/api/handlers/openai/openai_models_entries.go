@@ -10,10 +10,11 @@ import (
 )
 
 // Provimux: GET /v1/models?include=entries, contract 2 (.github/provimux/design/prices-and-cache/openapi.yaml;
-// prices-and-cache.md 5.2). Each model gains `accounts` as with include=accounts, and each row that carries an account
-// marker gains `expected` (the entry the gateway expects for the model on that account, where its routing leaves no
-// doubt; null otherwise) and `adds` (what the gateway adds to a request that selects a value providers.dev publishes,
-// by the control it selects). The answer gains `"contract": 2`. It passes no price, lifetime or limit: a tool reads
+// prices-and-cache.md 5.2). Each model gains `accounts`: the rows of include=accounts, and on each row that carries an
+// account marker that marker, `answered` (the entries the caller's answers from it named), `expected` (the entry the
+// gateway expects for the model on that account, where its routing leaves no doubt; null otherwise) and `adds` (what
+// the gateway adds to a request that selects a value providers.dev publishes, by the control it selects). The answer
+// gains `"contract": 2`. It passes no price, lifetime or limit: a tool reads
 // those from providers.dev by the entries the rows name. Without the value the list is what it was, byte for byte.
 
 // includeEntriesParam is the /v1/models query value of contract 2.
@@ -34,29 +35,29 @@ func wantsEntries(c *gin.Context) bool {
 	return false
 }
 
-// provimuxEntriesAccounts is the accounts the list writes for include=entries: those already made for
-// include=accounts or include=figures, else the same rows filled for the caller; then each row with a marker gains
-// expected and adds.
-func (h *OpenAIAPIHandler) provimuxEntriesAccounts(c *gin.Context, entries bool, accounts map[string][]modelAccount) map[string][]modelAccount {
-	if !entries {
-		return accounts
-	}
-	if accounts == nil {
-		accounts = h.modelAccounts()
-		provimuxFillAnswered(c, accounts)
-	}
+// provimuxEntriesAccounts is the accounts the list writes for include=entries: the rows of include=accounts, each
+// with a marker gaining it, its answered for the caller of c, expected and adds.
+func (h *OpenAIAPIHandler) provimuxEntriesAccounts(c *gin.Context) map[string][]modelAccount {
+	accounts := h.modelAccounts()
 	var manager *coreauth.Manager
 	if h != nil && h.BaseAPIHandler != nil {
 		manager = h.AuthManager
 	}
+	client := provimuxCallerRef(c)
 	for model, rows := range accounts {
 		for i := range rows {
-			if rows[i].Account == "" || rows[i].auth == nil {
+			auth := rows[i].auth
+			if auth == nil {
+				continue
+			}
+			marker := auth.ProvimuxAccountMarker() // answered-by.md 2
+			if marker == "" {
 				continue // no marker: the gateway names nothing (models.answered-by off)
 			}
-			rows[i].Answered = rows[i].answered2 // contract 2 names an answer by the reading rules (a Devin id by R3)
-			rows[i].Expected = &modellists.ExpectedEntry{Ref: manager.ProvimuxExpectedEntry(rows[i].auth, model)}
-			adds := coreauth.ProvimuxAdds(rows[i].auth)
+			rows[i].Account = marker
+			rows[i].Answered = provimuxAnsweredDays(client, auth.ID, marker, model)
+			rows[i].Expected = &modellists.ExpectedEntry{Ref: manager.ProvimuxExpectedEntry(auth, model)}
+			adds := coreauth.ProvimuxAdds(auth)
 			rows[i].Adds = &adds
 		}
 	}
