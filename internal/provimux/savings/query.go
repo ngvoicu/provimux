@@ -320,8 +320,10 @@ type Price struct {
 	ID     string `json:"id"`
 	// Period is the price period the price is of (02-prices.md section 5), beside the entry and never part of its id;
 	// left out before the entry's first price change.
-	Period               string   `json:"period,omitempty"`
-	Match                string   `json:"match"`
+	Period string `json:"period,omitempty"`
+	Match  string `json:"match"`
+	// Basis is always recorded: a price is decided when a row's first answer is recorded, never at the read. current
+	// and mixed are no longer given; the field stays for clients that read it.
 	Basis                string   `json:"basis"`
 	InputPerMTok         float64  `json:"input_per_mtok"`
 	OutputPerMTok        float64  `json:"output_per_mtok"`
@@ -331,6 +333,9 @@ type Price struct {
 	CacheWrite30mPerMTok *float64 `json:"cache_write_30m_per_mtok"`
 	CacheWrite12hPerMTok *float64 `json:"cache_write_12h_per_mtok"`
 }
+
+// basisRecorded is the one price basis: the price a row was given when its first answer was recorded.
+const basisRecorded = "recorded"
 
 // Query answers a request from memory and the store. It writes nothing and starts no download.
 func Query(ctx context.Context, request Request) (*Response, error) {
@@ -345,8 +350,8 @@ type queryDay struct {
 
 // query answers under mu, the lock every save round holds for its whole length: the store is read
 // and the deltas added with no write in between, so each request is counted once. Rows read from the
-// store keep their recorded prices; a row only in the deltas, or stored without a price, is valued
-// with the current list and is floating (basis current).
+// store keep their recorded prices, and a row only in the deltas the price decided when its first answer was recorded;
+// a row without one is unpriced. Nothing is priced from the summary held at the read (02-prices.md section 5).
 func (r *recorder) query(ctx context.Context, req Request) (*Response, error) {
 	now := r.opts.now()
 	loc := r.location()
@@ -370,7 +375,6 @@ func (r *recorder) query(ctx context.Context, req Request) (*Response, error) {
 			return nil, ErrStoreUnavailable
 		}
 	}
-	book := r.book()
 
 	since := ""
 	for day := range r.deltas {
@@ -410,8 +414,8 @@ func (r *recorder) query(ctx context.Context, req Request) (*Response, error) {
 			rows = newDayRows(loc.String(), offset)
 		}
 		if deltas != nil {
-			// Not assignPrices: a price given while reading is not the day's.
-			rows.mergePending(deltas.rows, state.secret)
+			// The deltas' rows take the prices decided when their first answers were recorded; nothing is priced here.
+			rows.mergePending(deltas, state.secret)
 			rows.mergeAsked(deltas.asked)
 		}
 		if len(rows.rows) > 0 {
@@ -419,7 +423,7 @@ func (r *recorder) query(ctx context.Context, req Request) (*Response, error) {
 		}
 	}
 
-	answer := build(req, assembled, book)
+	answer := build(req, assembled)
 	if req.IncludeRequested {
 		answer.RequestedModels = requestedModelsOf(assembled)
 	}
@@ -490,13 +494,13 @@ func resolveRange(req Request, today time.Time, since string) (time.Time, time.T
 
 // accumulator sums counters and amounts over a set of rows.
 type accumulator struct {
-	n                          counters
-	cost, without, saved       float64
-	priced, floating, unpriced int64
-	unpricedTokens             int64
+	n                    counters
+	cost, without, saved float64
+	priced, unpriced     int64
+	unpricedTokens       int64
 }
 
-func (a *accumulator) add(n counters, valued, floating bool, cost, without float64) {
+func (a *accumulator) add(n counters, valued bool, cost, without float64) {
 	a.n.add(n)
 	if !valued {
 		a.unpriced += n.Req
@@ -504,9 +508,6 @@ func (a *accumulator) add(n counters, valued, floating bool, cost, without float
 		return
 	}
 	a.priced += n.Req
-	if floating {
-		a.floating += n.Req
-	}
 	a.cost += cost
 	a.without += without
 	a.saved += without - cost
@@ -530,7 +531,7 @@ func (a *accumulator) metrics() Metrics {
 			PricedRequests:      a.priced,
 			UnpricedRequests:    a.unpriced,
 			UnpricedTokens:      a.unpricedTokens,
-			FloatingRequests:    a.floating,
+			FloatingRequests:    0, // no row is priced at the read any more: kept for clients that read it
 		},
 		ReportedCost: ReportedCost{
 			USD:             roundMoney(float64(n.Cost+n.Ucost) / 1e9),
@@ -553,12 +554,11 @@ type bucket struct {
 
 // modelAcc is one provider and model of the model list being built.
 type modelAcc struct {
-	provider, model   string
-	requests, tokens  int64
-	priceDay          string
-	price             *Price
-	recorded, current int
-	unpriced          map[string]bool
+	provider, model  string
+	requests, tokens int64
+	priceDay         string
+	price            *Price
+	unpriced         map[string]bool
 }
 
 func dimensionValue(dimension, day string, k rowKey) string {
@@ -587,7 +587,7 @@ func (req Request) passes(k rowKey) bool {
 
 // build sums the rows of the range into the totals, the breakdowns and the model list
 // (03-endpoint.md section 3, steps 4 and 5).
-func build(req Request, days []queryDay, book *priceBook) *Response {
+func build(req Request, days []queryDay) *Response {
 	answer := &Response{Breakdowns: []Breakdown{}, Models: []ModelPrice{}, ReportedCostHosts: []string{}}
 	var totals accumulator
 	groups := make([]map[string]*bucket, len(req.Groups))
@@ -609,25 +609,13 @@ func build(req Request, days []queryDay, book *priceBook) *Response {
 			}
 			matched = true
 			r := qd.rows.rows[k]
-			var (
-				p              price
-				ref            priceRef
-				valued, recent bool
-			)
-			if dayPrice, ok := qd.rows.prices[priceID{e: r.pm, pp: k.pp}]; r.pm != "" && ok && dayPrice.usable() {
-				p, valued = dayPrice, true
-				ref = priceRef{ID: r.pm, Source: dayPrice.Src, Match: r.pmm}
-			} else if !k.folded() {
-				ref, p, valued = book.resolvePrice(k.e, k.pp)
-				recent = valued
-			}
+			p, valued := qd.rows.prices[priceID{e: r.pm, pp: k.pp}]
+			valued = valued && r.pm != "" && p.usable()
 			var cost, without float64
 			if valued {
-				if cost, without, valued = amounts(r.n, p); !valued {
-					recent = false // a bucket the entry publishes no rate for: the row is unpriced
-				}
+				cost, without, valued = amounts(r.n, p) // false: a bucket the entry publishes no rate for
 			}
-			totals.add(r.n, valued, recent, cost, without)
+			totals.add(r.n, valued, cost, without)
 			for i, by := range req.Groups {
 				values := make([]string, len(by))
 				for j, dimension := range by {
@@ -639,7 +627,7 @@ func build(req Request, days []queryDay, book *priceBook) *Response {
 					b = &bucket{values: values}
 					groups[i][id] = b
 				}
-				b.acc.add(r.n, valued, recent, cost, without)
+				b.acc.add(r.n, valued, cost, without)
 			}
 			pair := k.p + "\x00" + k.m
 			ma := models[pair]
@@ -653,17 +641,12 @@ func build(req Request, days []queryDay, book *priceBook) *Response {
 				if ma.unpriced == nil {
 					ma.unpriced = map[string]bool{}
 				}
-				ma.unpriced[book.unpricedReason(k.e, k.pp)] = true
+				ma.unpriced[unpricedReason(k.e, k.pp)] = true
 			}
 			if valued && !k.folded() {
-				if recent {
-					ma.current++
-				} else {
-					ma.recorded++
-				}
 				if qd.day >= ma.priceDay {
 					ma.priceDay = qd.day
-					ma.price = &Price{Source: ref.Source, ID: ref.ID, Period: k.pp, Match: ref.Match, InputPerMTok: p.In, OutputPerMTok: p.Out,
+					ma.price = &Price{Source: p.Src, ID: r.pm, Period: k.pp, Match: r.pmm, Basis: basisRecorded, InputPerMTok: p.In, OutputPerMTok: p.Out,
 						CacheReadPerMTok: p.Cr, CacheWritePerMTok: p.Cw, CacheWrite1hPerMTok: p.Cw1h,
 						CacheWrite30mPerMTok: p.Cw30m, CacheWrite12hPerMTok: p.Cw12h}
 				}
@@ -764,14 +747,6 @@ func modelList(models map[string]*modelAcc) ([]ModelPrice, bool) {
 		}
 		if m.price != nil && m.model != otherValue {
 			p := *m.price
-			switch {
-			case m.current == 0:
-				p.Basis = "recorded"
-			case m.recorded == 0:
-				p.Basis = "current"
-			default:
-				p.Basis = "mixed"
-			}
 			entry.Price = &p
 		}
 		out = append(out, entry)
