@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -343,6 +344,56 @@ type PublishedPrice struct {
 // price).
 func PriceOf(ref string, at time.Time) (PublishedPrice, bool) {
 	return priceOf(ref, HeldFigures(), at)
+}
+
+// PriceChanges are the instants, in UTC and in order, at which the price of ref in effect changes by the held summary
+// (R4): an introductory price's list_from, and next_change.at. Between two of them, and before the first, one price
+// is in effect, whatever the clock says when it is read. None where no summary is held or none is stated.
+func PriceChanges(ref string) []time.Time {
+	doc := HeldFigures()
+	memo := priceChangesMemo.Load()
+	if memo == nil || memo.doc != doc {
+		memo = &changesMemo{doc: doc, byRef: map[string][]time.Time{}}
+		priceChangesMemo.Store(memo)
+	}
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	changes, ok := memo.byRef[ref]
+	if !ok {
+		changes = priceChanges(ref, doc)
+		memo.byRef[ref] = changes
+	}
+	return changes
+}
+
+// changesMemo is PriceChanges of one held document, read once per entry: Savings asks for every answer it records,
+// and a held document is never changed once made.
+type changesMemo struct {
+	doc   *FiguresDocument
+	mu    sync.Mutex
+	byRef map[string][]time.Time
+}
+
+var priceChangesMemo atomic.Pointer[changesMemo]
+
+func priceChanges(ref string, figures *FiguresDocument) []time.Time {
+	summary, ok := readEntrySummary(figures.Summary(ref))
+	if !ok || summary.PriceAtPublication == nil {
+		return nil
+	}
+	var changes []time.Time
+	if pricing := summary.Pricing; pricing != nil && pricing.Introductory != nil {
+		if listFrom, err := time.Parse(time.DateOnly, pricing.Introductory.ListFrom); err == nil {
+			changes = append(changes, listFrom.UTC())
+		}
+	}
+	if change := summary.PriceAtPublication.NextChange; change != nil {
+		if when, err := time.Parse(time.RFC3339Nano, change.At); err == nil {
+			changes = append(changes, when.UTC())
+		}
+	}
+	slices.SortFunc(changes, func(a, b time.Time) int { return a.Compare(b) })
+	return slices.CompactFunc(changes, func(a, b time.Time) bool { return a.Equal(b) })
 }
 
 func priceOf(ref string, figures *FiguresDocument, at time.Time) (PublishedPrice, bool) {

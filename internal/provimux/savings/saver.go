@@ -40,7 +40,7 @@ func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 // book is the prices in use now: the summaries Provimux holds, read at the gateway's clock.
 func (r *recorder) book() *priceBook {
 	version, _ := r.opts.dataset()
-	return &priceBook{priceOf: r.opts.priceOf, at: r.opts.now(), held: version != ""}
+	return &priceBook{priceOf: r.opts.priceOf, changes: r.opts.priceChanges, at: r.opts.now(), held: version != ""}
 }
 
 func (r *recorder) logOnce(key, format string, args ...any) {
