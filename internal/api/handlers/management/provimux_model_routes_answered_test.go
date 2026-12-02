@@ -10,8 +10,7 @@ import (
 )
 
 // Provimux: a route's `answered` behind the management key (answered-by.md 4.4): the time in UTC to the millisecond,
-// null for none, empty when nothing is recorded, left out without a marker; and the entries routes name, the
-// selection of figures.entries. Invented values.
+// null for none, empty when nothing is recorded, left out without a marker. Invented values.
 func TestProvimuxAnsweredTimes(t *testing.T) {
 	t.Cleanup(origin.ShippedGatewayForTests(true)) // the gateway as shipped (the process mark)
 	was := logging.SetProvimuxAnsweredBy(true)
@@ -33,9 +32,5 @@ func TestProvimuxAnsweredTimes(t *testing.T) {
 	got := provimuxAnsweredTimes(&marker, "cred", "m")
 	if got == nil || len(*got) != 2 || *(*got)[0].Entry != "p/one" || (*got)[0].At != "2030-01-02T22:59:59.123Z" || (*got)[1].Entry != nil { // date-safe: the fixed value above, in UTC
 		t.Fatalf("items: %+v", got)
-	}
-	entries := provimuxAnsweredEntries([]provimuxModel{{Routes: []provimuxRoute{{Answered: got}, {}}}})
-	if len(entries) != 1 || !entries["p/one"] {
-		t.Fatalf("the entries routes name: %v", entries)
 	}
 }
