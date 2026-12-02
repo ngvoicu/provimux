@@ -23,8 +23,10 @@ In plain words:
   model; Provimux does not state the rule's own value); every account under a rule with an entry without a protocol,
   a rule with no model entry, or a match-all wildcard without a protocol; and, under any such rule, the accounts of
   a kind whose request paths are not all proven yet: Gemini, Vertex, AI Studio, Kimi, xAI, Antigravity, Copilot,
-  Devin, and accounts served by a plugin. During a configuration reload, an account is "unknown" where the old and
-  the new configuration disagree, until the reload has replaced its executor.
+  Devin, and accounts served by a plugin.
+- **A statement is as fresh as the list it was read from.** After a configuration change, read the list again. A
+  reload commits the new configuration a moment before it replaces the executors, so for that instant a list can
+  state the new configuration while a request still leaves under the old one.
 - **Needs:** nothing new; pi-provimux and pi-cache-keeper read the statement per account row as before.
 
 In detail:
@@ -38,8 +40,10 @@ In detail:
   `openai-response` for a compaction, `openai` for an image request; OpenAI-compatible keys `openai`,
   `openai-response` for a compaction; Meta `meta`. A test reads the executors' source and fails when one of these gains a call with
   another protocol or reaches another executor.
-- **Reloads.** A reload commits the configuration before it replaces the executors; a list read in between states a
-  value only where the committed configuration and the one the account's executor still holds both give it.
+- **The statement is computed from the committed configuration.** A test reads the executors' source with its types
+  and follows every function and method a listed kind's executor reaches: a call that applies payload rules with a
+  protocol outside the kind's set, one whose protocol the source does not tell, or a value of another executor
+  fails it.
 - **A note on rules with no model entry:** they stay `null` everywhere, as before, although the executors apply
   such a rule to no request today.
 
