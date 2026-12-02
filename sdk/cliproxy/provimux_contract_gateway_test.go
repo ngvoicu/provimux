@@ -208,7 +208,7 @@ func TestProvimuxContractValidator(t *testing.T) {
 	// date-safe: an invented day and no time; the validator compares neither with a clock.
 	good := `{"object":"list","contract":2,"data":[{"id":"m","object":"model","accounts":[` +
 		`{"provider":"claude","kind":"apikey","priority":0,"account":"a.aaaaaaaaaaaaaaaaaaaa","answered":[{"entry":null,"on":"2026-01-02"}],"expected":"anthropic/m","adds":{}},` +
-		`{"provider":"codex","kind":"oauth","priority":0,"account":"a.bbbbbbbbbbbbbbbbbbbb","answered":[],"expected":null,"adds":{}}]}]}`
+		`{"provider":"codex","kind":"oauth","priority":0,"account":"a.bbbbbbbbbbbbbbbbbbbb","answered":[],"expected":null,"adds":null}]}]}`
 	var value any
 	if err = moejson.Unmarshal([]byte(good), &value); err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ func TestProvimuxContractValidator(t *testing.T) {
 		"five answered items":      strings.Replace(good, "["+item+"]", "["+strings.Repeat(item+",", 4)+item+"]", 1),
 		"an entry ref out of form": strings.Replace(good, `"entry":null`, `"entry":"no-slash"`, 1),
 		"adds not a string map":    strings.Replace(good, `"adds":{}`, `"adds":{"cache.retention":3600}`, 1),
-		"adds left out":            strings.Replace(good, `,"adds":{}}]`, `}]`, 1),
+		"adds left out":            strings.Replace(good, `,"adds":null`, ``, 1),
 		"expected left out":        strings.Replace(good, `"expected":null,`, ``, 1),
 	} {
 		if bad == good {
