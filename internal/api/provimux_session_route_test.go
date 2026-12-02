@@ -258,7 +258,8 @@ func TestProvimuxSessionRouteOtherKey(t *testing.T) {
 }
 
 // TestProvimuxSessionRouteRevealsNoMore is row 6: every route the show gives is, field for field, the row
-// GET /v1/models?include=accounts gives the same account; with models.answered-by on and off.
+// GET /v1/models?include=entries gives the same account without contract 2's statements of it (answered, expected,
+// adds); with models.answered-by on and off.
 func TestProvimuxSessionRouteRevealsNoMore(t *testing.T) {
 	for _, answeredBy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("answered-by=%v", answeredBy), func(t *testing.T) {
@@ -274,7 +275,7 @@ func TestProvimuxSessionRouteRevealsNoMore(t *testing.T) {
 			f.failHigh = false
 			f.recoverHigh() // the high account is a first route again
 
-			code, list := f.do(http.MethodGet, "/v1/models?include=accounts", "sk-sr-one", nil, "")
+			code, list := f.do(http.MethodGet, "/v1/models?include=entries", "sk-sr-one", nil, "")
 			if code != http.StatusOK {
 				t.Fatal(code)
 			}
@@ -291,15 +292,17 @@ func TestProvimuxSessionRouteRevealsNoMore(t *testing.T) {
 					continue
 				}
 				for _, row := range model.Accounts {
-					var r struct {
-						Priority int `json:"priority"`
-					}
+					var r map[string]any
 					mustUnmarshal(t, row, &r)
-					rows[r.Priority] = string(row)
+					delete(r, "answered")
+					delete(r, "expected")
+					delete(r, "adds")
+					plain, _ := json.Marshal(r)
+					rows[int(r["priority"].(float64))] = string(plain)
 				}
 			}
 			if len(rows) != 2 {
-				t.Fatalf("include=accounts rows: %v (%s)", rows, list)
+				t.Fatalf("include=entries rows: %v (%s)", rows, list)
 			}
 			_, body := f.show("sk-sr-one", header, `{"model":"`+srAPIModel+`"}`)
 			var show struct {
@@ -320,7 +323,7 @@ func TestProvimuxSessionRouteRevealsNoMore(t *testing.T) {
 				}
 				mustUnmarshal(t, route, &r)
 				if !sameJSON(t, route, []byte(rows[r.Priority])) {
-					t.Fatalf("route %s is not the include=accounts row %s", route, rows[r.Priority])
+					t.Fatalf("route %s is not the include=entries row %s", route, rows[r.Priority])
 				}
 			}
 			hasAccount := bytes.Contains(show.Bound.Route, []byte(`"account"`))
