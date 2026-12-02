@@ -88,9 +88,10 @@ type priceBook struct {
 //     (an entry whose price states no change is always here);
 //   - the instant of the latest change at or before it (an introductory price's list_from, next_change.at), in RFC 3339
 //     UTC;
-//   - periodUnknown: no schedule was held for the entry when it was answered. Such a row is priced only if the entry,
-//     once known, states no change; where it states one, the row stays unpriced for good: which side of it the
-//     answer fell on is never inferred later.
+//   - periodUnknown: no schedule was held for the entry when it was answered. Such a row is never priced, whatever a
+//     later summary says (providers.dev drops a next_change once it has passed, so a later summary cannot tell which
+//     side of a change the answer fell on): it is unpriced, prices_not_held, for good. Only requests answered before the
+//     gateway first holds providers.dev's summaries after a start are so.
 const periodUnknown = "unknown"
 
 // periodOf is the price period of an answer at the instant at, by the entry's schedule as held then.
@@ -112,18 +113,16 @@ func periodOf(changes []time.Time, held bool, at time.Time) string {
 type priceID struct{ e, pp string }
 
 // instantOf is the instant a period of entry is priced at: its start; for "", the instant just before the entry's
-// first change, or the book's where it states none. false: a period of unknown schedule on an entry that states a
-// change, or whose schedule is still not held.
+// first change, or the book's where it states none. false for periodUnknown: never priced.
 func (b *priceBook) instantOf(entry, period string) (time.Time, bool) {
-	var changes []time.Time
-	held := true
-	if b.changes != nil {
-		changes, held = b.changes(entry)
-	}
 	switch period {
 	case periodUnknown:
-		return b.at, held && len(changes) == 0
+		return time.Time{}, false
 	case "":
+		var changes []time.Time
+		if b.changes != nil {
+			changes, _ = b.changes(entry)
+		}
 		if len(changes) > 0 {
 			return changes[0].Add(-time.Nanosecond), true
 		}
@@ -134,7 +133,7 @@ func (b *priceBook) instantOf(entry, period string) (time.Time, bool) {
 }
 
 // unpricedReason is why a row with entry (none: "") answered in period that got no price has none. A row answered while
-// no schedule was held for its entry is prices_not_held for good where the entry states a change.
+// no schedule was held for its entry is prices_not_held for good.
 func (b *priceBook) unpricedReason(entry, period string) string {
 	switch {
 	case entry == "":
