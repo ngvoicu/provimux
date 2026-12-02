@@ -29,7 +29,8 @@ type modelAccount struct {
 	// choice, so the host is what tells the upstream service. Only the host: no credentials, port, path or query.
 	Host string `json:"host,omitempty"`
 	// Expected: the entry the gateway expects for this model on this account where its routing leaves no doubt (null
-	// otherwise). Adds: what it adds to a request that selects a published value.
+	// otherwise). Adds: what it adds to a request that selects a published value ({}: nothing; null: unknown, a payload
+	// rule can change it).
 	Expected *modellists.ExpectedEntry `json:"expected,omitempty"`
 	Adds     *map[string]string        `json:"adds,omitempty"`
 	auth     *coreauth.Auth            // the credential, never sent (Provimux: contract 2's rows)
