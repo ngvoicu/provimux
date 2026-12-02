@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	moejson "github.com/MoeForge/moego/json"
+	"github.com/MoeForge/moego/ojson"
 )
 
 // The listing and the wire share the Claude executor's cache policy.
@@ -217,9 +218,10 @@ func provimuxAddsFollowCredits(t *testing.T) {
 	}
 }
 
-// adds never states an hour the body will not carry: with a payload rule that can remove or change a cache_control or
-// its ttl (the review's filter), both lists state {} for the fingerprinted Claude login; with a rule beside the
-// breakpoints, the hour, and the wire carries it on every breakpoint. Streamed and not.
+// adds never claims what a payload rule can change: with a rule that can remove or change a cache_control or its ttl
+// (the review's filter, an override of a ttl or of a whole message), both lists state null (unknown) for the
+// fingerprinted Claude login; with a rule beside the breakpoints, the hour, and the wire carries it on every
+// breakpoint. Streamed and not.
 func TestProvimuxAddsWithPayloadRules(t *testing.T) {
 	const model = "provimux-test-claude-login"
 	for _, c := range []struct {
@@ -228,6 +230,7 @@ func TestProvimuxAddsWithPayloadRules(t *testing.T) {
 	}{
 		{"the review's filter of the ttls", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - system.1.cache_control.ttl\n        - messages.0.content.1.cache_control.ttl\n", false, true},
 		{"the review's filter of the ttls, colon-prefixed", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - \":system.1.cache_control.ttl\"\n        - \":messages.0.content.1.cache_control.ttl\"\n", false, true},
+		{"an override of a ttl", "payload:\n  override:\n    - models:\n        - name: \"*\"\n      params:\n        \"system.0.cache_control.ttl\": 5m\n", false, false},
 		{"an override of a whole message", "payload:\n  override-raw:\n    - models:\n        - name: \"claude-*\"\n      params:\n        \"messages.0\": '{\"role\":\"user\",\"content\":\"provimux-test\"}'\n", false, false},
 		{"a filter beside the breakpoints", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - temperature\n", true, false},
 	} {
@@ -244,8 +247,7 @@ func TestProvimuxAddsWithPayloadRules(t *testing.T) {
 				return h.stand.RoundTrip(r)
 			}))
 			for _, stream := range []bool{false, true} {
-				adds := provimuxListedClaudeAdds(t, h, model)
-				if got, want := creditsAddsString(adds), map[bool]string{true: `{"cache.retention":"1h"}`, false: `{}`}[c.hour]; got != want {
+				if got, want := provimuxListedAddsText(t, h, model, "claude"), map[bool]string{true: `{"cache.retention":"1h"}`, false: `null`}[c.hour]; got != want {
 					t.Fatalf("stream %v: adds %s, want %s", stream, got, want)
 				}
 				wire = ""
@@ -328,7 +330,124 @@ func provimuxListedClaudeAdds(t *testing.T, h *sentHarness, model string) map[st
 	return adds
 }
 
-func TestProvimuxPathMayReachCacheControl(t *testing.T) {
+// provimuxListedAddsText reads the adds of the rows of provider under model in contract 2 (include=entries) and in
+// model-routes, as written (null stays null), and fails unless every one states the same. Its result is null or adds
+// in creditsAddsString's form.
+func provimuxListedAddsText(t *testing.T, h *sentHarness, model, provider string) string {
+	t.Helper()
+	text := func(raw moejson.RawMessage) string {
+		if strings.TrimSpace(string(raw)) == "null" {
+			return "null"
+		}
+		var adds map[string]string
+		if err := moejson.Unmarshal(raw, &adds); err != nil {
+			t.Fatalf("adds %s: %v", raw, err)
+		}
+		return creditsAddsString(adds)
+	}
+	var entries struct {
+		Data []struct {
+			ID       string `json:"id"`
+			Accounts []struct {
+				Provider string             `json:"provider"`
+				Account  string             `json:"account"`
+				Adds     moejson.RawMessage `json:"adds"`
+			} `json:"accounts"`
+		} `json:"data"`
+	}
+	if err := moejson.Unmarshal(reviewGet(t, h, "/v1/models?include=entries", sentClientKey), &entries); err != nil {
+		t.Fatal(err)
+	}
+	var routes struct {
+		Models []struct {
+			ID     string `json:"id"`
+			Routes []struct {
+				Provider string             `json:"provider"`
+				Account  string             `json:"account"`
+				Adds     moejson.RawMessage `json:"adds"`
+			} `json:"routes"`
+		} `json:"models"`
+	}
+	if err := moejson.Unmarshal(reviewGet(t, h, "/v8/management/provimux/model-routes", namesManagementKey), &routes); err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	listed := 0
+	for _, m := range entries.Data {
+		for _, row := range m.Accounts {
+			if m.ID == model && row.Provider == provider && row.Account != "" {
+				seen = append(seen, "include=entries "+text(row.Adds))
+				listed++
+			}
+		}
+	}
+	routed := 0
+	for _, m := range routes.Models {
+		for _, row := range m.Routes {
+			if m.ID == model && row.Account != "" && len(row.Adds) > 0 {
+				seen = append(seen, "model-routes "+text(row.Adds))
+				routed++
+			}
+		}
+	}
+	if listed == 0 || routed == 0 {
+		t.Fatalf("%s: rows with adds missing from a list: %v", model, seen)
+	}
+	_, first, _ := strings.Cut(seen[0], " ")
+	for _, s := range seen {
+		if _, got, _ := strings.Cut(s, " "); got != first {
+			t.Fatalf("%s: the lists state two adds: %v", model, seen)
+		}
+	}
+	return first
+}
+
+// A Codex key's adds: {} where the gateway adds nothing and the client's own prompt_cache_options.ttl goes out as
+// written; null (unknown) where a payload rule can rewrite the cache fields. The rule here is the one of the executor's
+// own test (TestCodexAPIKeyPromptCacheTTLPayloadRules): an override of prompt_cache_options.ttl to 30m, which replaces
+// the client's 12h on the wire, so a client reading {} would price the 12h write the request does not get. Both lists,
+// streamed and not.
+func TestProvimuxAddsCodexWithPayloadRules(t *testing.T) {
+	const model = "provimux-test-codex-key"
+	for _, c := range []struct {
+		name, rules string
+		adds, ttl   string // the adds both lists state, and the ttl on the wire
+	}{
+		{"no rule", "", "{}", "12h"},
+		{"a filter beside the cache fields", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - temperature\n", "{}", "12h"},
+		{"an override of the ttl", "payload:\n  override:\n    - models:\n        - name: \"*\"\n      params:\n        \"prompt_cache_options.ttl\": 30m\n", "null", "30m"},
+		{"a filter of the retention", "payload:\n  filter:\n    - models:\n        - name: \"*\"\n      params:\n        - prompt_cache_retention\n", "null", "12h"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newSentHarness(t, sentMatrixConfig+c.rules)
+			sentLogins(t, h)
+			var wire string
+			reviewSet(h, reviewRT(func(r *http.Request) (*http.Response, error) {
+				body, _ := io.ReadAll(r.Body)
+				_ = r.Body.Close()
+				r.Body = io.NopCloser(strings.NewReader(string(body)))
+				wire = string(body)
+				return h.stand.RoundTrip(r)
+			}))
+			for _, stream := range []bool{false, true} {
+				if got := provimuxListedAddsText(t, h, model, "codex"); got != c.adds {
+					t.Fatalf("stream %v: adds %s, want %s", stream, got, c.adds)
+				}
+				figuresValidate(t, figuresContractSchemas(t), "ModelList", reviewGet(t, h, "/v1/models?include=entries", sentClientKey))
+				wire = ""
+				answer := h.post("/v1/responses", fmt.Sprintf(`{"model":%q,"stream":%t,"input":"provimux-test question","prompt_cache_options":{"ttl":"12h"}}`, model, stream), nil)
+				if answer.status != http.StatusOK || wire == "" {
+					t.Fatalf("stream %v: HTTP %d, sent %q", stream, answer.status, wire)
+				}
+				if got := ojson.GetBytes([]byte(wire), "prompt_cache_options.ttl").String(); got != c.ttl {
+					t.Fatalf("stream %v: the wire's ttl %q, want %q: %s", stream, got, c.ttl, wire)
+				}
+			}
+		})
+	}
+}
+
+func TestProvimuxPathMayReachCacheFields(t *testing.T) {
 	for path, want := range map[string]bool{
 		"system.1.cache_control.ttl":             true,
 		"messages.0.content.1.cache_control.ttl": true,
@@ -367,8 +486,22 @@ func TestProvimuxPathMayReachCacheControl(t *testing.T) {
 		".system":                         true,
 		":messages.0.content.0.text":      false,
 		":temperature":                    false,
+		// OpenAI's and Codex's cache fields
+		"prompt_cache_options.ttl":                  true,
+		":prompt_cache_options.ttl":                 true,
+		"prompt_cache_options":                      true,
+		"prompt_cache_options.mode":                 true,
+		"prompt_cache_retention":                    true,
+		"Prompt_Cache_Retention":                    true,
+		"input":                                     true,
+		"input.0":                                   true,
+		"input.0.content":                           true,
+		"input.0.content.0.prompt_cache_breakpoint": true,
+		"input.0.content.0.text":                    false,
+		"reasoning.effort":                          false,
+		"instructions":                              false,
 	} {
-		if got := provimuxPathMayReachCacheControl(path); got != want {
+		if got := provimuxPathMayReachCacheFields(path); got != want {
 			t.Errorf("%q: %v, want %v", path, got, want)
 		}
 	}
