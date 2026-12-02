@@ -116,8 +116,9 @@ func TestReviewQueryOverlappingTheFirstSave(t *testing.T) {
 	}
 }
 
-// Finding 6: with the store off, a price can change with the list, so it is never "recorded".
-func TestReviewStoreOffPricesFloat(t *testing.T) {
+// Finding 6, under the rule that a row's price is decided when its first answer is recorded: with the store off a
+// row keeps that price, and a later list does not move it.
+func TestReviewStoreOffPricesStay(t *testing.T) {
 	env := newTestEnv(t, nil)
 	cr := 0.1
 	id := "anthropic/claude-opus-5-5"
@@ -129,18 +130,19 @@ func TestReviewStoreOffPricesFloat(t *testing.T) {
 	env.round()
 	after := env.query(t, "period=today")
 	for name, a := range map[string]*Response{"before": before, "after": after} {
-		if a.Totals.Estimate.FloatingRequests != 1 || a.Models[0].Price == nil || a.Models[0].Price.Basis != "current" {
+		if a.Totals.Estimate.FloatingRequests != 0 || a.Models[0].Price == nil || a.Models[0].Price.Basis != "recorded" ||
+			a.Models[0].Price.InputPerMTok != 2 {
 			t.Fatalf("%s: floating %d, price %+v", name, a.Totals.Estimate.FloatingRequests, a.Models[0].Price)
 		}
 	}
-	if before.Totals.Estimate.SavedByCachingUSD == after.Totals.Estimate.SavedByCachingUSD {
-		t.Fatal("premise: the amount moved with the list")
+	if before.Totals.Estimate.SavedByCachingUSD != after.Totals.Estimate.SavedByCachingUSD {
+		t.Fatal("the amount moved with a later list")
 	}
 }
 
-// Finding 7, as prices come from providers.dev: a price that arrives after the last write values the recorded day
-// at once (it is floating until a round writes it), and a restart values it the same from the summaries held.
-func TestReviewFirstListAfterIdleIsSaved(t *testing.T) {
+// Finding 7, under the rule that a row's price is decided when its first answer is recorded: a price that arrives
+// after the answer values nothing of it, before a restart or after.
+func TestReviewFirstListAfterIdlePricesNothingEarlier(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
 	cr := 0.1
@@ -152,8 +154,8 @@ func TestReviewFirstListAfterIdleIsSaved(t *testing.T) {
 	restarted := newTestEnv(t, store)
 	restarted.prices.set(list, testNow)
 	after := restarted.query(t, "period=today")
-	if before.Totals.Estimate.PricedRequests != 1 || after.Totals.Estimate.PricedRequests != 1 ||
-		after.Totals.Estimate.SavedByCachingUSD != before.Totals.Estimate.SavedByCachingUSD {
+	if before.Totals.Estimate.PricedRequests != 0 || after.Totals.Estimate.PricedRequests != 0 ||
+		before.Totals.Estimate.UnpricedRequests != 1 || after.Totals.Estimate.UnpricedRequests != 1 {
 		t.Fatalf("before %+v, after restart %+v", before.Totals.Estimate, after.Totals.Estimate)
 	}
 }
