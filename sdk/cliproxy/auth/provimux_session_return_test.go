@@ -158,6 +158,18 @@ func TestProvimuxSessionReturnSevenThings(t *testing.T) {
 				t.Cleanup(func() { s.f.affinity.rebindOnNever = false })
 				return true, "", s.f.auths(), cold(s)
 			}},
+		{name: "K1: rebind-on never for the conversation's model (session-affinity-rebind-on-models): nothing, the message noted", noted: true,
+			prepare: func(t *testing.T, s setup) (bool, string, []*Auth, time.Time) {
+				s.f.affinity.SetRebindOnModels([]string{provimuxSRModel})
+				t.Cleanup(func() { s.f.affinity.SetRebindOnModels(nil) })
+				return true, "", s.f.auths(), cold(s)
+			}},
+		{name: "K1: rebind-on never for another model only: dropped", removed: true, noted: true,
+			prepare: func(t *testing.T, s setup) (bool, string, []*Auth, time.Time) {
+				s.f.affinity.SetRebindOnModels([]string{provimuxSRModel + "-other"})
+				t.Cleanup(func() { s.f.affinity.SetRebindOnModels(nil) })
+				return true, "", s.f.auths(), cold(s)
+			}},
 		{name: "K1: Home mode: nothing, the message noted", noted: true,
 			prepare: func(t *testing.T, s setup) (bool, string, []*Auth, time.Time) {
 				cfg := &internalconfig.Config{}
@@ -221,7 +233,7 @@ func TestProvimuxSessionReturnSevenThings(t *testing.T) {
 				cache := s.f.affinity.cache
 				cache.mu.Lock()
 				entry := cache.entries[s.key]
-				cache.replaceAliasGroupsLocked(entry.authID, cold(s).Add(provimuxRTTTL), entry.aliases, entry.binding, entry)
+				cache.replaceAliasGroupsLocked(entry.authID, cold(s).Add(provimuxRTTTL), entry.aliases, entry.binding, entry.crossAccount, entry)
 				cache.mu.Unlock()
 				return true, "", s.f.auths(), cold(s)
 			}},
@@ -332,7 +344,7 @@ func TestProvimuxSessionReturnPin(t *testing.T) {
 						before := provimuxReturned.Load()
 
 						f.age(provimuxRTCold - time.Hour)
-						if err := f.turn(kind.header, kind.body, "", nil); err != nil {
+						if err := f.turn(kind.header, kind.body, provimuxSRScope("sk-client-one"), nil); err != nil {
 							t.Fatal(err)
 						}
 						if got := calls.take(); len(got) != 1 || got[0] != f.low {
@@ -340,7 +352,7 @@ func TestProvimuxSessionReturnPin(t *testing.T) {
 						}
 
 						f.age(provimuxRTCold + time.Hour)
-						if err := f.turn(kind.header, kind.body, "", nil); err != nil {
+						if err := f.turn(kind.header, kind.body, provimuxSRScope("sk-client-one"), nil); err != nil {
 							t.Fatal(err)
 						}
 						got := calls.take()
@@ -365,7 +377,7 @@ func TestProvimuxSessionReturnPin(t *testing.T) {
 func TestProvimuxSessionReturnLeftAlone(t *testing.T) {
 	type turnOf func(f *provimuxSRFixture) error
 	plain := func(header http.Header, body string, extra map[string]any) turnOf {
-		return func(f *provimuxSRFixture) error { return f.turn(header, body, "", extra) }
+		return func(f *provimuxSRFixture) error { return f.turn(header, body, provimuxSRScope("sk-client-one"), extra) }
 	}
 	content := func(f *provimuxSRFixture, messages string) error {
 		payload := []byte(`{"model":"` + provimuxSRModel + `","messages":[` + messages + `]}`)
@@ -381,7 +393,7 @@ func TestProvimuxSessionReturnLeftAlone(t *testing.T) {
 	}{
 		{name: "pinned", first: plain(http.Header{"X-Session-Affinity": {"pi-pinned"}}, "", nil),
 			next: func(f *provimuxSRFixture) error {
-				return f.turn(http.Header{"X-Session-Affinity": {"pi-pinned"}}, "", "", map[string]any{cliproxyexecutor.PinnedAuthMetadataKey: f.low})
+				return f.turn(http.Header{"X-Session-Affinity": {"pi-pinned"}}, "", provimuxSRScope("sk-client-one"), map[string]any{cliproxyexecutor.PinnedAuthMetadataKey: f.low})
 			}},
 		{name: "sub-agent", first: plain(http.Header{"X-Claude-Code-Session-Id": {"cc-child"}, "X-Claude-Code-Agent-Id": {"agent-1"}}, "", nil),
 			next: plain(http.Header{"X-Claude-Code-Session-Id": {"cc-child"}, "X-Claude-Code-Agent-Id": {"agent-1"}}, "", nil)},
@@ -441,18 +453,18 @@ func TestProvimuxSessionReturnAliases(t *testing.T) {
 	}
 	before := provimuxReturned.Load()
 	f.age(time.Hour)
-	if err := f.turn(nil, `,"conversation":"aliasc"`, "", nil); err != nil { // the other alias, within cold-after
+	if err := f.turn(nil, `,"conversation":"aliasc"`, provimuxSRScope("sk-client-one"), nil); err != nil { // the other alias, within cold-after
 		t.Fatal(err)
 	}
 	f.age(provimuxRTCold - 30*time.Minute) // the first alias unused for 2h30m, the group for 1h30m
-	if err := f.turn(nil, pair, "", nil); err != nil {
+	if err := f.turn(nil, pair, provimuxSRScope("sk-client-one"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := calls.take(); got[len(got)-1] != f.low || provimuxReturned.Load() != before {
 		t.Fatalf("the group was used within cold-after through the other alias, and was moved: %v", got)
 	}
 	f.age(provimuxRTCold + time.Hour)
-	if err := f.turn(nil, `,"conversation":"aliasc"`, "", nil); err != nil {
+	if err := f.turn(nil, `,"conversation":"aliasc"`, provimuxSRScope("sk-client-one"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := calls.take(); got[len(got)-1] != f.high || provimuxReturned.Load()-before != 1 {
@@ -493,18 +505,18 @@ func TestProvimuxSessionReturnRestored(t *testing.T) {
 			f.rule(provimuxRTCold)
 			f.affinity.cache.mu.Lock()
 			f.affinity.cache.ensureInitializedLocked()
-			f.affinity.cache.replaceAliasGroupsLocked(entry.authID, entry.expiresAt.Add(-(provimuxRTCold + time.Hour)), entry.aliases, entry.binding)
+			f.affinity.cache.replaceAliasGroupsLocked(entry.authID, entry.expiresAt.Add(-(provimuxRTCold + time.Hour)), entry.aliases, entry.binding, entry.crossAccount)
 			f.affinity.cache.mu.Unlock()
 			calls.take()
 			before := provimuxReturned.Load()
-			if err := f.turn(header, "", "", nil); err != nil {
+			if err := f.turn(header, "", provimuxSRScope("sk-client-one"), nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := calls.take(); len(got) != 1 || got[0] != f.low || provimuxReturned.Load() != before {
 				t.Fatalf("first request after the restore: called %v; want it left on the low account", got)
 			}
 			f.age(provimuxRTCold + time.Minute)
-			if err := f.turn(header, "", "", nil); err != nil {
+			if err := f.turn(header, "", provimuxSRScope("sk-client-one"), nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := calls.take(); len(got) != 1 || got[0] != f.high || provimuxReturned.Load()-before != 1 {
@@ -542,14 +554,14 @@ func TestProvimuxSessionReturnRestoredFromSnapshot(t *testing.T) {
 	}
 	calls.take()
 	before := provimuxReturned.Load()
-	if err := f.turn(header, "", "", nil); err != nil {
+	if err := f.turn(header, "", provimuxSRScope("sk-client-one"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := calls.take(); len(got) != 1 || got[0] != f.low || provimuxReturned.Load() != before {
 		t.Fatalf("first message after the restore: called %v; want it left on the low account", got)
 	}
 	f.age(provimuxRTCold + time.Minute)
-	if err := f.turn(header, "", "", nil); err != nil {
+	if err := f.turn(header, "", provimuxSRScope("sk-client-one"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := calls.take(); len(got) != 1 || got[0] != f.high || provimuxReturned.Load()-before != 1 {
@@ -600,13 +612,13 @@ func TestProvimuxSessionReturnHeldRequest(t *testing.T) {
 			key := f.fellBack(header, "")
 			pinned := map[string]any{cliproxyexecutor.PinnedAuthMetadataKey: f.low} // the held one does not retry elsewhere
 			done := make(chan error, 1)
-			go func() { done <- f.turn(header, `,"hold":true`, "", pinned) }()
+			go func() { done <- f.turn(header, `,"hold":true`, provimuxSRScope("sk-client-one"), pinned) }()
 			if started := <-entered; started != f.low {
 				t.Fatalf("held request started on %s", started)
 			}
 			f.age(provimuxRTCold + time.Hour)
 			before := provimuxReturned.Load()
-			if err := f.turn(header, "", "", nil); err != nil {
+			if err := f.turn(header, "", provimuxSRScope("sk-client-one"), nil); err != nil {
 				t.Fatal(err)
 			}
 			if authID, _ := f.binding(key); authID != f.high || provimuxReturned.Load()-before != 1 {

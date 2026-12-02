@@ -201,8 +201,10 @@ type ProvimuxSessionRelease struct {
 }
 
 // provimuxConversation is what owns a book entry: the binding key's parts as received, kept apart. Upstream joins
-// them into one string with a delimiter a session may hold; the book never does.
+// them into one string with a delimiter a session may hold; the book never does. Since 8.1.10 upstream holds one
+// binding per caller scope, so the scope is a part too.
 type provimuxConversation struct {
+	Scope    string
 	Provider string
 	Session  string
 	ModelKey string
@@ -210,6 +212,7 @@ type provimuxConversation struct {
 
 // ProvimuxSessionBookEntry is what the book knows of one conversation for one name. Readers get copies.
 type ProvimuxSessionBookEntry struct {
+	Scope       string    // the caller scope of upstream's binding ("" for a request without one)
 	Provider    string    // the provider part of the binding key ("mixed" for a name served by several providers)
 	Session     string    // the bounded session identity
 	ModelKey    string    // the name without a thinking suffix
@@ -237,7 +240,7 @@ type ProvimuxSessionBookEntry struct {
 }
 
 func (e *ProvimuxSessionBookEntry) owner() provimuxConversation {
-	return provimuxConversation{Provider: e.Provider, Session: e.Session, ModelKey: e.ModelKey}
+	return provimuxConversation{Scope: e.Scope, Provider: e.Provider, Session: e.Session, ModelKey: e.ModelKey}
 }
 
 func (e *ProvimuxSessionBookEntry) hasScope(scope string) bool {
@@ -376,7 +379,7 @@ func (b *ProvimuxSessionBook) OnResult(_ context.Context, res Result) {
 	if !ok {
 		return
 	}
-	owner := provimuxConversation{Provider: key.Provider, Session: key.Session, ModelKey: key.ModelKey}
+	owner := provimuxConversation{Scope: key.Scope, Provider: key.Provider, Session: key.Session, ModelKey: key.ModelKey}
 	binding, bound := provimuxSeamLookup(affinity, key.Key)
 	holds := bound && binding.AuthID == res.AuthID && binding.Session == key.Session
 	if !res.Success {
@@ -406,7 +409,7 @@ func (b *ProvimuxSessionBook) OnResult(_ context.Context, res Result) {
 	entry := b.entries[owner]
 	if entry == nil {
 		b.evictLocked()
-		entry = &ProvimuxSessionBookEntry{Provider: key.Provider, Session: key.Session, ModelKey: key.ModelKey, Key: key.Key, RouteModel: key.RouteModel}
+		entry = &ProvimuxSessionBookEntry{Scope: key.Scope, Provider: key.Provider, Session: key.Session, ModelKey: key.ModelKey, Key: key.Key, RouteModel: key.RouteModel}
 		b.entries[owner] = entry
 	}
 	entry.LastTouched = now
