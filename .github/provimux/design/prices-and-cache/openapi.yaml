@@ -323,19 +323,19 @@ components:
             type: string
           description: |
             Contract 2 (`include=entries`), present wherever `account` is. What the gateway adds to
-            an ordinary conversation turn for this model on this account that selects a value
-            providers.dev publishes, by the `id` of the entry's request control. `{}`: it adds
-            nothing. `null`: unknown, because a payload rule of the configuration that can change a
-            request's cache fields (Claude's `cache_control` or its ttl; OpenAI's and Codex's
-            `prompt_cache_options`, its `ttl` and `mode`, `prompt_cache_retention`, a breakpoint's
-            marker; matched as whole path components, never inside another key, and read
-            conservatively otherwise) can apply to a request for this model on this account, by
-            the executors' own matching of its model entries (every name such a request can
-            present, in any case and with any thinking suffix, under the protocols the account's
-            executor passes; ../prices-and-cache.md 5.2). Since 8.1.8-pmx.5 the other rows state
-            what the account adds by itself. Such a rule runs last and can write a lifetime the
-            client never asked for. A tool takes null as unknown and refuses a paid action that
-            depends on it.
+            an ordinary conversation turn on this account that selects a value providers.dev
+            publishes, by the `id` of the entry's request control; the same on every model of the
+            account. `{}`: it adds nothing. `null`: unknown, because a payload rule of the
+            configuration that can change a request's cache fields (Claude's `cache_control` or its
+            ttl; OpenAI's and Codex's `prompt_cache_options`, its `ttl` and `mode`,
+            `prompt_cache_retention`, a breakpoint's marker; matched as whole path components,
+            never inside another key, and read conservatively otherwise) can apply to a request of
+            this account. Since 8.1.8-pmx.5 that is judged by protocol, never by model name: a rule
+            whose every model entry names a protocol the account's executor never passes cannot
+            apply; any other rule can, and so can every rule on an account of a kind whose request
+            paths are not all proven (../prices-and-cache.md 5.2). Such a rule runs last and can
+            write a lifetime the client never asked for. A tool takes null as unknown and refuses a
+            paid action that depends on it.
 
             Today the gateway adds one value: `{"cache.retention": "1h"}` exactly where the account
             takes Claude Code's fingerprint (a Claude OAuth token, or a claude-code-cli fingerprint
