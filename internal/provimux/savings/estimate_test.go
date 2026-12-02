@@ -2,6 +2,7 @@ package savings
 
 import (
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 )
@@ -88,16 +89,16 @@ func TestRoundingAtTheEnd(t *testing.T) {
 // A row is priced by its entry and by nothing else: no entry, no price; a price recorded before prices came from
 // providers.dev is not used.
 func TestPricesByTheEntry(t *testing.T) {
-	book := &priceBook{priceOf: (&testPrices{list: map[string]modellists.PublishedPrice{
+	priceOf := (&testPrices{list: map[string]modellists.PublishedPrice{
 		"anthropic/claude-opus-5-5": pp(4, 20, fptr(0.4)),
 		"devin/swe-2":               {Input: fptr(1.5)}, // no output price
-	}}).get}
-	if ref, p, ok := book.resolvePrice("anthropic/claude-opus-5-5", ""); !ok || ref.ID != "anthropic/claude-opus-5-5" ||
-		ref.Source != sourceProvidersDev || ref.Match != matchEntry || p.In != 4 || p.Cr == nil || *p.Cr != 0.4 || p.Cw != nil {
-		t.Fatalf("the entry's price: %+v %+v %v", ref, p, ok)
+	}}).get
+	if p := priceAt(priceOf, "anthropic/claude-opus-5-5", time.Time{}); p == nil || p.Src != sourceProvidersDev || p.In != 4 ||
+		p.Cr == nil || *p.Cr != 0.4 || p.Cw != nil {
+		t.Fatalf("the entry's price: %+v", p)
 	}
 	for _, entry := range []string{"", "anthropic/claude-opus-5.5", "devin/swe-2"} {
-		if _, _, ok := book.resolvePrice(entry, ""); ok {
+		if p := priceAt(priceOf, entry, time.Time{}); p != nil {
 			t.Fatalf("%q was priced", entry)
 		}
 	}
