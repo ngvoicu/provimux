@@ -38,7 +38,8 @@ Tools read contract 2 only: pi-provimux and pi-cache-keeper read providers.dev b
   its own. Default cloaking is unchanged.
 - **`adds` is `null`, unknown, where a payload rule can reach a request's cache fields:** Claude's `cache_control`
   or its ttl, and OpenAI's and Codex's `prompt_cache_options` (`ttl`, `mode`), `prompt_cache_retention` or a
-  breakpoint's marker (read conservatively, a colon-prefixed path included, whatever models the rule is limited to),
+  breakpoint's marker (matched as whole path components, so `metadata.throttle_group` is none; read conservatively
+  otherwise, a colon-prefixed path included, whatever models the rule is limited to),
   on every account. Such a rule runs last and can write a lifetime the client never asked for: an override of a
   Codex key's `prompt_cache_options.ttl` to `30m` sends 30 minutes where the client asked for 12 hours. `{}` keeps
   meaning that Provimux adds nothing. A tool takes `null` as unknown, and refuses a paid action on it.
