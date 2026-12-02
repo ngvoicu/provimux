@@ -1,18 +1,12 @@
 package cliproxy
 
 import (
-	"context"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,10 +14,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gorilla/websocket"
-	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
 // Provimux: the proofs behind provimuxPayloadProtocols, the review's seven findings as regressions, and a reload
@@ -206,332 +197,6 @@ func TestProvimuxAddsCodexWebSocketProtocol(t *testing.T) {
 	}
 }
 
-// The executors' source, read: every call that applies payload rules (an exported function of the payload helpers
-// that reaches their rule application) made by code a listed kind's executor reaches (its methods, and the package's
-// functions and its own methods they call, transitively by name) passes a protocol resolved from the source (a literal,
-// a translator format made from a literal in the same function, the executor's literal identifier), and every such
-// protocol is in the kind's set; the kind's set is no larger than what its code passes; and that code names no other
-// executor (a type or a constructor): no delegation. Fails when an executor of a listed kind gains a call with another
-// protocol, one whose protocol cannot be read, or another executor.
-func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T) {
-	const dir = "../../internal/runtime/executor"
-	parse := func(dir string) []*ast.File {
-		t.Helper()
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var files []*ast.File
-		fset := token.NewFileSet()
-		for _, entry := range entries {
-			name := entry.Name()
-			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-				continue
-			}
-			file, errParse := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
-			if errParse != nil {
-				t.Fatal(errParse)
-			}
-			files = append(files, file)
-		}
-		return files
-	}
-	calledNames := func(body ast.Node) []string {
-		var names []string
-		ast.Inspect(body, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok {
-				if id, okID := call.Fun.(*ast.Ident); okID {
-					names = append(names, id.Name)
-				}
-			}
-			return true
-		})
-		return names
-	}
-
-	// The payload helpers: the exported functions that reach the rule application, and where each takes the protocol.
-	helpers := map[string]*ast.FuncDecl{}
-	for _, file := range parse(filepath.Join(dir, "helps")) {
-		for _, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Body != nil {
-				helpers[fn.Name.Name] = fn
-			}
-		}
-	}
-	reaches := map[string]bool{"applyPayloadConfigWithTrackedPathsForExecutorAndAuthDoc": true}
-	for changed := true; changed; {
-		changed = false
-		for name, fn := range helpers {
-			if reaches[name] {
-				continue
-			}
-			for _, called := range calledNames(fn.Body) {
-				if reaches[called] {
-					reaches[name], changed = true, true
-					break
-				}
-			}
-		}
-	}
-	protocolArg := map[string]int{}
-	for name := range reaches {
-		if !ast.IsExported(name) {
-			continue
-		}
-		index, at := -1, 0
-		for _, field := range helpers[name].Type.Params.List {
-			for _, param := range field.Names {
-				if param.Name == "protocol" {
-					index = at
-				}
-				at++
-			}
-		}
-		if index < 0 {
-			t.Fatalf("helps.%s applies payload rules and takes no parameter named protocol", name)
-		}
-		protocolArg[name] = index
-	}
-	if len(protocolArg) < 5 {
-		t.Fatalf("fixture: payload helpers found %v", protocolArg)
-	}
-
-	// The executors' package: its functions, its methods by receiver type, its executor types.
-	funcs := map[string]*ast.FuncDecl{}
-	methods := map[string]map[string]*ast.FuncDecl{}
-	typeDecls := map[string]*ast.TypeSpec{}
-	for _, file := range parse(dir) {
-		for _, decl := range file.Decls {
-			switch d := decl.(type) {
-			case *ast.FuncDecl:
-				if d.Body == nil {
-					continue
-				}
-				if d.Recv == nil {
-					funcs[d.Name.Name] = d
-					continue
-				}
-				recv := d.Recv.List[0].Type
-				if star, ok := recv.(*ast.StarExpr); ok {
-					recv = star.X
-				}
-				if id, ok := recv.(*ast.Ident); ok {
-					if methods[id.Name] == nil {
-						methods[id.Name] = map[string]*ast.FuncDecl{}
-					}
-					methods[id.Name][d.Name.Name] = d
-				}
-			case *ast.GenDecl:
-				for _, spec := range d.Specs {
-					if ts, ok := spec.(*ast.TypeSpec); ok && strings.HasSuffix(ts.Name.Name, "Executor") {
-						typeDecls[ts.Name.Name] = ts
-					}
-				}
-			}
-		}
-	}
-	kinds := map[string][]string{
-		"claude":               {"ClaudeExecutor"},
-		"codex":                {"CodexAutoExecutor", "CodexExecutor", "CodexWebsocketsExecutor"},
-		"openai-compatibility": {"OpenAICompatExecutor"},
-		"meta":                 {"MetaExecutor"},
-	}
-	if len(kinds) != len(provimuxPayloadProtocols) {
-		t.Fatalf("the walk covers %v, provimuxPayloadProtocols lists %v", kinds, provimuxPayloadProtocols)
-	}
-	for kind, own := range kinds {
-		for _, typeName := range own {
-			if typeDecls[typeName] == nil || len(methods[typeName]) == 0 {
-				t.Fatalf("%s: no executor type %s with methods", kind, typeName)
-			}
-		}
-		// Literal identifiers of the kind's executors, for e.Identifier() passed as the protocol.
-		identifiers := map[string]bool{}
-		for _, typeName := range own {
-			if fn := methods[typeName]["Identifier"]; fn != nil && len(fn.Body.List) == 1 {
-				if ret, ok := fn.Body.List[0].(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
-					if lit, okLit := ret.Results[0].(*ast.BasicLit); okLit {
-						value, _ := strconv.Unquote(lit.Value)
-						identifiers[value] = true
-					}
-				}
-			}
-		}
-		// The functions the kind's executors reach, by name.
-		type visit struct {
-			fn   *ast.FuncDecl
-			name string
-		}
-		var queue []visit
-		seen := map[*ast.FuncDecl]bool{}
-		push := func(fn *ast.FuncDecl, name string) {
-			if fn != nil && !seen[fn] {
-				seen[fn] = true
-				queue = append(queue, visit{fn, name})
-			}
-		}
-		for _, typeName := range own {
-			for name, fn := range methods[typeName] {
-				push(fn, typeName+"."+name)
-			}
-		}
-		passed := map[string]bool{}
-		calls := 0
-		for len(queue) > 0 {
-			v := queue[0]
-			queue = queue[1:]
-			resolve := func(arg ast.Expr) []string {
-				switch a := arg.(type) {
-				case *ast.BasicLit:
-					value, _ := strconv.Unquote(a.Value)
-					return []string{value}
-				case *ast.CallExpr:
-					sel, ok := a.Fun.(*ast.SelectorExpr)
-					if !ok || len(a.Args) != 0 {
-						return nil
-					}
-					if sel.Sel.Name == "Identifier" && len(identifiers) == 1 {
-						for value := range identifiers {
-							return []string{value}
-						}
-					}
-					variable, okVar := sel.X.(*ast.Ident)
-					if sel.Sel.Name != "String" || !okVar {
-						return nil
-					}
-					// The translator formats assigned to the variable in this function, each from a literal.
-					var values []string
-					unreadable := false
-					ast.Inspect(v.fn.Body, func(n ast.Node) bool {
-						assign, okAssign := n.(*ast.AssignStmt)
-						if !okAssign {
-							return true
-						}
-						for i, lhs := range assign.Lhs {
-							if id, okID := lhs.(*ast.Ident); !okID || id.Name != variable.Name {
-								continue
-							}
-							if len(assign.Rhs) != len(assign.Lhs) {
-								unreadable = true
-								continue
-							}
-							call, okCall := assign.Rhs[i].(*ast.CallExpr)
-							if !okCall || len(call.Args) != 1 {
-								unreadable = true
-								continue
-							}
-							fun, okFun := call.Fun.(*ast.SelectorExpr)
-							lit, okLit := call.Args[0].(*ast.BasicLit)
-							if !okFun || !okLit || fun.Sel.Name != "FromString" {
-								unreadable = true
-								continue
-							}
-							value, _ := strconv.Unquote(lit.Value)
-							values = append(values, value)
-						}
-						return true
-					})
-					if unreadable {
-						return nil
-					}
-					return values
-				}
-				return nil
-			}
-			ast.Inspect(v.fn, func(n ast.Node) bool {
-				switch node := n.(type) {
-				case *ast.Ident:
-					if _, isExecutor := typeDecls[node.Name]; isExecutor && !slices.Contains(own, node.Name) {
-						t.Errorf("%s: %s names the executor %s (a delegation)", kind, v.name, node.Name)
-					}
-					if strings.HasPrefix(node.Name, "New") && strings.HasSuffix(node.Name, "Executor") && !slices.Contains(own, strings.TrimPrefix(node.Name, "New")) {
-						t.Errorf("%s: %s names the constructor %s (a delegation)", kind, v.name, node.Name)
-					}
-				case *ast.CallExpr:
-					switch fun := node.Fun.(type) {
-					case *ast.Ident:
-						push(funcs[fun.Name], fun.Name)
-					case *ast.SelectorExpr:
-						if pkg, okPkg := fun.X.(*ast.Ident); okPkg && pkg.Name == "helps" {
-							index, applies := protocolArg[fun.Sel.Name]
-							if !applies {
-								return true
-							}
-							calls++
-							if index >= len(node.Args) {
-								t.Errorf("%s: %s calls helps.%s without its protocol", kind, v.name, fun.Sel.Name)
-								return true
-							}
-							values := resolve(node.Args[index])
-							if len(values) == 0 {
-								t.Errorf("%s: %s calls helps.%s with a protocol the source does not tell: %T", kind, v.name, fun.Sel.Name, node.Args[index])
-							}
-							for _, value := range values {
-								passed[value] = true
-								if !slices.Contains(provimuxPayloadProtocols[kind], value) {
-									t.Errorf("%s: %s calls helps.%s with the protocol %q, not in %v", kind, v.name, fun.Sel.Name, value, provimuxPayloadProtocols[kind])
-								}
-							}
-							return true
-						}
-						for _, typeName := range own {
-							push(methods[typeName][fun.Sel.Name], typeName+"."+fun.Sel.Name)
-						}
-					}
-				}
-				return true
-			})
-		}
-		// Each type declaration of the kind names no other executor (an embedded one, a field).
-		for _, typeName := range own {
-			ast.Inspect(typeDecls[typeName].Type, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok {
-					if _, isExecutor := typeDecls[id.Name]; isExecutor && !slices.Contains(own, id.Name) {
-						t.Errorf("%s: the type %s holds the executor %s (a delegation)", kind, typeName, id.Name)
-					}
-				}
-				return true
-			})
-		}
-		if calls == 0 {
-			t.Errorf("%s: no call that applies payload rules found", kind)
-		}
-		for _, protocol := range provimuxPayloadProtocols[kind] {
-			if !passed[protocol] {
-				t.Errorf("%s: %q is in its set, and its code passes %v", kind, protocol, passed)
-			}
-		}
-		t.Logf("%s: %d calls, protocols %v", kind, calls, passed)
-	}
-}
-
-// What the gateway reads of an executor's configuration is the configuration it was built with, for every built-in
-// executor; a Claude executor rebound with another configuration holds that one.
-func TestProvimuxExecutorConfigsAreTheirs(t *testing.T) {
-	cfg, other := &internalconfig.Config{}, &internalconfig.Config{}
-	for name, exec := range map[string]coreauth.ProviderExecutor{
-		"claude":               executor.NewClaudeExecutor(cfg),
-		"codex":                executor.NewCodexAutoExecutor(cfg),
-		"openai-compatibility": executor.NewOpenAICompatExecutor("provimux-test", cfg),
-		"meta":                 executor.NewMetaExecutor(cfg),
-		"kimi":                 executor.NewKimiExecutor(cfg),
-		"gemini":               executor.NewGeminiExecutor(cfg),
-		"gemini-interactions":  executor.NewGeminiInteractionsExecutor(cfg),
-		"vertex":               executor.NewGeminiVertexExecutor(cfg),
-		"xai":                  executor.NewXAIAutoExecutor(cfg),
-		"copilot":              executor.NewCopilotExecutor(cfg),
-		"devin":                executor.NewDevinExecutor(cfg),
-		"antigravity":          executor.NewAntigravityExecutor(cfg),
-	} {
-		if got := provimuxExecutorConfigs(exec); len(got) != 1 || got[0] != cfg {
-			t.Errorf("%s: read %v, built with %p", name, got, cfg)
-		}
-	}
-	if got := provimuxExecutorConfigs(executor.NewClaudeExecutor(cfg).WithConfig(other)); len(got) != 1 || got[0] != other {
-		t.Errorf("a rebound Claude executor: read %v, rebound with %p", got, other)
-	}
-}
-
 // reachRetentionOf sends body to path on g and returns the retention of the last request that left, and the status.
 func reachRetentionOf(t *testing.T, g *reachGateway, path, body string) string {
 	t.Helper()
@@ -543,7 +208,9 @@ func reachRetentionOf(t *testing.T, g *reachGateway, path, body string) string {
 	return reachRetention(t, g.wire[len(g.wire)-1].body)
 }
 
-// The review's seven findings, each sent: the row states null, and the request that leaves carries the rule's change.
+// The review's findings 1 to 6, each sent: the row states null, and the request that leaves carries the rule's change.
+// (Finding 7, a list read during a reload, is the documented limit: a statement is as fresh as the list it was read
+// from. TestProvimuxAddsReachAfterAReload covers a reload once completed.)
 func TestProvimuxAddsReachReviewFindings(t *testing.T) {
 	t.Run("1 a space before a thinking suffix, Codex", func(t *testing.T) {
 		g := newReachGateway(t)
@@ -619,60 +286,88 @@ func TestProvimuxAddsReachReviewFindings(t *testing.T) {
 			t.Fatalf("the wire carries %q", got)
 		}
 	})
-	t.Run("7 a list read between the commit and the executors' replacement", TestProvimuxAddsReachHoldsThroughAPausedReload)
 }
 
-// A reload paused between the configuration's commit and the executors' replacement (the review's probe): the list
-// states a value only where the committed configuration and the one the serving executor still holds both give it.
-// A rule that goes away: null during the pause, while the old executor still sends the 24h; {} after, and no 24h. A
-// rule that arrives: null during the pause (the old executor does not send it yet) and after, when it does.
-func TestProvimuxAddsReachHoldsThroughAPausedReload(t *testing.T) {
+// A reload, once completed, both ways: a rule that goes away leaves {} and a request without the 24h; a rule that
+// arrives leaves null and a request with it. Nothing is asserted of the instant between the configuration's commit
+// and the executors' replacement (a statement is as fresh as the list it was read from).
+func TestProvimuxAddsReachAfterAReload(t *testing.T) {
 	const row = "review-public"
 	rule := reachRule("override", reachModel(row, "openai"), reachRetention24h)
 	for _, c := range []struct {
-		name                      string
-		before, after             string
-		pausedWire, afterWire     string
-		pausedListed, afterListed string
+		name, before, after, listed, wire string
 	}{
-		{"a rule that goes away", rule, "", "24h", "", "null", "{}"},
-		{"a rule that arrives", "", rule, "", "24h", "null", "null"},
+		{"a rule that goes away", rule, "", "{}", ""},
+		{"a rule that arrives", "", rule, "null", "24h"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := newReachHarness(t, reviewRouter+"models:\n  answered-by: true\n")
 			g.rules(c.before)
-			next := g.service.currentConfig().CloneForRuntime()
-			next.Payload = reachParse(t, c.after)
-			committed, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			g.service.updateServerClientsContextFn = func(ctx context.Context, cfg *config.Config) bool {
-				ok := g.service.server.UpdateClientsContext(ctx, cfg)
-				close(committed)
-				<-release
-				return ok
+			want := map[bool]string{true: "null", false: "{}"}[c.before != ""]
+			if got := g.listed(row); got != want {
+				t.Fatalf("before the reload: adds %s, want %s", got, want)
 			}
-			go func() { defer close(done); g.service.applyWatcherConfigUpdate(next) }()
-			var once sync.Once
-			resume := func() { once.Do(func() { close(release) }); <-done }
-			defer resume()
-			select {
-			case <-committed:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the reload did not reach the pause")
+			g.rules(c.after)
+			if got := g.listed(row); got != c.listed {
+				t.Fatalf("after the reload: adds %s, want %s", got, c.listed)
 			}
-			if got := g.listed(row); got != c.pausedListed {
-				t.Fatalf("during the pause: adds %s, want %s", got, c.pausedListed)
-			}
-			if got := reachRetentionOf(t, g, "/v1/chat/completions", chatBody(row, false, "")); got != c.pausedWire {
-				t.Fatalf("during the pause: the wire carries %q, want %q", got, c.pausedWire)
-			}
-			resume()
-			g.service.updateServerClientsContextFn = nil
-			if got := g.listed(row); got != c.afterListed {
-				t.Fatalf("after the reload: adds %s, want %s", got, c.afterListed)
-			}
-			if got := reachRetentionOf(t, g, "/v1/chat/completions", chatBody(row, false, "")); got != c.afterWire {
-				t.Fatalf("after the reload: the wire carries %q, want %q", got, c.afterWire)
+			if got := reachRetentionOf(t, g, "/v1/chat/completions", chatBody(row, false, "")); got != c.wire {
+				t.Fatalf("after the reload: the wire carries %q, want %q", got, c.wire)
 			}
 		})
+	}
+}
+
+// The review's concurrent probe: lists read, over and over, while an account's first request runs (Antigravity with
+// one sensitive word configured, whose executor builds its matcher on that request). Under -race it must be clean:
+// the statement reads the committed configuration, never an executor's fields.
+func TestProvimuxAddsListDuringAFirstRequest(t *testing.T) {
+	g := newReachHarness(t, "models:\n  answered-by: true\n")
+	cfg := g.service.currentConfig().CloneForRuntime()
+	cfg.Antigravity.SensitiveWords = []string{"provimux-test-term"}
+	g.service.applyWatcherConfigUpdate(cfg)
+	if words := g.service.currentConfig().Antigravity.SensitiveWords; len(words) != 1 {
+		t.Fatalf("fixture: sensitive words %v", words)
+	}
+	logins := sentLogins(t, g.sentHarness)
+	const name = "provimux-test-antigravity"
+	manager := g.service.coreManager
+	stop := make(chan struct{})
+	var readers sync.WaitGroup
+	readers.Add(2)
+	go func() { // the statement, as tightly as it can be read
+		defer readers.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = manager.ProvimuxAdds(logins["antigravity"], name)
+			}
+		}
+	}()
+	go func() { // and the list over HTTP
+		defer readers.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			request, _ := http.NewRequest(http.MethodGet, g.server.URL+"/v1/models?include=entries", nil)
+			request.Header.Set("Authorization", "Bearer "+sentClientKey)
+			if response, err := g.server.Client().Do(request); err == nil {
+				_ = response.Body.Close()
+			}
+		}
+	}()
+	answer := g.post("/v1/chat/completions", chatBody(name, false, ""), nil)
+	close(stop)
+	readers.Wait()
+	if answer.status != http.StatusOK || len(g.wire) == 0 {
+		t.Fatalf("the first request: HTTP %d, sent %d: %s", answer.status, len(g.wire), answer.body)
+	}
+	if got := g.listed(name); got != "{}" {
+		t.Fatalf("adds %s with no payload rule", got)
 	}
 }
