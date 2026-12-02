@@ -5,6 +5,38 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.8-pmx.5 (unreleased)
+
+In plain words:
+
+- **"Unknown" only where a payload rule can really change the cache.** Since pmx.4, one payload rule that could
+  touch a cache field made every model's cache lifetime "unknown" (`adds: null`), whatever models the rule was for.
+  On a gateway with the common rule that gives Meta's Muse models a 24-hour retention, every Claude and GPT account
+  said "unknown", so Pi showed no cache countdown, sent no refresh and no summary, and declared no lifetime.
+- **What changes:** such a rule now makes "unknown" only the rows it can apply to: the models its names match (by the
+  name in the list, the upstream model behind an alias, the name in any case or with a thinking suffix) on the
+  accounts whose protocol it allows. With the Muse rule, a Claude login within its plan states the 1-hour cache
+  again, and an Anthropic key, a Codex login and an OpenAI key state that Provimux adds nothing.
+- **What stays unknown:** the rows the rule can reach (the Muse rows in that example; Provimux does not state the
+  rule's own value); every row under a rule with no model restriction or a match-all wildcard; and, under a rule
+  with any model restriction, Antigravity, Copilot and Devin accounts, which choose the model they send themselves,
+  and accounts served by a plugin.
+- **Needs:** nothing new; pi-provimux and pi-cache-keeper read the statement per account row as before.
+
+In detail:
+
+- **`adds` is `null` only where a cache-reaching rule can apply** (`/v1/models?include=entries` and the console's
+  model routes alike). A rule still reaches the cache by its path, exactly as in pmx.4. Whether it applies is
+  decided by the executors' own matching of its model entries, linked, not copied, asked about every name a request
+  for the row's model on its account can present (the name in the list, without the account's prefix, its alias,
+  every upstream model, in any case, with any thinking suffix) under each protocol that account kind's executor
+  passes. The client's format, headers and body conditions are read as matching. Every other row states what the
+  account adds by itself, as before pmx.4. Tested on the wire both ways: a row that states a value sends exactly the
+  cache fields it sends with no rule; a row that states `null` is one the rule really changes, or one listed as
+  undecidable in advance. A configuration reload changes the statement on the next list.
+- **A note on rules with no model entry:** they stay `null` everywhere, as before, although the executors apply
+  such a rule to no request today.
+
 ## v8.1.8-pmx.4 (2026-12-02)
 
 In plain words:
@@ -17,8 +49,8 @@ In plain words:
   rule could override.
 - **On Claude usage credits Provimux adds no 1-hour cache,** as Claude Code does; the hour comes back once the
   account is within its plan again.
-- **Needs:** pi-provimux 105.0.13 or later; pi-cache-keeper 0.12.1 or later. pi-provimux 105.0.12 and earlier get
-  no values from this release.
+- **Needs:** pi-provimux 105.0.13 or later and pi-cache-keeper 0.12.1 or later to read providers.dev's values
+  through the new list. pi-provimux 105.0.12 still works with this release and keeps its own earlier values.
 - **Upgrade:** `brew upgrade provimux`, then `brew services restart provimux`; for Pi,
   `pi update --extension npm:pi-provimux`.
 
