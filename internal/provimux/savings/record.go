@@ -139,6 +139,17 @@ func deref(v *int64) int64 {
 	return nonNegative(*v)
 }
 
+// periodOf is the price period of an answer of entry at the instant at, by the schedule held now. Without the
+// schedule's reader, an entry's price is taken to state no change while a dataset is held, and is unknown while none is.
+func (r *recorder) periodOf(entry string, at time.Time) string {
+	if r.opts.priceChanges == nil {
+		version, _ := r.opts.dataset()
+		return periodOf(nil, version != "", at)
+	}
+	changes, held := r.opts.priceChanges(entry)
+	return periodOf(changes, held, at)
+}
+
 // HandleUsage implements coreusage.Plugin. No I/O: it adds the record to the incoming deltas under
 // inMu, a lock nothing holds across a store call, and returns.
 func (r *recorder) HandleUsage(ctx context.Context, record coreusage.Record) {
@@ -154,15 +165,25 @@ func (r *recorder) HandleUsage(ctx context.Context, record coreusage.Record) {
 		s.entry = entry
 	}
 	pk := pendingKey{k: s.kind, p: s.provider, h: s.host, m: s.model, key: s.key, e: s.entry}
-	if s.entry != "" && r.opts.priceChanges != nil {
-		changes, held := r.opts.priceChanges(s.entry)
-		pk.pp = periodOf(changes, held, s.answered)
+	if s.entry != "" {
+		pk.pp = r.periodOf(s.entry, s.answered)
 	}
 	r.inMu.Lock()
 	d := r.incoming[s.day]
 	if d == nil {
 		d = newDeltaDay()
 		r.incoming[s.day] = d
+	}
+	// The row's price is decided here, once, from the summary held now and at the instant it was answered; a save or a
+	// read only uses it (02-prices.md section 5). Read once per entry and period per round of deltas.
+	if id := (priceID{e: pk.e, pp: pk.pp}); pk.e != "" {
+		if _, decided := d.prices[id]; !decided {
+			var p *price
+			if pk.pp != periodUnknown {
+				p = priceAt(r.opts.priceOf, pk.e, s.answered)
+			}
+			d.prices[id] = p
+		}
 	}
 	d.add(pk, s.n)
 	if s.asked != "" {
