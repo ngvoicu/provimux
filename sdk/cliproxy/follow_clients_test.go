@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	moejson "github.com/MoeForge/moego/json"
 	cfgaccess "github.com/router-for-me/CLIProxyAPI/v8/internal/access/config_access"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	access "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
@@ -42,8 +43,33 @@ func followConfigureKeys(h *sentHarness, keys ...string) {
 	cfgaccess.Register(&cfg)
 	h.service.accessManager.SetProviders(access.RegisteredProviders())
 }
+
+// followAnswered is every answered item of a model list, as JSON: what the caller's own answers named. The rest of
+// contract 2 (expected) is the routing's, the same for every caller.
+func followAnswered(t *testing.T, body []byte) []byte {
+	t.Helper()
+	var list struct {
+		Data []struct {
+			Accounts []struct {
+				Answered []any `json:"answered"`
+			} `json:"accounts"`
+		} `json:"data"`
+	}
+	if err := moejson.Unmarshal(body, &list); err != nil {
+		return body // not a list: compared as it is
+	}
+	var items []any
+	for _, model := range list.Data {
+		for _, row := range model.Accounts {
+			items = append(items, row.Answered...)
+		}
+	}
+	out, _ := moejson.Marshal(items)
+	return out
+}
+
 func TestFollowClientsAndIncludes(t *testing.T) {
-	includes := []string{"/v1/models", "/v1/models?include=accounts", "/v1/models?include=figures", "/v1/models?include=figures,accounts", "/v1/models?include=accounts&include=figures", "/v1/models?client_version=1&include=accounts", "/v1/models/review-public", "/v1beta/models", "/v1beta/models/review-public"}
+	includes := []string{"/v1/models", "/v1/models?include=accounts", "/v1/models?include=entries", "/v1/models?include=accounts,entries", "/v1/models?include=entries&include=accounts", "/v1/models?client_version=1&include=entries", "/v1/models/review-public", "/v1beta/models", "/v1beta/models/review-public"}
 	for _, restricted := range []bool{false, true} {
 		t.Run(fmt.Sprint(restricted), func(t *testing.T) {
 			h := newSentHarness(t, reviewRouter+fmt.Sprintf("models:\n  only-my-names:\n    enabled: %v\n", restricted))
@@ -71,13 +97,13 @@ func TestFollowClientsAndIncludes(t *testing.T) {
 					if (status != old.status || !bytes.Equal(b, old.raw)) && p != "/v1/models/review-public" && p != "/v1beta/models/review-public" {
 						t.Errorf("other key changed %s %s status=%d previous=%d", p, ua, status, old.status)
 					}
-					if bytes.Contains(b, []byte(entry)) {
+					if bytes.Contains(followAnswered(t, b), []byte(entry)) {
 						t.Errorf("other key exposed in %s %s", p, ua)
 					}
 				}
 			}
-			_, mine, _ := followCall(t, h, "GET", "/v1/models?include=accounts", "", sentOtherClientKey, "")
-			if !bytes.Contains(mine, []byte(entry)) {
+			_, mine, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentOtherClientKey, "")
+			if !bytes.Contains(followAnswered(t, mine), []byte(entry)) {
 				t.Fatal("missing own history")
 			}
 			_, mg, _ := followCall(t, h, "GET", "/v8/management/provimux/model-routes", "", namesManagementKey, "")
@@ -85,29 +111,29 @@ func TestFollowClientsAndIncludes(t *testing.T) {
 				t.Fatal("management cannot see B")
 			}
 			followConfigureKeys(h, sentClientKey)
-			status, _, _ := followCall(t, h, "GET", "/v1/models?include=accounts", "", sentOtherClientKey, "")
+			status, _, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentOtherClientKey, "")
 			if status != 401 {
 				t.Fatalf("removed key got %d", status)
 			}
 			followConfigureKeys(h, sentClientKey, sentOtherClientKey, "fixture-fresh")
-			_, again, _ := followCall(t, h, "GET", "/v1/models?include=accounts", "", sentOtherClientKey, "")
-			_, fresh, _ := followCall(t, h, "GET", "/v1/models?include=accounts", "", "fixture-fresh", "")
-			if !bytes.Contains(again, []byte(entry)) || bytes.Contains(fresh, []byte(entry)) {
+			_, again, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentOtherClientKey, "")
+			_, fresh, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", "fixture-fresh", "")
+			if !bytes.Contains(followAnswered(t, again), []byte(entry)) || bytes.Contains(followAnswered(t, fresh), []byte(entry)) {
 				t.Error("key removal/re-add semantics")
 			}
 			followConfigureKeys(h)
-			status, anon, _ := followCall(t, h, "GET", "/v1/models?include=accounts", "", "", "")
-			if status != 200 || bytes.Contains(anon, []byte(entry)) {
+			status, anon, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", "", "")
+			if status != 200 || bytes.Contains(followAnswered(t, anon), []byte(entry)) {
 				t.Fatalf("keyless view before anonymous answer %d", status)
 			}
 			status, _, _ = followCall(t, h, "POST", "/v1/chat/completions", chatBody("review-public", false, ""), "", "")
-			_, anon, _ = followCall(t, h, "GET", "/v1/models?include=accounts", "", "", "second-keyless-caller")
-			if status != 200 || !bytes.Contains(anon, []byte(entry)) {
+			_, anon, _ = followCall(t, h, "GET", "/v1/models?include=entries", "", "", "second-keyless-caller")
+			if status != 200 || !bytes.Contains(followAnswered(t, anon), []byte(entry)) {
 				t.Error("two keyless callers did not share")
 			}
 			followConfigureKeys(h, sentClientKey, sentOtherClientKey)
-			_, a, _ := followCall(t, h, "GET", "/v1/models?include=accounts", "", sentClientKey, "")
-			if bytes.Contains(a, []byte(entry)) {
+			_, a, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentClientKey, "")
+			if bytes.Contains(followAnswered(t, a), []byte(entry)) {
 				t.Error("key A saw anonymous history")
 			}
 		})
@@ -132,15 +158,15 @@ func TestFollowTwoKeysSamePrincipal(t *testing.T) {
 	h := newSentHarness(t, reviewRouter)
 	useAnsweredBook(t, newSentClock())
 	h.service.accessManager.SetProviders([]access.Provider{followTeamAccess{}})
-	_, before, _ := followCall(t, h, "GET", "/v1/models?include=accounts", "", sentClientKey, "")
+	_, before, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentClientKey, "")
 	s, _, headers := followCall(t, h, "POST", "/v1/chat/completions", chatBody("review-public", false, ""), sentOtherClientKey, "")
 	entry := headers.Get(logging.ProvimuxEntryHeader)
-	a, after, _ := followCall(t, h, "GET", "/v1/models?include=accounts", "", sentClientKey, "")
-	if a != 200 || s != 200 || entry != "openrouter/lab/native" || bytes.Contains(before, []byte(entry)) {
+	a, after, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentClientKey, "")
+	if a != 200 || s != 200 || entry != "openrouter/lab/native" || bytes.Contains(followAnswered(t, before), []byte(entry)) {
 		t.Fatal("fixture", a, s, entry)
 	}
-	t.Logf("distinct accepted keys, one access principal: key A sees B's entry=%v", bytes.Contains(after, []byte(entry)))
-	if !bytes.Contains(after, []byte(entry)) {
+	t.Logf("distinct accepted keys, one access principal: key A sees B's entry=%v", bytes.Contains(followAnswered(t, after), []byte(entry)))
+	if !bytes.Contains(followAnswered(t, after), []byte(entry)) {
 		t.Error("two keys of one authenticated subject are no longer one caller")
 	}
 }

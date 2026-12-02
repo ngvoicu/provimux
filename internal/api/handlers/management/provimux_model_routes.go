@@ -223,7 +223,7 @@ func provimuxBuildModelRoutes(manager *coreauth.Manager, only map[string]struct{
 	return out
 }
 
-// provimuxRouteLess orders routes as /v1/models?include=accounts does (priority descending, then
+// provimuxRouteLess orders routes as /v1/models?include=entries does (priority descending, then
 // provider, then kind), then by login label and auth_index so two calls agree.
 func provimuxRouteLess(left, right provimuxRoute) bool {
 	if left.Priority != right.Priority {
