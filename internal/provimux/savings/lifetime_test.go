@@ -28,7 +28,7 @@ func TestACacheWriteIsPricedAtItsReportedLifetime(t *testing.T) {
 	// date-safe: a fixed instant the summary's price is read at; nothing compares it with today.
 	at := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
 	book := priceBook{at: at, priceOf: modellists.PriceOf}
-	_, p, ok := book.resolvePrice(ref)
+	_, p, ok := book.resolvePrice(ref, "")
 	if !ok {
 		t.Fatal("the entry has a price")
 	}
@@ -97,7 +97,7 @@ func TestAFiveMinuteWriteNeedsItsOwnRate(t *testing.T) {
 	t.Cleanup(func() { modellists.SetFiguresHeld(nil) })
 	// date-safe: a fixed instant the summary's price is read at; nothing compares it with today.
 	at := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
-	_, p, ok := (&priceBook{at: at, priceOf: modellists.PriceOf}).resolvePrice(ref)
+	_, p, ok := (&priceBook{at: at, priceOf: modellists.PriceOf}).resolvePrice(ref, "")
 	if !ok || p.Cw1h == nil || *p.Cw1h != 16 || p.Cw5m != nil {
 		t.Fatalf("fixture: the entry publishes a 1-hour write rate of 16 and no 5-minute one: %+v", p)
 	}
