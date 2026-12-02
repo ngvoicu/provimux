@@ -248,20 +248,22 @@ func provimuxModelMayGoUnnamed(kind string, auth *coreauth.Auth, model, upstream
 // sends through the Claude executor. The kinds of request it is not added to are in the contract;
 // TestProvimuxAddsOnTheWire and TestProvimuxAddsFollowTheExecutor send them.
 //
-// adds never states an hour the body will not carry: where a payload rule of the configuration can remove or change a
-// cache_control or its ttl (they run last, on the finished body), it is {} on every account, whatever models the rule
-// is limited to, as the expected entry is null where one can reach the model (provimuxPayloadMayTouchCacheControl).
+// {} says the gateway adds nothing; nil (written as null) says it is unknown. Where a payload rule of the configuration
+// can reach a request's cache fields (they run last, on the finished body, and can write a lifetime the client never
+// asked for or remove the one it did: Claude's cache_control and its ttl, OpenAI's and Codex's prompt_cache_options
+// and prompt_cache_retention, a breakpoint's marker), adds is nil on every account, whatever models or protocol the
+// rule is limited to, as the expected entry is null where one can reach the model (provimuxPayloadMayTouchCacheFields).
 func provimuxAddsOf(auth *coreauth.Auth) map[string]string {
 	if auth == nil {
 		return map[string]string{}
 	}
+	cfg := provimuxExpectedConfig.Load()
+	if provimuxPayloadMayTouchCacheFields(cfg) {
+		return nil
+	}
 	switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
 	case "claude", "kimi":
 	default:
-		return map[string]string{}
-	}
-	cfg := provimuxExpectedConfig.Load()
-	if provimuxPayloadMayTouchCacheControl(cfg) {
 		return map[string]string{}
 	}
 	if provimuxClaudeAdds1hCache(cfg, auth) {
@@ -270,17 +272,17 @@ func provimuxAddsOf(auth *coreauth.Auth) map[string]string {
 	return map[string]string{}
 }
 
-// provimuxPayloadMayTouchCacheControl reports whether a payload rule of cfg (default, default-raw, override,
-// override-raw, filter, or replace by path) has a path that may reach a cache_control of the body or its ttl. A replace
-// rule by role edits message text only and cannot.
-func provimuxPayloadMayTouchCacheControl(cfg *config.Config) bool {
+// provimuxPayloadMayTouchCacheFields reports whether a payload rule of cfg (default, default-raw, override,
+// override-raw, filter, or replace by path) has a path that may reach a cache field of the body
+// (provimuxPathMayReachCacheFields). A replace rule by role edits message text only and cannot.
+func provimuxPayloadMayTouchCacheFields(cfg *config.Config) bool {
 	if cfg == nil {
 		return false
 	}
 	for _, rules := range [][]config.PayloadRule{cfg.Payload.Default, cfg.Payload.DefaultRaw, cfg.Payload.Override, cfg.Payload.OverrideRaw} {
 		for _, rule := range rules {
 			for path := range rule.Params {
-				if provimuxPathMayReachCacheControl(path) {
+				if provimuxPathMayReachCacheFields(path) {
 					return true
 				}
 			}
@@ -288,14 +290,14 @@ func provimuxPayloadMayTouchCacheControl(cfg *config.Config) bool {
 	}
 	for _, rule := range cfg.Payload.Filter {
 		for _, path := range rule.Params {
-			if provimuxPathMayReachCacheControl(path) {
+			if provimuxPathMayReachCacheFields(path) {
 				return true
 			}
 		}
 	}
 	for _, rule := range cfg.Payload.Replace {
 		for _, path := range rule.Target.Paths {
-			if provimuxPathMayReachCacheControl(path) {
+			if provimuxPathMayReachCacheFields(path) {
 				return true
 			}
 		}
@@ -303,23 +305,28 @@ func provimuxPayloadMayTouchCacheControl(cfg *config.Config) bool {
 	return false
 }
 
-// provimuxCacheControlContainers are the keys whose value can hold a cache breakpoint.
-var provimuxCacheControlContainers = map[string]bool{"system": true, "messages": true, "tools": true, "content": true}
+// provimuxCacheControlContainers are the keys whose value can hold a cache breakpoint: Claude's system, messages and
+// tools, the Responses format's input, and a content of any of them.
+var provimuxCacheControlContainers = map[string]bool{"system": true, "messages": true, "tools": true, "input": true, "content": true}
 
-// provimuxPathMayReachCacheControl reports whether a payload rule's path may select a cache_control, its ttl, or
-// something that holds one. The executor hands a rule's path to ojson as written (helps/payload_helpers.go:
-// buildPayloadPath), and ojson's own path parser is not exported, so this reads the path conservatively ("can"):
-//   - after any leading colons (ojson's key escape, ":system.1.cache_control.ttl"), a path that mentions cache_control
-//     or ttl anywhere, or holds a wildcard (* or ?), can;
+// provimuxPathMayReachCacheFields reports whether a payload rule's path may select a cache field of the body or
+// something that holds one: Claude's cache_control and its ttl; OpenAI's and Codex's prompt_cache_options (ttl, mode),
+// prompt_cache_retention and a prompt_cache_breakpoint marker. The executor hands a rule's path to ojson as written
+// (helps/payload_helpers.go: buildPayloadPath), and ojson's own path parser is not exported, so this reads the path
+// conservatively ("can"):
+//   - after any leading colons (ojson's key escape, ":system.1.cache_control.ttl"), a path that mentions cache_control,
+//     prompt_cache or ttl anywhere, or holds a wildcard (* or ?), can;
 //   - so can a path that is empty, starts at the root or a modifier (".", "@"), or holds a query, an escape, a quote, a
 //     pipe or another colon (#, (, \, ", |, :, ...);
-//   - otherwise a path whose first step is system, messages or tools (in any case) can when it ends at one of them as
-//     a whole, at an element of an array (a number, -1) or at a content; one that ends at another plain key beside the
-//     breakpoints (messages.0.content.0.text, tools.0.description) cannot, nor can one outside them (max_tokens).
-func provimuxPathMayReachCacheControl(rulePath string) bool {
+//   - otherwise a path whose first step is system, messages, tools or input (in any case) can when it ends at one of
+//     them as a whole, at an element of an array (a number, -1) or at a content; one that ends at another plain key
+//     beside the breakpoints (messages.0.content.0.text, tools.0.description) cannot, nor can one outside them
+//     (max_tokens, reasoning.effort).
+func provimuxPathMayReachCacheFields(rulePath string) bool {
 	p := strings.TrimLeft(strings.TrimSpace(rulePath), ":")
 	lower := strings.ToLower(p)
-	if p == "" || strings.Contains(lower, "cache_control") || strings.Contains(lower, "ttl") || strings.ContainsAny(p, "*?") {
+	if p == "" || strings.Contains(lower, "cache_control") || strings.Contains(lower, "prompt_cache") || strings.Contains(lower, "ttl") ||
+		strings.ContainsAny(p, "*?") {
 		return true
 	}
 	if strings.HasPrefix(p, ".") || strings.HasPrefix(p, "@") || strings.ContainsAny(p, "\\|#@()!=<>\"'`:, ") {
@@ -327,7 +334,7 @@ func provimuxPathMayReachCacheControl(rulePath string) bool {
 	}
 	steps := strings.Split(lower, ".")
 	switch steps[0] {
-	case "system", "messages", "tools":
+	case "system", "messages", "tools", "input":
 	default:
 		return false
 	}
