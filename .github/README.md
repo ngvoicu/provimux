@@ -1384,6 +1384,21 @@ responsible for following them.
 <a id="live-model-lists-for-each-login"></a><a id="devin-real-output-limits-and-a-quota-pause-per-model"></a>
 Reference: [Logins](https://github.com/ngvoicu/provimux/blob/main/.github/provimux/logins.md).
 
+## Known issues
+
+**A changed thinking level on a continued Codex WebSocket conversation.** On a Codex login with `websockets: true`
+that also has a Sign in with ChatGPT credential (`use_siwc: true`, both in the login's file), Provimux sends every
+client's requests but Codex's own to OpenAI's API endpoint, which takes no change of thinking level in the middle of
+a conversation. When such a conversation is continued over the upstream WebSocket, a turn that doesn't restate the
+level can go out at the conversation's first level after you changed it. The same can happen on a Codex login with
+`websockets: true` and no Sign in with ChatGPT, for a model whose record says it takes no such change. It comes from
+CLIProxyAPI, which Provimux is built on, and a fix is being worked on.
+
+Today's workaround: set `websockets: false` in that login's file. The level is then right on every turn. The cost:
+Codex's own client loses the upstream WebSocket on that login too, and the gateway sends the whole conversation
+upstream on every turn. Pi with [pi-provimux](https://github.com/ngvoicu/pi-provimux) is not affected from a coming
+pi-provimux release, which states the level on every turn.
+
 ## Requests to providers
 
 The requests Provimux sends to providers are the same as CLIProxyAPI's, except where a feature above says otherwise:
