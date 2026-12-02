@@ -704,10 +704,15 @@ curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
   latest answer for that login's token says it draws on usage credits, as Claude Code (a route whose configuration
   sets its own credential header does not follow that state and keeps the hour); and on every account without the
   fingerprint). No price, lifetime or limit is passed.
-- **`adds` is `null`, unknown, where a payload rule of your configuration can reach a request's cache fields**
-  (Claude's `cache_control` or its ttl, OpenAI's and Codex's `prompt_cache_options` or `prompt_cache_retention`), on
-  every account: such a rule can send a lifetime the client never asked for. A tool takes `null` as unknown and
-  refuses a paid action on it.
+- **`adds` is `null`, unknown, on the accounts a payload rule of your configuration can reach a request's cache
+  fields on** (Claude's `cache_control` or its ttl, OpenAI's and Codex's `prompt_cache_options` or
+  `prompt_cache_retention`): such a rule can send a lifetime the client never asked for. Which accounts it reaches is
+  judged by the protocol the rule names, never by model name, and the statement is the same on every model of the
+  account. A Claude, Codex, OpenAI-compatible or Meta account states its own value when every such rule names, on each
+  of its model entries, a protocol that kind never uses. Under such a rule every other kind stays `null`, and so does
+  every account when an entry of the rule names no protocol or the rule has no model entry: to narrow a rule, give it
+  a protocol. A statement is as fresh as the list it was read from: after a configuration change, read the list
+  again. A tool takes `null` as unknown and refuses a paid action on it.
 - **The hour `adds` states is what Provimux adds to the cache breakpoints that carry no ttl.** A ttl the client wrote
   itself is not always sent as written: with the default cloaking, a client's own `5m` on its first tool left both
   lists saying `1h` and the request with no hour at all (design 5.2, known limitation).
