@@ -101,7 +101,7 @@ func (r listedAnswered) items() []string {
 	return out
 }
 
-// listsRow reads the row of marker under model in /v1/models?include=accounts (with clientKey) and in model-routes.
+// listsRow reads the row of marker under model in /v1/models?include=entries (with clientKey) and in model-routes.
 func (h *sentHarness) listsRow(clientKey, model, marker string) (client, management *listedAnswered, raw string) {
 	h.t.Helper()
 	get := func(path, key string) []byte {
@@ -124,7 +124,7 @@ func (h *sentHarness) listsRow(clientKey, model, marker string) (client, managem
 			Accounts []listedAnswered `json:"accounts"`
 		} `json:"data"`
 	}
-	body := get("/v1/models?include=accounts", clientKey)
+	body := get("/v1/models?include=entries", clientKey)
 	if err := json.Unmarshal(body, &models); err != nil {
 		h.t.Fatal(err)
 	}

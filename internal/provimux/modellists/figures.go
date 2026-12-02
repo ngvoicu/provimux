@@ -2,8 +2,8 @@ package modellists
 
 // The entries Provimux holds from providers.dev (prices-and-cache.md 4 and 6.2): every summary of the providers
 // the request-to-provider map can name, each kept exactly as providers.dev gave it. Provimux's own readers
-// (summaries.go: the lists' limits, Savings) read those summaries as they are; contract 1 of the figures is a
-// frozen view worked out from them (figures_contract1.go).
+// (summaries.go: the lists' limits, Savings) read those summaries as they are. Nothing worked out from them is
+// passed to a client: contract 2 names entries, and a tool reads them from providers.dev.
 //
 // One request, the same for every user: GET /api/v1/entries?provider=<the fixed set>&limit=200&offset=<0,
 // 200, ...>, page after page until next_offset is null (at most 10), each page with If-None-Match when its
@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/MoeForge/moego/json"
@@ -34,17 +35,13 @@ import (
 const (
 	// FiguresFileName is the disk copy of the last accepted figures, beside published.json.
 	FiguresFileName = "figures.json"
-	// FiguresSchema is the version of the disk copy. 2: the summaries as received (1 held contract 1's
-	// records). A change raises it, so an older file is ignored and replaced by the next fetch.
+	// FiguresSchema is the version of the disk copy. 2: the summaries as received (1, pmx.3's, is ignored like any
+	// other). A change raises it, so an older file is ignored and replaced by the next fetch.
 	FiguresSchema = 2
 	// FiguresPageLimit is the page size Provimux asks for: providers.dev's largest (API 1.6).
 	FiguresPageLimit = 200
 	// FiguresMaxPages bounds the pages of one fetch.
 	FiguresMaxPages = 10
-	// FiguresContract is the contract number of the kept record (prices-and-cache.md 5).
-	FiguresContract = 1
-	// FiguresSource is where the figures come from.
-	FiguresSource = "https://providers.dev"
 	// maxFiguresPageBytes bounds one page, as the listings are bounded.
 	maxFiguresPageBytes = 8 << 20
 	// maxFiguresFileBytes bounds the disk copy: every page's summaries together.
@@ -72,9 +69,6 @@ var (
 // changes it.
 const EntriesURL = "https://providers.dev/api/v1/entries"
 
-// entryPageBase is the site's page of an entry; a record's url is built on it whatever base was asked.
-const entryPageBase = "https://providers.dev/entries/"
-
 // FigureProviders returns the fixed set the entries request asks for, sorted: every provider the map of
 // prices-and-cache.md 6.1 can name (EntryProviders). It is the same for every user, whatever accounts he holds,
 // so the request tells the server nothing about him.
@@ -89,15 +83,6 @@ func FiguresRequestURL(base string, offset int) string {
 	query.Set("limit", fmt.Sprint(FiguresPageLimit))
 	query.Set("offset", fmt.Sprint(offset))
 	return base + "?" + query.Encode()
-}
-
-// EntryPageURL is the entry's page on providers.dev: each segment of the reference escaped on its own.
-func EntryPageURL(provider, model string) string {
-	segments := strings.Split(EntryRef(provider, model), "/")
-	for i, segment := range segments {
-		segments[i] = url.PathEscape(segment)
-	}
-	return entryPageBase + strings.Join(segments, "/") + "/"
 }
 
 // ---- the document, its pages and the fetch
@@ -124,20 +109,6 @@ type FiguresDocument struct {
 	// Summaries holds each entry summary exactly as providers.dev gave it, by ref.
 	Summaries map[string]json.RawMessage `json:"summaries"`
 	Unread    int                        `json:"unread"` // entries of the pages Provimux left out
-	// Entries is contract 1's record of each summary it can read (figures_contract1.go), worked out once when
-	// the document is made or read from disk; never written.
-	Entries map[string]Figures `json:"-"`
-}
-
-// withContract1 fills Entries from Summaries: contract 1's record of each summary it can read.
-func (d *FiguresDocument) withContract1() *FiguresDocument {
-	d.Entries = make(map[string]Figures, len(d.Summaries))
-	for ref, raw := range d.Summaries {
-		if entry, err := ReadEntrySummary(raw); err == nil && EntryRef(entry.Provider, entry.Model) == ref {
-			d.Entries[ref] = entry
-		}
-	}
-	return d
 }
 
 // Summary is the held summary of ref, as providers.dev gave it; nil when none is held.
@@ -275,7 +246,7 @@ func FetchFigures(ctx context.Context, client *http.Client, base string, held *F
 	if allNotModified && held != nil {
 		return FiguresResult{NotModified: true}, nil
 	}
-	return FiguresResult{Document: doc.withContract1()}, nil
+	return FiguresResult{Document: doc}, nil
 }
 
 // figuresRedirect follows a redirect only to the same host and port over https; any other answers as the
@@ -426,65 +397,14 @@ func (s *Store) ReadFigures(now time.Time) (*FiguresDocument, error) {
 	if err == nil {
 		err = json.Unmarshal(data, &doc)
 	}
-	if err == nil && doc.Schema == figuresSchemaContract1 {
-		// pmx.3's copy: contract 1's records, no summaries. Held as they are, so an upgrade without network keeps
-		// the figures it had; the next accepted fetch replaces them with the summaries.
-		var records struct {
-			Entries map[string]Figures `json:"entries"`
-		}
-		if err = json.Unmarshal(data, &records); err == nil {
-			doc.Entries, doc.Summaries = records.Entries, map[string]json.RawMessage{}
-			err = doc.checkContract1(now)
-		}
-		if err == nil {
-			return &doc, nil
-		}
-	} else if err == nil {
+	if err == nil {
 		err = doc.check(now)
 	}
 	if err != nil {
 		s.warnOnce("bad:"+FiguresFileName, "model lists cache: ignoring %s (%v); the next accepted document replaces it", FiguresFileName, err)
 		return nil, err
 	}
-	return doc.withContract1(), nil
-}
-
-// figuresSchemaContract1 is the disk schema of pmx.3 and before: contract 1's records under "entries".
-const figuresSchemaContract1 = 1
-
-// checkContract1 is pmx.3's check of its disk copy: dates, pages, and every record under its own ref, of a provider
-// the request asks for.
-func (d *FiguresDocument) checkContract1(now time.Time) error {
-	switch {
-	case strings.TrimSpace(d.DatasetVersion) == "":
-		return errors.New("no dataset version")
-	case d.GeneratedAt.IsZero() || d.FetchedAt.IsZero():
-		return errors.New("no dates")
-	case d.GeneratedAt.After(now.Add(FiguresMaxAhead)):
-		return ErrAhead
-	case len(d.Pages) == 0 || len(d.Pages) > FiguresMaxPages:
-		return errors.New("no pages")
-	case len(d.Entries) == 0:
-		return errors.New("no entries")
-	}
-	refs := 0
-	for _, page := range d.Pages {
-		for _, ref := range page.Refs {
-			if _, ok := d.Entries[ref]; !ok {
-				return fmt.Errorf("page %d names %q, which is not held", page.Offset, ref)
-			}
-		}
-		refs += len(page.Refs)
-	}
-	if refs != len(d.Entries) {
-		return errors.New("entries outside the pages")
-	}
-	for ref, entry := range d.Entries {
-		if ref != EntryRef(entry.Provider, entry.Model) || !isFigureProvider(entry.Provider) || entry.Model == "" {
-			return fmt.Errorf("entry %q is not valid", ref)
-		}
-	}
-	return nil
+	return &doc, nil
 }
 
 // removeFiguresLeftovers removes the temporary files of an interrupted write of figures.json.
@@ -548,14 +468,31 @@ func (s *Store) WriteFigures(doc *FiguresDocument) error {
 	return nil
 }
 
-// ---- small helpers
+// ---- the held document
 
-// isEntryRef reports whether value is of the contract's EntryRef form: "<provider>/<model>", a provider
-// without a slash and a model of at least one character.
-func isEntryRef(value string) bool {
-	slash := strings.IndexByte(value, '/')
-	return slash > 0 && slash < len(value)-1 && !strings.ContainsAny(value, "\n\r")
+// The held document, for the readers that are not sdk/cliproxy's (the lists' values, Savings). sdk/cliproxy holds
+// the figures and registers this reader at init. A binary without sdk/cliproxy holds nothing.
+var figuresHeld atomic.Pointer[func() *FiguresDocument]
+
+// SetFiguresHeld registers the reader of the held document; nil removes it.
+func SetFiguresHeld(read func() *FiguresDocument) {
+	if read == nil {
+		figuresHeld.Store(nil)
+		return
+	}
+	figuresHeld.Store(&read)
 }
+
+// HeldFigures is the held document, nil when none is held or no reader is registered.
+func HeldFigures() *FiguresDocument {
+	read := figuresHeld.Load()
+	if read == nil || *read == nil {
+		return nil
+	}
+	return (*read)()
+}
+
+// ---- small helpers
 
 func validPrice(value float64) bool {
 	return value >= 0 && !math.IsInf(value, 0) && !math.IsNaN(value)
@@ -566,21 +503,6 @@ func trimmed(value *string) string {
 		return ""
 	}
 	return strings.TrimSpace(*value)
-}
-
-// oneOf returns the value when it is one of allowed, else fallback.
-func oneOf(value *string, fallback string, allowed ...string) string {
-	if v := trimmed(value); slices.Contains(allowed, v) {
-		return v
-	}
-	return fallback
-}
-
-func day(value *string) *string {
-	if value == nil || !isDay(*value) {
-		return nil
-	}
-	return copyString(value)
 }
 
 func copyString(value *string) *string {
@@ -598,13 +520,3 @@ func copyFloat(value *float64) *float64 {
 	v := *value
 	return &v
 }
-
-func copyNonNegative(value *int) *int {
-	if value == nil || *value < 0 {
-		return nil
-	}
-	v := *value
-	return &v
-}
-
-func intPtr(v int) *int { return &v }
