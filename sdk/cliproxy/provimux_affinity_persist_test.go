@@ -44,6 +44,7 @@ func pmxService(t *testing.T, dir, kvPath string, persist *bool, auths ...*corea
 	cfg.KVStore.Path = kvPath
 	cfg.Routing.SessionAffinity = true
 	cfg.Routing.SessionAffinityPersist = persist
+	cfg.APIKeys = []string{pmxClientKey}
 	manager := coreauth.NewManager(nil, newRoutingSelector(normalizedRoutingRuntimeState(cfg)), nil)
 	for _, auth := range auths {
 		if _, err := manager.Register(context.Background(), auth); err != nil {
@@ -80,7 +81,16 @@ func pmxEnd(s *Service) {
 }
 
 func pmxSessionOpts(session string) cliproxyexecutor.Options {
-	return cliproxyexecutor.Options{Headers: http.Header{"X-Session-Id": []string{session}}, Metadata: map[string]any{cliproxyexecutor.CallerScopeMetadataKey: "scope"}}
+	return pmxSessionOptsOf(pmxClientKey, session)
+}
+
+// pmxClientKey is the client key the test gateway is configured with. Since 8.1.10 upstream keeps a
+// binding per caller scope (the client key's), and a restore puts a binding back only for a client
+// key configured then.
+const pmxClientKey = "provimux-test-client-key"
+
+func pmxSessionOptsOf(clientKey, session string) cliproxyexecutor.Options {
+	return cliproxyexecutor.Options{Headers: http.Header{"X-Session-Id": []string{session}}, Metadata: map[string]any{cliproxyexecutor.CallerScopeMetadataKey: cliproxysession.CallerScope(clientKey)}}
 }
 
 func pmxBind(t *testing.T, s *Service, session string, auths ...*coreauth.Auth) string {
@@ -94,7 +104,8 @@ func pmxBind(t *testing.T, s *Service, session string, auths ...*coreauth.Auth) 
 
 func pmxBound(s *Service, session string) (string, string) {
 	affinity, _ := s.coreManager.Selector().(*coreauth.SessionAffinitySelector)
-	return affinity.LookupAffinity("mixed", "provimux-test-model", session)
+	// The requests carry pmxClientKey's caller scope, and since 8.1.10 upstream keeps the binding under it.
+	return affinity.ProvimuxLookupAffinityInScope("mixed", "provimux-test-model", session, cliproxysession.CallerScope(pmxClientKey))
 }
 
 // pmxWrite writes a snapshot now, as a periodic write does.
@@ -1158,4 +1169,44 @@ func TestProvimuxAffinitySnapshotCost(t *testing.T) {
 	info, _ := os.Stat(snapshot)
 	t.Logf("10,000 sessions (%d captured): copy %s; whole snapshot (copy, encrypt, write, sync, rename) %s; file %d bytes",
 		len(state.Sessions), copied, total, info.Size())
+}
+
+// Since 8.1.10 a binding belongs to the client key it was made for. The file names the key's scope
+// only by a token under its own key; a restart puts a binding back only for a client key configured
+// then, and counts the others.
+func TestProvimuxAffinityClientKeys(t *testing.T) {
+	dir := t.TempDir()
+	a, b := pmxClaude("provimux-test-a.json", "acc-a"), pmxClaude("provimux-test-b.json", "acc-b")
+	const other = "provimux-test-client-key-other"
+	first := pmxService(t, dir, "", pmxOn, a, b)
+	first.cfg.APIKeys = []string{pmxClientKey, other}
+	pmxStart(t, first)
+	kept := pmxBind(t, first, "provimux-test-kept", a, b)
+	if _, err := first.coreManager.Selector().Pick(context.Background(), "mixed", "provimux-test-model", pmxSessionOptsOf(other, "provimux-test-gone"), []*coreauth.Auth{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	first.provimuxAffinityStop()
+	snapshot, key := pmxPaths(t, first)
+	data, _ := os.ReadFile(snapshot)
+	plain, err := provimuxAffinityUnseal(pmxSecret(t, key), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, clientKey := range []string{pmxClientKey, other} {
+		if bytes.Contains(plain, []byte(cliproxysession.CallerScope(clientKey))) || bytes.Contains(plain, []byte(clientKey)) {
+			t.Fatalf("the plaintext holds the scope or the key of %q", clientKey)
+		}
+	}
+	second := pmxService(t, dir, "", pmxOn, a, b) // only pmxClientKey is configured now
+	status := pmxStart(t, second)
+	if status.RestoredAtStart == nil || status.RestoredAtStart.Sessions != 1 || status.RestoredAtStart.UnknownScopes != 1 {
+		t.Fatalf("restored %+v, want one binding back and one of a key no longer here", status.RestoredAtStart)
+	}
+	if id, state := pmxBound(second, "provimux-test-kept"); state != "bound" || id != kept {
+		t.Fatalf("the configured key's binding: %s (%s), want %s", id, state, kept)
+	}
+	affinity, _ := second.coreManager.Selector().(*coreauth.SessionAffinitySelector)
+	if _, state := affinity.ProvimuxLookupAffinityInScope("mixed", "provimux-test-model", "provimux-test-gone", cliproxysession.CallerScope(other)); state != "unbound" {
+		t.Fatalf("the removed key's binding came back (%s)", state)
+	}
 }

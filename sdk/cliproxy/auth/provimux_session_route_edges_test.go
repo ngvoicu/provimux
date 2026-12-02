@@ -76,8 +76,12 @@ func TestProvimuxSessionRouteDelimiterOwnership(t *testing.T) {
 			t.Fatalf("%s released: %s", c.who, mustJSON(t, released))
 		}
 	}
-	if _, ok := f.binding("mixed::affinity:x::sr::m"); !ok {
-		t.Fatal("the shared upstream binding is gone")
+	// Since 8.1.10 upstream keeps a binding per caller scope, so the two keys' pairs are two bindings of the same
+	// string; within one key the two pairs would still be one. Neither is released.
+	for _, scope := range []string{scopeA, scopeB} {
+		if _, ok := f.binding(sessionAffinityCacheKey("mixed", "affinity:x", "sr::m", scope)); !ok {
+			t.Fatal("an upstream binding of the shared string is gone")
+		}
 	}
 	if entries := f.book.Entries(); len(entries) != 0 {
 		t.Fatalf("the book noted an ambiguous pair: %+v", entries)
