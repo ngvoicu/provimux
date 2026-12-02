@@ -243,7 +243,7 @@ All in new `provimux_*_test.go` files or in the new package, so no upstream test
 |---|---|
 | failed flush before a switch loses nothing (second review, finding 1) | A's write and the reload's flush fail, the path moves to B: A is byte-identical, B has its own rows plus the waiting delta, 5 recorded = 5 stored, memory empty |
 | a query and a save do not interleave (second review, finding 5) | a round paused right after Bolt committed: a query waits and then counts the request once; a query paused at its read: the round waits; both orders give 1 |
-| `recorded` only from disk (second review, finding 6) | after a failed write the row is `current`, floating, and moves with the list; once written, `recorded` at the price of the write; a query during a write in flight waits and then says `recorded` |
+| a row keeps the price of its first answer (second review, finding 6, under pmx.4's rule) | after a failed write and a later list, the row is `recorded` at the price decided when it was answered, and the amount does not move; once written, the same price |
 | a full store does not fold in the next (second review, finding 8) | A at 2000 rows, switch to an empty B: B's first request is a regular row, priced; back on A a repeat merges and a new combination folds |
 | failed write kept, then written | three rounds of a failing write: one log line, the deltas wait, `persistent` false; a failing read keeps them too; the next good round writes all, memory empty, `persistent` true; a new streak logs again |
 | a stuck store does not delay `HandleUsage` | a round blocked in `KVSet` holds `mu` and a query waits behind it: 10,000 records return while the store is still blocked, none slower than 50 ms (measured: about 24 ms for all, slowest about 30 µs); the waiting query and the next round count each once |
@@ -253,7 +253,7 @@ All in new `provimux_*_test.go` files or in the new package, so no upstream test
 | `first_day` before the day (third review, finding 14) | a late record for yesterday while `meta` cannot be written: yesterday is not written and waits; once `meta` can be written, `first_day` moves and the day is written; a fresh recorder gives the same count for `all` and `7d` |
 | folded keys leave no ids (third review, finding 15) | 2,000 regular keys, then 50 that fold: the day keeps exactly 2,000 ids, each with its row |
 | `persistent` follows only the days (fourth review, note 7a) | one failed idle read of the list copy, then healthy rounds and a flush: `persistent` true with no day write; a newer list's write rejected, then saved by the next idle round: `persistent` true throughout, the day byte-identical; each list streak logs once, never as a day failure; a rejected day write still makes it false, the next good one true |
-| store off, then on | off: no write, `persistent` false, floating, the process's ids; on: the answer adds the deltas to the file with the file's ids; the round writes them and forgets them |
+| store off, then on | off: no write, `persistent` false, valued at the prices decided when recorded, the process's ids; on: the answer adds the deltas to the file with the file's ids; the round writes them |
 
 ### `internal/provimux/savings/query_test.go`
 
@@ -264,12 +264,12 @@ All in new `provimux_*_test.go` files or in the new package, so no upstream test
 | every 400 | each case listed in `openapi.yaml`, with a message naming the parameter, and no store call before it |
 | **the examples** | the three values of `examples/days.json` in a store, today 2026-11-20, zone Europe/Bucharest, the request of `03` section 4: the answer equals `examples/savings-month.json` except `observed_at`, `recording.saved_at` and `prices`. An empty store and `period=today`: `examples/savings-empty.json`, with the same exceptions |
 | sums agree | for each single dimension, the rows of its breakdown add up to `totals` in every counter and amount; `priced_requests + unpriced_requests = requests` in every row |
-| deltas are included | a record not yet written is in the answer, and the answer equals the one after a round (a new row is floating until written) |
+| deltas are included | a record not yet written is in the answer, priced as decided when it was recorded, and the answer equals the one after a round |
 | order | the same on repeated calls; time first, then requests, then the dimension values |
 | truncation | 2,001 combinations: 2,000 rows, `truncated`, the ones with the most requests |
 | filters | each alone and two together; `host=` and `key=` select rows without one; an absent parameter does not filter; filters narrow `models`, `reported_cost_hosts` and `folded_days` |
-| the model list | most tokens first; `basis` `recorded`, `current` and `mixed`; `price` null for an unpriced model and for `~other`; 501 pairs set `models_truncated` |
-| floating | a day recorded without prices is valued once a list exists, counted in `floating_requests`, and the query wrote nothing |
+| the model list | most tokens first; `basis` `recorded` (a row answered with no summary held stays unpriced though a later list prices it); `price` null for an unpriced model and for `~other`; 501 pairs set `models_truncated` |
+| a later list prices no recorded row | a day recorded without prices stays unpriced (`prices_not_held`) once a list exists, `floating_requests` 0, and the query wrote nothing |
 | no prices | every amount 0, `unpriced_requests` = `requests`, `fetched_at` null |
 | a key's tail | from the latest day that has the id |
 | reads do not write | the store's file is byte-identical before and after 100 queries |
