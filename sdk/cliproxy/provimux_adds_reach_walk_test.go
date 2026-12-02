@@ -34,12 +34,15 @@ import (
 //   - no expression has the type of another executor (a constructor's result, a field, a conversion, a delegation),
 //     and the kind's types hold none.
 //
-// What it does not follow: a function value whose value comes from outside what it reads (a field set by a
-// constructor or a test, a callback in the request's options, a library's handler). A variable of the function
-// assigned there only literals or the package's functions is placed and followed; every other call of a function
-// value must be on walkReviewedValues, each read, or the walk fails. Other packages' code is not walked: no package
-// the executors depend on applies payload rules but the helpers (the test checks it), so the helpers' entry points
-// are all there is to find.
+// It fails closed on function values. A call of a function value is followed only on positive evidence of where the
+// value comes from: a variable declared in the same function by an assignment, every binding of it there a plain
+// assignment of a function literal (read where it stands) or of a function or method of the package (followed). Any
+// other call of a function value is unresolved, whatever it is (a range variable, a map or slice element, a struct
+// field, a call's result, a parameter, a channel receive, a package variable, an interface method value), and an
+// unresolved call fails the walk unless its site is on walkReviewedValues, each read. Other packages' code is not
+// walked: no package the executors depend on applies payload rules but the helpers (the test checks it), so the
+// helpers' entry points are all there is to find. TestProvimuxDriftWalkCatchesEachPattern runs the same walk over
+// testdata/walkcases, one function per pattern, and expects a failure at each.
 
 const (
 	walkExecutorPkg = "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
@@ -55,18 +58,21 @@ type walkListed struct {
 	Imports                 []string
 }
 
-// walkSource is the executors' package and the helpers, type-checked from their source.
+// walkSource is a package and the helpers, type-checked from their source.
 type walkSource struct {
-	fset  *token.FileSet
-	info  *gotypes.Info
-	pkgs  map[string]*gotypes.Package
-	files map[string][]*ast.File
-	deps  map[string]walkListed
+	target string // the walked package's import path
+	fset   *token.FileSet
+	info   *gotypes.Info
+	pkgs   map[string]*gotypes.Package
+	files  map[string][]*ast.File
+	deps   map[string]walkListed
 }
 
-func walkTypeCheck(t *testing.T) *walkSource {
+// walkTypeCheck lists the package named by listArg (an import path, or a directory from the module's root) and its
+// dependencies with their compiled export data, and type-checks the helpers and that package from their source.
+func walkTypeCheck(t *testing.T, listArg string) *walkSource {
 	t.Helper()
-	cmd := exec.Command("go", "list", "-export", "-deps", "-json=ImportPath,Dir,Export,GoFiles,Imports", walkExecutorPkg)
+	cmd := exec.Command("go", "list", "-export", "-deps", "-json=ImportPath,Dir,Export,GoFiles,Imports", listArg)
 	cmd.Dir = filepath.Join("..", "..")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -85,6 +91,7 @@ func walkTypeCheck(t *testing.T) *walkSource {
 			t.Fatal(errDecode)
 		}
 		src.deps[p.ImportPath] = p
+		src.target = p.ImportPath // go list gives the package named last, after its dependencies
 	}
 	imp := importer.ForCompiler(src.fset, "gc", func(path string) (io.ReadCloser, error) {
 		p, ok := src.deps[path]
@@ -93,7 +100,7 @@ func walkTypeCheck(t *testing.T) *walkSource {
 		}
 		return os.Open(p.Export)
 	})
-	for _, path := range []string{walkHelpsPkg, walkExecutorPkg} {
+	for _, path := range []string{walkHelpsPkg, src.target} {
 		p, ok := src.deps[path]
 		if !ok {
 			t.Fatalf("go list gave no %s", path)
@@ -197,50 +204,49 @@ func walkFamily(t *testing.T, src *walkSource) map[string]int {
 	return family
 }
 
-// The walk, for every listed kind; then the reviewer's two mutations are run against it in the container (the
-// result says so): a helper method on the Meta executor's path that applies the rules with "gemini", and one that
-// delegates to the Claude executor. Each must fail it.
-func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T) {
-	src := walkTypeCheck(t)
-	execPkg := src.pkgs[walkExecutorPkg]
+// walkFinding is one thing the walk found wrong: the kind, where, in what function, and what.
+type walkFinding struct{ kind, at, where, what string }
 
-	// No package the executors depend on applies payload rules but the helpers: none of them imports the helpers.
-	for path, p := range src.deps {
-		if path != walkExecutorPkg && path != walkHelpsPkg && slices.Contains(p.Imports, walkHelpsPkg) {
-			t.Errorf("%s, a dependency of the executors, imports the payload helpers: the walk does not read it", path)
-		}
-	}
+func (f walkFinding) String() string {
+	return fmt.Sprintf("%s: %s (%s) %s", f.kind, f.at, f.where, f.what)
+}
 
+// walkReport is what the walk found for each kind.
+type walkReport struct {
+	findings []walkFinding
+	passed   map[string]map[string]bool // kind -> the protocols its code passes
+	calls    map[string]int             // kind -> calls that apply payload rules
+	reached  map[string]int             // kind -> functions and methods reached
+	reviewed map[string]int             // kind -> unresolved calls of function values on the reviewed list
+}
+
+// walkRun walks src's package from the methods of each kind's types (kinds: kind -> type names) and reports every
+// call that applies payload rules with a protocol outside protocols[kind] or one the source does not tell, every
+// expression of another executor's type, every type of the kind that holds one, and every unresolved call of a
+// function value not on reviewed.
+func walkRun(t *testing.T, src *walkSource, kinds, protocols map[string][]string, reviewed map[string]string) walkReport {
+	t.Helper()
+	pkg := src.pkgs[src.target]
 	family := walkFamily(t, src)
-	for key, index := range family {
-		if index < 0 {
-			t.Errorf("helps.%s applies payload rules and takes no parameter named protocol", key)
-		}
-	}
-	if len(family) < 5 {
-		t.Fatalf("fixture: the helpers' entry points %v", family)
-	}
+	decls := walkDecls(src.info, src.files[src.target])
+	report := walkReport{passed: map[string]map[string]bool{}, calls: map[string]int{}, reached: map[string]int{}, reviewed: map[string]int{}}
 
-	decls := walkDecls(src.info, src.files[walkExecutorPkg])
-	iface := src.pkgs[walkExecutorPkg].Imports()
+	// The package's executor types: every named type named as one, or that is a provider executor.
 	var providerExecutor *gotypes.Interface
-	for _, imported := range iface {
+	for _, imported := range pkg.Imports() {
 		if imported.Path() == walkAuthPkg {
 			providerExecutor, _ = imported.Scope().Lookup("ProviderExecutor").Type().Underlying().(*gotypes.Interface)
 		}
 	}
-	if providerExecutor == nil {
-		t.Fatal("fixture: no ProviderExecutor interface")
-	}
-	// The package's executor types: every named type that is a provider executor, or is named as one.
 	executors := map[*gotypes.TypeName]bool{}
-	scope := execPkg.Scope()
+	scope := pkg.Scope()
 	for _, name := range scope.Names() {
 		typeName, ok := scope.Lookup(name).(*gotypes.TypeName)
 		if !ok {
 			continue
 		}
-		if strings.HasSuffix(name, "Executor") || gotypes.Implements(gotypes.NewPointer(typeName.Type()), providerExecutor) || gotypes.Implements(typeName.Type(), providerExecutor) {
+		implements := providerExecutor != nil && (gotypes.Implements(gotypes.NewPointer(typeName.Type()), providerExecutor) || gotypes.Implements(typeName.Type(), providerExecutor))
+		if strings.HasSuffix(name, "Executor") || implements {
 			executors[typeName] = true
 		}
 	}
@@ -251,39 +257,34 @@ func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T
 			methodsByName[fn.Name()] = append(methodsByName[fn.Name()], fn)
 		}
 	}
+	pos := func(n interface{ Pos() token.Pos }) string {
+		p := src.fset.Position(n.Pos())
+		return fmt.Sprintf("%s:%d", filepath.Base(p.Filename), p.Line)
+	}
+	isHelps := func(fn *gotypes.Func) bool { return fn.Pkg() != nil && fn.Pkg().Path() == walkHelpsPkg }
 
-	kinds := map[string][]string{
-		"claude":               {"ClaudeExecutor"},
-		"codex":                {"CodexAutoExecutor", "CodexExecutor", "CodexWebsocketsExecutor"},
-		"openai-compatibility": {"OpenAICompatExecutor"},
-		"meta":                 {"MetaExecutor"},
-	}
-	if len(kinds) != len(provimuxPayloadProtocols) {
-		t.Fatalf("the walk covers %v, provimuxPayloadProtocols lists %v", kinds, provimuxPayloadProtocols)
-	}
 	names := make([]string, 0, len(kinds))
 	for kind := range kinds {
 		names = append(names, kind)
 	}
 	sort.Strings(names)
 	for _, kind := range names {
+		found := func(at, where, format string, args ...any) {
+			report.findings = append(report.findings, walkFinding{kind, at, where, fmt.Sprintf(format, args...)})
+		}
 		own := map[*gotypes.TypeName]bool{}
 		for _, typeName := range kinds[kind] {
 			obj, ok := scope.Lookup(typeName).(*gotypes.TypeName)
 			if !ok || !executors[obj] {
-				t.Fatalf("%s: no executor type %s", kind, typeName)
+				t.Fatalf("%s: no executor type %s in %s", kind, typeName, src.target)
 			}
 			own[obj] = true
 		}
 		other := func(t gotypes.Type) *gotypes.TypeName {
-			if named := walkNamed(t); named != nil && executors[named.Obj()] && !own[named.Obj()] && named.Obj().Pkg() == execPkg {
+			if named := walkNamed(t); named != nil && executors[named.Obj()] && !own[named.Obj()] && named.Obj().Pkg() == pkg {
 				return named.Obj()
 			}
 			return nil
-		}
-		pos := func(n ast.Node) string {
-			p := src.fset.Position(n.Pos())
-			return fmt.Sprintf("%s:%d", filepath.Base(p.Filename), p.Line)
 		}
 
 		var queue []*gotypes.Func
@@ -300,7 +301,7 @@ func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T
 			if st, ok := obj.Type().Underlying().(*gotypes.Struct); ok {
 				for i := 0; i < st.NumFields(); i++ {
 					if executor := other(st.Field(i).Type()); executor != nil {
-						t.Errorf("%s: the type %s holds the executor %s (a delegation)", kind, obj.Name(), executor.Name())
+						found(pos(st.Field(i)), obj.Name(), "holds the executor %s (a delegation)", executor.Name())
 					}
 				}
 			}
@@ -327,57 +328,81 @@ func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T
 			}
 		}
 
-		// placed reports whether every value the function variable v can hold is read by the walk: v is a variable of
-		// decl assigned there only function literals (read where they stand) or the package's functions (followed).
-		placed := func(decl *ast.FuncDecl, v *gotypes.Var) bool {
-			if v.Pkg() != execPkg || v.IsField() || v.Parent() == nil || v.Pos() < decl.Pos() || v.Pos() > decl.End() {
+		// resolved reports, on positive evidence only, whether every value the function variable v can hold when called
+		// in decl is read by the walk: v is declared in decl by an assignment or a var declaration, and every binding of
+		// it there is a plain assignment of a function literal or of a declared function or method of the package, at
+		// least one of them. A range variable, a parameter, a result, a type switch's binding, a tuple from a call, a
+		// receive, an element, a field, a package variable, a variable whose address is taken, or any binding the walk
+		// does not recognise leaves it unresolved.
+		resolved := func(decl *ast.FuncDecl, v *gotypes.Var) bool {
+			if v.Pkg() != pkg || v.IsField() || v.Pos() < decl.Pos() || v.Pos() > decl.End() {
 				return false
 			}
-			ok := true
+			defined, evidence, ok := false, 0, true
 			value := func(rhs ast.Expr) {
 				switch r := ast.Unparen(rhs).(type) {
 				case *ast.FuncLit:
+					evidence++
 					return
 				case *ast.Ident, *ast.SelectorExpr:
-					if id := walkCallee(&ast.CallExpr{Fun: r}); id != nil {
-						if fn, isFn := src.info.Uses[id].(*gotypes.Func); isFn && fn.Pkg() == execPkg {
+					if id := walkCallee(src.info, &ast.CallExpr{Fun: r}); id != nil {
+						if fn, isFn := src.info.Uses[id].(*gotypes.Func); isFn && decls[fn.Origin()] != nil {
+							evidence++
 							return
 						}
 					}
 				}
 				ok = false
 			}
+			binds := func(id ast.Expr) bool {
+				ident, isIdent := ast.Unparen(id).(*ast.Ident)
+				return isIdent && (src.info.Defs[ident] == v || src.info.Uses[ident] == v)
+			}
 			ast.Inspect(decl, func(n ast.Node) bool {
 				switch s := n.(type) {
 				case *ast.AssignStmt:
 					for i, lhs := range s.Lhs {
-						if lid, isID := lhs.(*ast.Ident); isID && (src.info.Defs[lid] == v || src.info.Uses[lid] == v) {
-							if len(s.Rhs) != len(s.Lhs) {
-								ok = false
-								continue
-							}
-							value(s.Rhs[i])
+						if !binds(lhs) {
+							continue
 						}
+						if src.info.Defs[lhs.(*ast.Ident)] == v {
+							defined = true
+						}
+						if (s.Tok != token.DEFINE && s.Tok != token.ASSIGN) || len(s.Rhs) != len(s.Lhs) {
+							ok = false
+							continue
+						}
+						value(s.Rhs[i])
 					}
 				case *ast.ValueSpec:
-					for i, vid := range s.Names {
-						if src.info.Defs[vid] == v && i < len(s.Values) {
-							value(s.Values[i])
+					for i, name := range s.Names {
+						if src.info.Defs[name] != v {
+							continue
 						}
+						defined = true
+						switch {
+						case i < len(s.Values) && len(s.Values) == len(s.Names):
+							value(s.Values[i])
+						case len(s.Values) != 0:
+							ok = false // a tuple from a call
+						} // no value: nil until assigned
+					}
+				case *ast.RangeStmt:
+					if (s.Key != nil && binds(s.Key)) || (s.Value != nil && binds(s.Value)) {
+						ok = false
 					}
 				case *ast.UnaryExpr:
-					if uid, isID := s.X.(*ast.Ident); isID && s.Op == token.AND && src.info.Uses[uid] == v {
-						ok = false
+					if s.Op == token.AND && binds(s.X) {
+						ok = false // its address taken: written through a pointer
 					}
 				}
 				return true
 			})
-			return ok
+			return defined && ok && evidence > 0
 		}
+
 		passed := map[string]bool{}
-		delegated := map[string]bool{} // one report per function and executor
-		calls := 0
-		var unplaced []walkUnplaced
+		delegated := map[string]bool{} // one finding per function and executor
 		for len(queue) > 0 {
 			fn := queue[0]
 			queue = queue[1:]
@@ -431,10 +456,12 @@ func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T
 							return
 						}
 						if rc, okCall := rhs.(*ast.CallExpr); okCall && len(rc.Args) == 1 {
-							if from, okFrom := src.info.Uses[walkCallee(rc)].(*gotypes.Func); okFrom && from.Name() == "FromString" {
-								if tv := src.info.Types[rc.Args[0]]; tv.Value != nil && tv.Value.Kind() == constant.String {
-									values = append(values, constant.StringVal(tv.Value))
-									return
+							if callee := walkCallee(src.info, rc); callee != nil {
+								if from, okFrom := src.info.Uses[callee].(*gotypes.Func); okFrom && from.Name() == "FromString" {
+									if tv := src.info.Types[rc.Args[0]]; tv.Value != nil && tv.Value.Kind() == constant.String {
+										values = append(values, constant.StringVal(tv.Value))
+										return
+									}
 								}
 							}
 						}
@@ -467,6 +494,12 @@ func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T
 									}
 								}
 							}
+						case *ast.RangeStmt:
+							for _, bound := range []ast.Expr{s.Key, s.Value} {
+								if rid, okRID := bound.(*ast.Ident); okRID && (src.info.Defs[rid] == variable || src.info.Uses[rid] == variable) {
+									readable = false
+								}
+							}
 						case *ast.UnaryExpr: // its address taken: written elsewhere
 							if uid, okUID := s.X.(*ast.Ident); okUID && s.Op == token.AND && src.info.Uses[uid] == variable {
 								readable = false
@@ -481,6 +514,13 @@ func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T
 				}
 				return nil
 			}
+			unresolved := func(at, key string) {
+				if _, ok := reviewed[key]; ok {
+					report.reviewed[kind]++
+					return
+				}
+				found(at, where, "calls a function value the walk cannot trace (%s); read what it can hold, and add %q to walkReviewedValues only if it cannot apply payload rules or reach another executor", key, key)
+			}
 			calledFuns := map[*ast.Ident]bool{}
 			ast.Inspect(decl, func(n ast.Node) bool {
 				// Any expression of another executor's type, in any position, is a delegation.
@@ -488,61 +528,65 @@ func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T
 					if tv, okTV := src.info.Types[expr]; okTV {
 						if executor := other(tv.Type); executor != nil && !delegated[where+" "+executor.Name()] {
 							delegated[where+" "+executor.Name()] = true
-							t.Errorf("%s: %s (%s) has a value of the executor %s: %s (a delegation)", kind, pos(n), where, executor.Name(), gotypes.ExprString(expr))
+							found(pos(n), where, "has a value of the executor %s: %s (a delegation)", executor.Name(), gotypes.ExprString(expr))
 						}
 					}
 				}
 				switch node := n.(type) {
 				case *ast.CallExpr:
-					id := walkCallee(node)
+					if tv := src.info.Types[node.Fun]; tv.IsType() || tv.IsBuiltin() {
+						return true // a conversion or a builtin
+					}
+					if _, lit := ast.Unparen(node.Fun).(*ast.FuncLit); lit {
+						return true // a literal called where it stands: read here
+					}
+					id := walkCallee(src.info, node)
 					if id == nil {
-						if tv := src.info.Types[node.Fun]; !tv.IsType() && !tv.IsBuiltin() {
-							if _, lit := node.Fun.(*ast.FuncLit); !lit {
-								unplaced = append(unplaced, walkUnplaced{pos(node), where + " " + gotypes.ExprString(node.Fun)})
-							}
-						}
+						unresolved(pos(node), where+" "+gotypes.ExprString(node.Fun))
 						return true
 					}
 					calledFuns[id] = true
-					callee, isFunc := src.info.Uses[id].(*gotypes.Func)
-					if !isFunc {
-						if v, isVar := src.info.Uses[id].(*gotypes.Var); isVar && !placed(decl, v) {
-							unplaced = append(unplaced, walkUnplaced{pos(node), where + " " + v.Name()})
+					switch callee := src.info.Uses[id].(type) {
+					case *gotypes.Func:
+						if !isHelps(callee) {
+							return true // the package's own (followed below) or another package's
 						}
-						return true
-					}
-					if callee.Pkg() == nil || callee.Pkg().Path() != walkHelpsPkg {
-						return true
-					}
-					index, applies := family[walkKey(callee.Origin())]
-					if !applies {
-						return true
-					}
-					calls++
-					if index < 0 || index >= len(node.Args) {
-						t.Errorf("%s: %s (%s) calls helps.%s without its protocol", kind, pos(node), where, walkKey(callee))
-						return true
-					}
-					values := resolve(node.Args[index])
-					if len(values) == 0 {
-						t.Errorf("%s: %s (%s) calls helps.%s with a protocol the source does not tell: %s", kind, pos(node), where, walkKey(callee), gotypes.ExprString(node.Args[index]))
-					}
-					for _, value := range values {
-						passed[value] = true
-						if !slices.Contains(provimuxPayloadProtocols[kind], value) {
-							t.Errorf("%s: %s (%s) calls helps.%s with the protocol %q, not in %v", kind, pos(node), where, walkKey(callee), value, provimuxPayloadProtocols[kind])
+						index, applies := family[walkKey(callee.Origin())]
+						if !applies {
+							return true
 						}
+						report.calls[kind]++
+						if index < 0 || index >= len(node.Args) {
+							found(pos(node), where, "calls helps.%s without its protocol", walkKey(callee))
+							return true
+						}
+						values := resolve(node.Args[index])
+						if len(values) == 0 {
+							found(pos(node), where, "calls helps.%s with a protocol the source does not tell: %s", walkKey(callee), gotypes.ExprString(node.Args[index]))
+						}
+						for _, value := range values {
+							passed[value] = true
+							if !slices.Contains(protocols[kind], value) {
+								found(pos(node), where, "calls helps.%s with the protocol %q, not in %v", walkKey(callee), value, protocols[kind])
+							}
+						}
+					case *gotypes.Var:
+						if !resolved(decl, callee) {
+							unresolved(pos(node), where+" "+callee.Name())
+						}
+					default:
+						unresolved(pos(node), where+" "+gotypes.ExprString(node.Fun))
 					}
 				case *ast.Ident:
 					if fnObj, ok := src.info.Uses[node].(*gotypes.Func); ok {
-						if fnObj.Pkg() == execPkg {
+						if fnObj.Pkg() == pkg {
 							push(fnObj)
 						}
 						dispatch(fnObj)
 						// Inspect visits a call before the name it calls: a name of the helpers not seen as called is a value.
-						if fnObj.Pkg() != nil && fnObj.Pkg().Path() == walkHelpsPkg && !calledFuns[node] {
+						if isHelps(fnObj) && !calledFuns[node] {
 							if _, applies := family[walkKey(fnObj.Origin())]; applies {
-								t.Errorf("%s: %s (%s) uses helps.%s as a value", kind, pos(node), where, walkKey(fnObj))
+								found(pos(node), where, "uses helps.%s as a value", walkKey(fnObj))
 							}
 						}
 					}
@@ -550,21 +594,127 @@ func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T
 				return true
 			})
 		}
-		if calls == 0 {
+		report.passed[kind] = passed
+		report.reached[kind] = len(seen)
+	}
+	return report
+}
+
+// The walk over the executors: every listed kind, with its protocol set.
+func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T) {
+	src := walkTypeCheck(t, walkExecutorPkg)
+	if src.target != walkExecutorPkg {
+		t.Fatalf("fixture: go list named %s last", src.target)
+	}
+	// No package the executors depend on applies payload rules but the helpers: none of them imports the helpers.
+	for path, p := range src.deps {
+		if path != walkExecutorPkg && path != walkHelpsPkg && slices.Contains(p.Imports, walkHelpsPkg) {
+			t.Errorf("%s, a dependency of the executors, imports the payload helpers: the walk does not read it", path)
+		}
+	}
+	family := walkFamily(t, src)
+	for key, index := range family {
+		if index < 0 {
+			t.Errorf("helps.%s applies payload rules and takes no parameter named protocol", key)
+		}
+	}
+	if len(family) < 5 {
+		t.Fatalf("fixture: the helpers' entry points %v", family)
+	}
+	kinds := map[string][]string{
+		"claude":               {"ClaudeExecutor"},
+		"codex":                {"CodexAutoExecutor", "CodexExecutor", "CodexWebsocketsExecutor"},
+		"openai-compatibility": {"OpenAICompatExecutor"},
+		"meta":                 {"MetaExecutor"},
+	}
+	if len(kinds) != len(provimuxPayloadProtocols) {
+		t.Fatalf("the walk covers %v, provimuxPayloadProtocols lists %v", kinds, provimuxPayloadProtocols)
+	}
+	report := walkRun(t, src, kinds, provimuxPayloadProtocols, walkReviewedValues)
+	for _, finding := range report.findings {
+		t.Error(finding)
+	}
+	for kind := range kinds {
+		if report.calls[kind] == 0 {
 			t.Errorf("%s: no call that applies payload rules found", kind)
 		}
 		for _, protocol := range provimuxPayloadProtocols[kind] {
-			if !passed[protocol] {
-				t.Errorf("%s: %q is in its set, and its code passes %v", kind, protocol, passed)
+			if !report.passed[kind][protocol] {
+				t.Errorf("%s: %q is in its set, and its code passes %v", kind, protocol, report.passed[kind])
 			}
 		}
-		t.Logf("%s: %d functions and methods reached, %d calls that apply payload rules, protocols %v, %d calls of function values it does not place, each reviewed",
-			kind, len(seen), calls, passed, len(unplaced))
-		for _, u := range unplaced {
-			if _, ok := walkReviewedValues[u.key]; !ok {
-				t.Errorf("%s: %s (%s): a call of a function value the walk cannot follow; read what it can hold, and add it to walkReviewedValues only if it cannot apply payload rules or reach another executor",
-					kind, u.at, u.key)
+		t.Logf("%s: %d functions and methods reached, %d calls that apply payload rules, protocols %v, %d unresolved calls of function values, each on the reviewed list",
+			kind, report.reached[kind], report.calls[kind], report.passed[kind], report.reviewed[kind])
+	}
+}
+
+// The walk catches each pattern, in testdata/walkcases (built only by this test, never part of the gateway): one
+// executor type per pattern, each its own kind whose set is {"meta"}, and one that must pass. Each failing pattern must
+// give a finding of its own sort at the line that adds it.
+func TestProvimuxDriftWalkCatchesEachPattern(t *testing.T) {
+	src := walkTypeCheck(t, "./sdk/cliproxy/testdata/walkcases")
+	cases := []struct {
+		executor, line, what string // the line: a word of the source line the finding must point at
+	}{
+		{"DirectOutsideExecutor", "walk:direct", `with the protocol "gemini"`},
+		{"UnreadableExecutor", "walk:unreadable", "a protocol the source does not tell"},
+		{"HelperMethodExecutor", "walk:helper", `with the protocol "gemini"`},
+		{"ConditionalHelperExecutor", "walk:helper", `with the protocol "gemini"`},
+		{"DelegatingHelperExecutor", "walk:delegate", "a delegation"},
+		{"ConstructingExecutor", "walk:construct", "a delegation"},
+		{"RangeSliceExecutor", "walk:range", "cannot trace"},
+		{"MapExecutor", "walk:map", "cannot trace"},
+		{"FieldExecutor", "walk:field", "cannot trace"},
+		{"ReturnedExecutor", "walk:returned", "cannot trace"},
+		{"ParameterExecutor", "walk:parameter", "cannot trace"},
+		{"PlainExecutor", "", ""},
+	}
+	kinds, protocols := map[string][]string{}, map[string][]string{}
+	for _, c := range cases {
+		kinds[c.executor] = []string{c.executor}
+		protocols[c.executor] = []string{"meta"}
+	}
+	report := walkRun(t, src, kinds, protocols, nil)
+	// The lines that carry each marker, by file:line.
+	marked := map[string]string{}
+	for _, file := range src.files[src.target] {
+		name := src.fset.Position(file.Pos()).Filename
+		body, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(body), "\n") {
+			if _, marker, ok := strings.Cut(line, "// walk:"); ok {
+				marked[fmt.Sprintf("%s:%d", filepath.Base(name), i+1)] = "walk:" + strings.Fields(marker)[0]
 			}
+		}
+	}
+	for _, c := range cases {
+		var got []walkFinding
+		for _, finding := range report.findings {
+			if finding.kind == c.executor {
+				got = append(got, finding)
+			}
+		}
+		if c.line == "" {
+			if len(got) != 0 {
+				t.Errorf("%s must pass: %v", c.executor, got)
+			}
+			if report.calls[c.executor] == 0 || !report.passed[c.executor]["meta"] {
+				t.Errorf("%s: the walk did not see its call (calls %d, protocols %v)", c.executor, report.calls[c.executor], report.passed[c.executor])
+			}
+			continue
+		}
+		hit := false
+		for _, finding := range got {
+			if marked[finding.at] == c.line && strings.Contains(finding.what, c.what) {
+				hit = true
+			}
+		}
+		if !hit {
+			t.Errorf("%s: no finding %q at the line marked %s; found %v", c.executor, c.what, c.line, got)
+		} else {
+			t.Logf("%s: %v", c.executor, got)
 		}
 	}
 }
@@ -572,10 +722,21 @@ func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T
 // walkUnplaced is a call of a function value the walk cannot place: where, and "function value".
 type walkUnplaced struct{ at, key string }
 
-// walkReviewedValues are the calls of function values, in the code the listed kinds reach, whose value comes from
-// outside what the walk reads, each read and found unable to apply payload rules or to reach another executor. A new
-// one fails the walk until it is read.
+// walkReviewedValues are the calls of function values, in the code the listed kinds reach, that the walk cannot trace
+// (a field, a parameter, a value from outside what it reads), each read and found unable to apply payload rules or to
+// reach another executor. A new one fails the walk until it is read. Keyed "function value".
 var walkReviewedValues = map[string]string{
+	// Parameters, each read at its callers (the walk follows those callers, and reads what they pass where it stands).
+	"forEachClaudeCacheControlPathDoc visit":           "a parameter; its six callers in claude_executor_cloaking.go each pass a function literal that visits one cache_control",
+	"wrapThinkingReplayStream cacheContent":            "a parameter; its callers pass cacheClaudeThinkingReplayContent or cacheKimiThinkingReplayContent, which store a thinking replay",
+	"wrapThinkingReplayStream clearContent":            "a parameter; its callers pass clearClaudeThinkingReplayContent or clearKimiThinkingReplayContent, which clear it",
+	"recordPassthroughMCPTools recordRename":           "a parameter; both callers (claude_executor_request.go) pass a local function literal recordRename(original, renamed) that records a tool's name",
+	"CodexWebsocketsExecutor.streamCodexDuplex ready":  "the parameter of the local waitFor(ready func() bool); both calls pass a function literal that reads the pending state",
+	"CodexWebsocketsExecutor.streamCodexDuplex unlock": "a parameter func(); its one caller (codex_websockets_stream.go) passes unlockStreamSession, a local literal that releases the session",
+	"doCodexRequest prepareHeaders":                    "a parameter func(*http.Request); every caller passes a local literal prepareHeaders that sets the request's headers",
+	"doCodexRequest responseReady":                     "a parameter func(*http.Response); its callers pass nil or a local literal responseReady (codex_executor_stream.go) that reads the response",
+	"sendTerminalWebsocketRead invalidate":             "a parameter func(); every caller passes a local literal invalidate that drops the WebSocket connection",
+	// Fields and values from outside the package.
 	"ClaudeExecutor.upstreamModel upstreamModelNormalizer":                   "a field func(string) string: maps a model name, holds no request",
 	"ClaudeExecutor.fetchClaudeOAuthProfile oauthProfileFetcher":             "a field: fetches the account's profile, holds no request",
 	"ClaudeExecutor.fetchClaudeOAuthProfile cancelProfile":                   "context.WithTimeout's cancel",
@@ -593,15 +754,30 @@ var walkReviewedValues = map[string]string{
 	"codexWebsocketSession.configureConn defaultCloseHandler":                "the WebSocket library's own close handler",
 }
 
-// walkCallee is the identifier a call names (a function, a method, a qualified function), nil for a call of anything
-// else (a function literal, a call's result, an index).
-func walkCallee(call *ast.CallExpr) *ast.Ident {
+// walkCallee is the identifier a call names (a function, a method, a qualified function, a variable), nil for a call
+// of anything else (a function literal, a call's result, an element of a map or slice, a receive). An index is looked
+// through only where it instantiates a generic function.
+func walkCallee(info *gotypes.Info, call *ast.CallExpr) *ast.Ident {
 	fun := ast.Unparen(call.Fun)
+	var generic ast.Expr
 	if index, ok := fun.(*ast.IndexExpr); ok {
-		fun = index.X
+		generic = index.X
 	}
 	if index, ok := fun.(*ast.IndexListExpr); ok {
-		fun = index.X
+		generic = index.X
+	}
+	if generic != nil {
+		id, _ := ast.Unparen(generic).(*ast.Ident)
+		if sel, ok := ast.Unparen(generic).(*ast.SelectorExpr); ok {
+			id = sel.Sel
+		}
+		if id == nil {
+			return nil
+		}
+		if _, isFunc := info.Uses[id].(*gotypes.Func); !isFunc {
+			return nil // an element of a map or slice
+		}
+		fun = ast.Unparen(generic)
 	}
 	switch f := fun.(type) {
 	case *ast.Ident:
