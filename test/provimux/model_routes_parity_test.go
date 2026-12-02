@@ -36,7 +36,7 @@ func (r parityRoute) key() string {
 	return r.Provider + "|" + kind + "|" + host + "|" + strconv.Itoa(r.Priority)
 }
 
-// GET /v1/models?include=accounts and GET /v8/management/provimux/model-routes list the same routes
+// GET /v1/models?include=entries and GET /v8/management/provimux/model-routes list the same routes
 // in the same order. This catches the copied host rule or the order drifting from the patch.
 func TestProvimuxModelRoutesMatchModelAccounts(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -72,7 +72,7 @@ func TestProvimuxModelRoutesMatchModelAccounts(t *testing.T) {
 	{
 		recorder := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(recorder)
-		ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/models?include=accounts", nil)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/models?include=entries", nil)
 		openai.NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(nil, manager)).OpenAIModels(ctx)
 		var body struct {
 			Data []struct {
@@ -111,11 +111,11 @@ func TestProvimuxModelRoutesMatchModelAccounts(t *testing.T) {
 	for _, model := range []string{shared, keyOnly, compat} {
 		want, got := accounts[model], routes[model]
 		if len(want) == 0 || len(want) != len(got) {
-			t.Fatalf("%s: include=accounts has %d routes, model-routes %d", model, len(want), len(got))
+			t.Fatalf("%s: include=entries has %d routes, model-routes %d", model, len(want), len(got))
 		}
 		for i := range want {
 			if want[i].key() != got[i].key() {
-				t.Fatalf("%s route %d: include=accounts %+v, model-routes %+v", model, i, want[i], got[i])
+				t.Fatalf("%s route %d: include=entries %+v, model-routes %+v", model, i, want[i], got[i])
 			}
 		}
 	}
