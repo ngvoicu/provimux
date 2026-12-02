@@ -188,9 +188,8 @@ So `not-confirmed` is the answer today on: a stream from an OpenAI-compatible ke
 
 | The answer has | Means | The tool |
 |---|---|---|
-| `X-Provimux-Entry`, and it is a key of `figures.entries` | this is what the answer cost and how long its cache lives | uses the figures |
-| `X-Provimux-Entry`, no such key in the copy the tool holds | the account had not answered for this name when the tool read the list, or providers.dev has no entry for it, or figures are off or not fetched | reads the list once more. Still no key: it has no figures, says so, and guesses nothing from the name |
-| a statement without `X-Provimux-Entry` | the map has no row for what was sent, the gateway could not be certain what it sent, or a plugin took part (`prices-and-cache.md` 6.1, the three kinds) | has no figures |
+| `X-Provimux-Entry` | this is the entry the answer is; what it cost and how long its cache lives are providers.dev's values for it | reads them from providers.dev. Where providers.dev has no such entry, it has no values, says so, and guesses nothing from the name |
+| a statement without `X-Provimux-Entry` | the map has no row for what was sent, the gateway could not be certain what it sent, or a plugin took part (`prices-and-cache.md` 6.1, the three kinds) | has no values |
 | no statement | nobody is named (section 5.3) | the same; and it does not know which account answered |
 
 ### 4.1 Why it cannot be predicted
@@ -293,9 +292,9 @@ models:
 
 ## 7. What uses it
 
-### 7.1 The figures contract
+### 7.1 The entries contract
 
-`prices-and-cache/openapi.yaml`, contract 1. From an answer to its figures: read `X-Provimux-Entry` on the answer; it is the key of `figures.entries`. From an answer to its account: `X-Provimux-Account` equals the `account` of a row. A row has `account` and `answered`, never an `entry`: no row says what the next answer will be. An answer without an entry has no figures (the cases of section 4).
+`prices-and-cache/openapi.yaml`, contract 2 (`include=entries`). From an answer to its values: read `X-Provimux-Entry` on the answer and read that entry from providers.dev. From an answer to its account: `X-Provimux-Account` equals the `account` of a row. A row has `account`, `answered`, `expected` and `adds`, never an answer's `entry`: `answered` is a record, and `expected` is stated only where nothing between the route and the wire can change it. An answer without an entry has no values (the cases of section 4).
 
 ### 7.2 The others
 

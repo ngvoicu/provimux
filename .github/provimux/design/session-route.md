@@ -141,7 +141,7 @@ Upstream's order, as its comment lists it (`info.go:83-95`), and what a client o
 
 ### 4.4 What is shown
 
-To a client key, per route, exactly what a row of `GET /v1/models?include=accounts` holds: `provider`, `kind`, `priority`, `host`; and `account`, the account marker, where the build has it and `models.answered-by` is on. No login name, e-mail, file, index or cooldown. As built: an account that list does not show now for the name (disabled, or no longer serving it) is shown as `{"listed": false}` and nothing else, and `position` is then `null`; `first` holds only rows the list shows.
+To a client key, per route, exactly what a row of `GET /v1/models?include=entries` holds but its `answered`, `expected` and `adds`: `provider`, `kind`, `priority`, `host`; and `account`, the account marker, where the build has it and `models.answered-by` is on. No login name, e-mail, file, index or cooldown. As built: an account that list does not show now for the name (disabled, or no longer serving it) is shown as `{"listed": false}` and nothing else, and `position` is then `null`; `first` holds only rows the list shows.
 
 | Shown | New to a holder of a client key? |
 |---|---|
@@ -287,7 +287,7 @@ A later, small step, now that the bindings are kept across a restart: their snap
 
 ### 8.2 The account marker (`models.answered-by`)
 
-It is on `main`. A route carries `account` from `Auth.ProvimuxAccountMarker()`, the function that fills the same field of `GET /v1/models?include=accounts` (`sdk/api/handlers/openai/openai_models_accounts.go:55`).
+It is on `main`. A route carries `account` from `Auth.ProvimuxAccountMarker()`, the function that fills the same field of `GET /v1/models?include=entries` (`sdk/api/handlers/openai/openai_models_entries.go`).
 
 | Switched off, or where no marker is made (Home mode) | Switched on |
 |---|---|
