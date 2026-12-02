@@ -77,9 +77,11 @@ Tools read contract 2 only: pi-provimux and pi-cache-keeper read providers.dev b
   unpriced, and each unpriced model says why (`unpriced_reasons`). Days recorded before keep their counts; their
   OpenRouter prices are no longer used.
 - **Savings counts an introductory price until its end.** Where providers.dev publishes one (`pricing.introductory`,
-  e.g. Gemini 3.8 Flash at 0.75 and 3.75 before 1 January 2027), a row before its list date is priced at it, not at the
+  e.g. Gemini 3.8 Flash at 0.75 and 3.75 before 1 January 2027), a request answered before its list date is priced at it, not at the
   list price. It states no cache price, so such a row with cache reads or writes is unpriced until then. Provimux's
-  reader is tested against providers.dev's worked examples of its reading rules.
+  reader is tested against providers.dev's worked examples of its reading rules. Each request is
+  priced at the instant it was answered, in UTC: a day across a price change (an introductory price's end, a
+  `next_change`) counts each request at the price of its own side, whenever the day is saved.
 - **The console's login details say what their values are for.** Each model of
   `/v8/management/provimux/model-lists?auth_index=…` carries `"values_for": "requests_sent_upstream"`: its limits,
   modalities and levels are the vendor's list or the built-in catalog the gateway uses for the requests it sends, not
