@@ -15,9 +15,10 @@ import (
 // the cache can still be warm. Whatever is not certain leaves the binding alone. No book, no result hook, no usage
 // record, no timer, nothing from a file.
 //
-// The names of upstream's this file uses: the selector's cache, rebindOnNever and its own field provimux; the cache's
-// mu, entries, ttl, maxEntries, ensureInitializedLocked and removeAliasGroupLocked; an entry's authID, expiresAt and
-// aliases; sameSessionEntryGroup; authPriority; the manager's Selector, HomeEnabled and hasPluginScheduler.
+// The names of upstream's this file uses: the selector's cache, rebindOnNever, isPerModelRebindNever and its own field
+// provimux; the cache's mu, entries, ttl, maxEntries, ensureInitializedLocked and removeAliasGroupLocked; an entry's
+// authID, expiresAt and aliases; sameSessionEntryGroup; sessionAffinityCacheKeyModel; authPriority; the manager's
+// Selector, HomeEnabled and hasPluginScheduler.
 
 // provimuxReturnNoteLimit is the number of keys the table of notes holds; at that size it is emptied (15.2, K7). The
 // marks of returns (for part one's expect) are kept apart and never emptied while their binding stands.
@@ -84,7 +85,8 @@ func provimuxReturnRuns(m *Manager, s *SessionAffinitySelector, coldAfter time.D
 	return !s.rebindOnNever && coldAfter < s.cache.ttl && !m.HomeEnabled() && !m.hasPluginScheduler()
 }
 
-// provimuxReturn is the rule (15.2), called by Pick right before it looks the binding up. named is K2 (the client
+// provimuxReturn is the rule (15.2), called by Pick right before it looks the binding up (and before upstream's
+// keepalive branch, which looks it up too). named is K2 (the client
 // named the conversation and it is neither a sub-agent nor a fork); cacheKey and fallbackKey are Pick's keys;
 // available is the list Pick chooses from for this request; now is the time Pick took. It returns nothing: it either
 // dropped the binding or did not, and Pick's own lines decide everything after it. Unset, it is one atomic load and a
@@ -110,10 +112,24 @@ func (s *SessionAffinitySelector) provimuxReturn(named bool, cacheKey, fallbackK
 	s.provimux.seen[cacheKey] = now // K7
 }
 
+// provimuxMayUse is the list of accounts Pick's request may use, as the rule reads it. Antigravity's prompt-cache
+// keepalive (8.1.9) may use only the account its conversation is bound to (upstream routes it nowhere else, and
+// refuses it when unbound), so it has no account above the binding: it is noted, as a request that reads the
+// provider's cache, and never returns the conversation.
+func provimuxMayUse(keepalive bool, available []*Auth) []*Auth {
+	if keepalive {
+		return nil
+	}
+	return available
+}
+
 // provimuxJudgeLocked is K3 to K6 and the comparison, under the cache's write lock: it drops the binding, or not.
 func (s *SessionAffinitySelector) provimuxJudgeLocked(cache *SessionCache, cacheKey, fallbackKey string, available []*Auth, now time.Time, coldAfter time.Duration) {
 	entry, ok := cache.entries[cacheKey] // K3: a live binding
 	if !ok || entry.authID == "" || !now.Before(entry.expiresAt) {
+		return
+	}
+	if s.isPerModelRebindNever(sessionAffinityCacheKeyModel(cacheKey)) { // K1: upstream's rebind-on never for this model
 		return
 	}
 	if fallbackKey != "" && fallbackKey != cacheKey { // K4: the second key is in the same binding
