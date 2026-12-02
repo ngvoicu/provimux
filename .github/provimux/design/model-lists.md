@@ -91,6 +91,8 @@ The file's `gemini-cli` section (7 models) is read by nothing: the struct has no
 | Antigravity | upstream (`sdk/cliproxy/antigravity_models.go:642`) | **Dropped**: the catalog is filtered by the vendor's ids (`:773-783`) |
 | Devin, Kimi, xAI, Gemini, Vertex, AI Studio | nobody | The catalog is the whole list |
 
+**From CLIProxyAPI 8.1.9** upstream no longer drops them: `addAntigravityCatalogModelInfos` offers every id of the account's answer the catalog lacks, from its own parse of the same answer (name, limits, modalities, thinking levels), the orchestrator ids only to a business account, whatever `models.live-lists` says. Provimux's learner runs first (`provimuxAntigravityModels`, in place of `filterAntigravityModels`): with the lists on, it learns those models as before (recorded for the registry's lookups and the status), follows upstream's business-only rule, and takes from upstream's parse what its own record of the answer lacks; upstream's step then skips what it already holds. Copilot's learner leaves out upstream's Fusion tier ids (8.1.9).
+
 ## 3. Per login type: does the vendor offer a list?
 
 "Needs" are the fields of section 2.2. "From the published list" means the vendor's answer lacks the field and providers.dev carries it (section 4.4).
