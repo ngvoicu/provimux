@@ -77,12 +77,12 @@ func TestProvimuxAffinityPinAcrossBuilds(t *testing.T) {
 		{"expiry: an expired entry is still used", cache,
 			`	if !now.Before(entry.expiresAt) {
 		c.removeAliasGroupLocked(entry)
-		return "", nil, "", false, false
+		return "", nil, "", "", false, false
 	}
 
 	aliases := compactSessionAliases(mergeSessionAliases([]string{sessionID}, entry.aliases...))`, `	if false {
 		c.removeAliasGroupLocked(entry)
-		return "", nil, "", false, false
+		return "", nil, "", "", false, false
 	}
 
 	aliases := compactSessionAliases(mergeSessionAliases([]string{sessionID}, entry.aliases...))`, "whole"},
@@ -91,12 +91,12 @@ func TestProvimuxAffinityPinAcrossBuilds(t *testing.T) {
 		{"the third review's edit: an expired entry still used for two seconds", cache,
 			`	if !now.Before(entry.expiresAt) {
 		c.removeAliasGroupLocked(entry)
-		return "", nil, "", false, false
+		return "", nil, "", "", false, false
 	}
 
 	aliases := compactSessionAliases(mergeSessionAliases([]string{sessionID}, entry.aliases...))`, `	if !now.Before(entry.expiresAt.Add(2 * time.Second)) {
 		c.removeAliasGroupLocked(entry)
-		return "", nil, "", false, false
+		return "", nil, "", "", false, false
 	}
 
 	aliases := compactSessionAliases(mergeSessionAliases([]string{sessionID}, entry.aliases...))`, "whole"},
