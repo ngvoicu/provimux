@@ -166,23 +166,6 @@ func provimuxSeamAmbiguous(provider, session, modelKey string) bool {
 		strings.Contains(modelKey, provimuxKeyDelimiter)
 }
 
-// provimuxSeamFailureRemoves reports whether upstream's own OnResult, which runs right after the result hooks, removes
-// the binding of res's key from the cache when it is bound to res's account: the same tests in the same order
-// (SessionAffinitySelector.OnResult). The book ends that binding's life there, so a token of it never names the
-// binding made next, even on the same account.
-func provimuxSeamFailureRemoves(affinity *SessionAffinitySelector, res Result) bool {
-	if affinity == nil || res.Success {
-		return false
-	}
-	if res.Error != nil && shouldSkipCredentialCooldown(res.Error) {
-		return false
-	}
-	if affinity.rebindOnNever || (affinity.rebindOnQuotaOnly && !shouldRebindSessionAffinityOnError(res.Error)) {
-		return false
-	}
-	return true
-}
-
 // provimuxSeamNamedSession returns the bounded identity a turn with these headers and this body is bound under, read
 // by upstream's own extraction (the function Pick calls first), and the client type it saw. "" when the request names
 // no conversation: one bound by its content only cannot be named.
@@ -213,12 +196,15 @@ type provimuxSeamBinding struct {
 	// Returned is the number of the rule's last return of a binding under this key (design section 15), 0 when none
 	// is known: a binding made after a return is another life, even on the same account.
 	Returned uint64
+	// Born is the binding's incarnation in Cache (provimux_session_born.go): another one once anyone removed the
+	// binding, whatever the path, even when it was made again on the same account.
+	Born uint64
 }
 
 func provimuxSeamBindingOf(affinity *SessionAffinitySelector, key string, entry sessionEntry) provimuxSeamBinding {
 	cache := affinity.cache
 	return provimuxSeamBinding{AuthID: entry.authID, ExpiresAt: entry.expiresAt, TTL: cache.ttl,
-		Session: entry.binding.sessionID, Cache: cache, Returned: affinity.provimux.returnedOfLocked(key)}
+		Session: entry.binding.sessionID, Cache: cache, Returned: affinity.provimux.returnedOfLocked(key), Born: entry.binding.provimuxBorn}
 }
 
 // provimuxSeamLookup reads the binding under key without touching it (no refresh, no eviction order), under the
