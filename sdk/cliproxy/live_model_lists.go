@@ -582,10 +582,16 @@ func (s *Service) liveModelListsEnabled() bool {
 }
 
 // runLiveModelListRefresh fetches due lists every scan interval and when woken, and registers
-// the models of logins whose list changed.
+// the models of logins whose list changed. It returns only once providers.dev's round, which it
+// starts beside itself, has returned too: nothing of either writes after it.
 func (s *Service) runLiveModelListRefresh(ctx context.Context) {
 	s.openLiveModelListCache()
-	go s.runPublishedListRefresh(ctx)
+	published := make(chan struct{})
+	go func() {
+		defer close(published)
+		s.runPublishedListRefresh(ctx)
+	}()
+	defer func() { <-published }()
 	registry.SetLiveModelListRefreshHook(func() {
 		liveModelLists.request(true)
 		provimuxPublished.request()
