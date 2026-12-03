@@ -56,6 +56,7 @@ func (h *OpenAIAPIHandler) Decisions(c *gin.Context) {
 		return
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), headers)
+	handlers.ConfirmAnswer(c) // Provimux: the answer names its credential (answered-by.md), as on every other route
 	c.Data(http.StatusOK, "application/json", resp)
 	cancel(nil)
 }
