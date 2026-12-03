@@ -75,6 +75,10 @@ func (h *BaseAPIHandler) executeWithAuthManagerFormats(ctx context.Context, entr
 	var errMsg *interfaces.ErrorMessage
 	normalizedModel := modelName
 	if decisions {
+		if errMsgDoor := h.provimuxDoor(&modelName, originalRequestedModel, routeDecision); errMsgDoor != nil { // Provimux: only-my-names
+			return nil, nil, errMsgDoor
+		}
+		normalizedModel = modelName // Provimux: only-my-names
 		providers, errMsg = h.decisionsModelProviders(modelName, execOptions.ForcedProvider)
 	} else {
 		providers, normalizedModel, errMsg = h.providersForExecution(modelName, originalRequestedModel, allowImageModel, routeDecision, execOptions, ctx)

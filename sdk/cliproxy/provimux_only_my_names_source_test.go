@@ -113,6 +113,8 @@ var namesRegistryReaders = map[string]string{
 	"sdk/cliproxy/auth/native_tool_search_capability.go nativeToolSearchServingAuths ClientSupportsModel":                                                               "after the door",
 	"sdk/cliproxy/auth/scheduler.go supportedModelSetForAuth GetModelsForClient":                                                                                        "no client name",
 	"sdk/cliproxy/antigravity_models.go filterStaleAntigravityPublishedSnapshots GetModelsForClient":                                                                    "no client name", // 8.1.9: whether a login still has models (garbage collection)
+	"sdk/cliproxy/antigravity_model_probes.go ensureLazyAntigravityCatalog ClientSupportsModel":                                                                         "after the door", // 8.1.12: lazy discovery for a request's model, behind providersForExecution and the conductor's execution
+	"sdk/cliproxy/auth/conductor_cooldown.go applyAuthRegistryProjections GetModelsAndEpochForClient":                                                                   "no client name", // 8.1.12: an account's own models' cooldown projections
 	"sdk/cliproxy/provimux_answered_record.go provimuxAnsweredName LookupClientModelRoute":                                                                              "after the door",
 	"sdk/cliproxy/provimux_key_list_status.go keyModelListModels GetModelsForClient":                                                                                    "no client name",
 	"sdk/cliproxy/provimux_model_list_status.go ModelListLogin GetModelsForClient":                                                                                      "no client name",
