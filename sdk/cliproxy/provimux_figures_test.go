@@ -378,7 +378,8 @@ func TestProvimuxFiguresUnreachableAtStartWithDiskCopy(t *testing.T) {
 	}
 	t.Logf("providers.dev hanging: the disk copy held %s after the round started; while the request hung, a login registered in %s",
 		held, registered)
-	for provimuxFiguresStateOf().Failures == 0 && time.Now().Before(deadline) {
+	// The round counts the failure, then logs it: wait for both.
+	for (provimuxFiguresStateOf().Failures == 0 || !provimuxFiguresFailedAs(hook.AllEntries(), "network")) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	state := provimuxFiguresStateOf()
