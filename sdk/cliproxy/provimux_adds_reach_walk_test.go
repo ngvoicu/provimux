@@ -739,6 +739,7 @@ var walkReviewedValues = map[string]string{
 	// Fields and values from outside the package.
 	"ClaudeExecutor.upstreamModel upstreamModelNormalizer":                   "a field func(string) string: maps a model name, holds no request",
 	"ClaudeExecutor.fetchClaudeOAuthProfile oauthProfileFetcher":             "a field: fetches the account's profile, holds no request",
+	"ClaudeExecutor.refreshClaudeTokens oauthTokenRefresher":                 "a field (8.1.12) set only by tests, nil outside them: refreshes an OAuth token, holds no request",
 	"ClaudeExecutor.fetchClaudeOAuthProfile cancelProfile":                   "context.WithTimeout's cancel",
 	"claudeCodeCurrentTime claudeCodeCurrentTimeFunc":                        "a clock (cfg, auth) time.Time, set by tests",
 	"alignCodexContentEncoding GetBody":                                      "net/http's own body reader of the request",
