@@ -47,6 +47,7 @@ var confirmationSites = map[string]int{
 	"sdk/api/handlers/openai/openai_videos_handlers.go VideosRetrieve ConfirmAnswer":                    1,
 	"sdk/api/handlers/openai/openai_videos_handlers.go writeVideoContentFromURL ConfirmAnswer":          1,
 	"sdk/api/handlers/openai/openai_speech_handlers.go handleXAISpeech ConfirmAnswer":                   1,
+	"sdk/api/handlers/openai/openai_decisions_handlers.go Decisions ConfirmAnswer":                      1, // 8.1.12's Decisions route
 	"sdk/api/handlers/handlers_answered.go ConfirmAnswer ConfirmGinCPAAuthOffer":                        1,
 	"internal/client/codex/live/live.go Handle ConfirmGinCPAAuthStatement":                              1,
 	"internal/client/codex/live/capabilities.go HandleHangup ConfirmGinCPAAuthStatement":                1,
@@ -161,7 +162,7 @@ func TestConfirmationSitesAreTheListedOnes(t *testing.T) {
 	for _, problem := range problems {
 		t.Error(problem)
 	}
-	if total != 38 {
-		t.Errorf("the list holds %d calls; section 3 gives 31 route lines, 6 relays and the one inside ConfirmAnswer", total)
+	if total != 39 {
+		t.Errorf("the list holds %d calls; section 3 gives 32 route lines, 6 relays and the one inside ConfirmAnswer", total)
 	}
 }
