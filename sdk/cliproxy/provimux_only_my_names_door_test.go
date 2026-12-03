@@ -367,8 +367,9 @@ func TestProvimuxOnlyMyNamesDoorRefusesEveryRoute(t *testing.T) {
 // The control: the same routes, with the switch off, reach the stand-in vendor, or an account for
 // the name (auth_unavailable: the stand-in's one canned answer puts an account in cooldown for the
 // routes that follow), so each refusal above is the rule's. Alpha search needs a Codex login and
-// Decisions (8.1.11) a Copilot login, which this setup does not have: with the switch off they are
-// refused by upstream's account selection, without the setting's message.
+// Decisions an account whose model supports it (8.1.12: by model capability), which this setup does
+// not have: with the switch off they are refused by upstream's account selection, without the
+// setting's message.
 func TestProvimuxOnlyMyNamesDoorControlSwitchOff(t *testing.T) {
 	d := newNamesDoor(t, false)
 	var report []string
@@ -383,7 +384,7 @@ func TestProvimuxOnlyMyNamesDoorControlSwitchOff(t *testing.T) {
 		routed := reached || strings.Contains(body, "auth_unavailable")
 		report[len(report)-1] += fmt.Sprintf(", an account was chosen or tried: %v", routed)
 		upstreamRefused := strings.Contains(r.path, "alpha/search") ||
-			(r.path == "/v1/decisions" && strings.Contains(body, "no eligible Copilot account supports /v1/decisions"))
+			(r.path == "/v1/decisions" && strings.Contains(body, "no account supports /v1/decisions for the requested model"))
 		if !routed && !upstreamRefused {
 			t.Errorf("off: %s %s did not reach the vendor: %d %s", r.method, r.path, status, body)
 		}
