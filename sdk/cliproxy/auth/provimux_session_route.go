@@ -237,6 +237,9 @@ type ProvimuxSessionBookEntry struct {
 	// lifeReturned is the rule's return number under the binding's key when the life began (design section 15): a
 	// return by the rule since then ends the life.
 	lifeReturned uint64
+	// lifeBorn is the incarnation of the binding the life is of (provimux_session_born.go): a binding of another
+	// incarnation is another life, whoever removed the one before (a release by the management API included).
+	lifeBorn uint64
 }
 
 func (e *ProvimuxSessionBookEntry) owner() provimuxConversation {
@@ -362,7 +365,9 @@ func (b *ProvimuxSessionBook) ReleasedByClient() int64 {
 // a binding the book did not hold before starts a life. A result whose key the cache does not hold for its account
 // (an answer in flight at a release, a transient failover that kept the binding, a stale result) notes the caller
 // only, never a binding. A failed one for which upstream removes the binding right after the hooks ends that
-// binding's life. Where session affinity does not run, the book stops observing and forgets what it held.
+// binding's life: the book learns it from the binding it finds next, which is of another incarnation
+// (provimux_session_born.go), so it never predicts what upstream's OnResult does. Where session affinity does not run,
+// the book stops observing and forgets what it held.
 func (b *ProvimuxSessionBook) OnResult(_ context.Context, res Result) {
 	if b == nil {
 		return
@@ -383,13 +388,6 @@ func (b *ProvimuxSessionBook) OnResult(_ context.Context, res Result) {
 	binding, bound := provimuxSeamLookup(affinity, key.Key)
 	holds := bound && binding.AuthID == res.AuthID && binding.Session == key.Session
 	if !res.Success {
-		if holds && provimuxSeamFailureRemoves(affinity, res) {
-			b.mu.Lock()
-			if entry := b.entries[owner]; entry != nil && entry.Current == res.AuthID {
-				entry.endLife()
-			}
-			b.mu.Unlock()
-		}
 		return
 	}
 	scope := ""
@@ -431,6 +429,7 @@ func (b *ProvimuxSessionBook) OnResult(_ context.Context, res Result) {
 	if !holds {
 		return
 	}
+	lapsed := !entry.LastSuccess.IsZero() && !now.Before(entry.LastSuccess.Add(ttl))
 	switch {
 	case entry.Current == "" || binding.Returned != entry.lifeReturned:
 		// New, or the rule returned the conversation since (design section 15): a new stretch from its first route.
@@ -440,15 +439,17 @@ func (b *ProvimuxSessionBook) OnResult(_ context.Context, res Result) {
 		entry.Previous, entry.PreviousAt = entry.Current, now
 		entry.Current, entry.Since = res.AuthID, now
 		b.newLifeLocked(entry, binding)
-	case entry.Life == 0 || entry.lifeCache.Value() != binding.Cache:
-		// Removed (by upstream, or by a new cache when the routing settings changed) and made again on the same
-		// account: another life.
+	case entry.Life == 0 || entry.lifeCache.Value() != binding.Cache || (entry.lifeBorn != binding.Born && !lapsed):
+		// Removed (by a client's release, a failure, the management API, an account removed or disabled, an
+		// eviction, or by a new cache when the routing settings changed) and made again on the same account: another
+		// life.
 		entry.Since, entry.Previous, entry.PreviousAt = now, "", time.Time{}
 		b.newLifeLocked(entry, binding)
-	case !entry.LastSuccess.IsZero() && !now.Before(entry.LastSuccess.Add(ttl)):
+	case lapsed:
 		// The binding ended by its own lifetime and was made again on the same account: a new stretch for since,
 		// the same life for expect (design section 4.5).
 		entry.Since, entry.Previous, entry.PreviousAt = now, "", time.Time{}
+		entry.lifeBorn = binding.Born
 	}
 	entry.LastSuccess = now
 }
@@ -459,6 +460,7 @@ func (b *ProvimuxSessionBook) newLifeLocked(entry *ProvimuxSessionBookEntry, bin
 	entry.Life = b.lives
 	entry.lifeCache = weak.Make(binding.Cache)
 	entry.lifeReturned = binding.Returned
+	entry.lifeBorn = binding.Born
 }
 
 // OnAuthRegistered ends the life of every binding the book holds on an account registered again: upstream drops the
@@ -631,7 +633,7 @@ func (b *ProvimuxSessionBook) lifeToken(owner provimuxConversation, life uint64)
 // heldLife is the life the book holds for the binding found, or 0 where the book does not hold it (no answer seen on
 // it yet).
 func heldLife(entry ProvimuxSessionBookEntry, binding provimuxSeamBinding) uint64 {
-	if entry.Life == 0 || entry.Current != binding.AuthID || entry.lifeCache.Value() != binding.Cache {
+	if entry.Life == 0 || entry.Current != binding.AuthID || entry.lifeCache.Value() != binding.Cache || entry.lifeBorn != binding.Born {
 		return 0
 	}
 	return entry.Life
@@ -814,12 +816,12 @@ func (b *ProvimuxSessionBook) ReleaseRouted(scope string, headers http.Header, b
 		}
 	}
 	if !conflict && entry != nil {
-		held, heldCache := entry.Current, entry.lifeCache.Value()
+		held, heldCache, heldBorn := entry.Current, entry.lifeCache.Value(), entry.lifeBorn
 		still := func(binding provimuxSeamBinding) bool {
 			if binding.Session != owner.Session {
 				return false
 			}
-			if expect != "" && (binding.AuthID != held || binding.Cache != heldCache) {
+			if expect != "" && (binding.AuthID != held || binding.Cache != heldCache || binding.Born != heldBorn) {
 				return false
 			}
 			removedAuth = binding.AuthID
