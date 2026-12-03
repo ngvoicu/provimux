@@ -607,7 +607,8 @@ For 2 and 3 the registry is asked for `n` as given and, when `n` has upper-case 
 
 | File | Place | Inserted |
 |---|---|---|
-As of section 18 (head after the fifth round): **22 lines in 6 files**. The `PrefixedFrom` rows of 16.4 are gone
+As of section 18 (head after the fifth round): **22 lines in 6 files**; 26 lines in 7 files since the sync onto 8.1.13
+(the Decisions door). The `PrefixedFrom` rows of 16.4 are gone
 (18.1); the table below is the current one.
 
 | File | Place | Inserted | Why |
@@ -615,6 +616,7 @@ As of section 18 (head after the fifth round): **22 lines in 6 files**. The `Pre
 | `internal/registry/model_registry.go` | `GetAvailableModelInfos`, after the `if !available …` block (`:1725`) | `if r.provimuxHeld(registration.Info, "") { continue }` (3 lines) | the list gate (G1) of the info list |
 | `internal/registry/model_registry.go` | `buildAvailableModelsLocked`, after the `if !available …` block (`:1745`) | `if r.provimuxHeld(registration.Info, handlerType) { continue }` (3 lines) | the list gate of every format's list (the Gemini format checks the name it shows, 18.4) |
 | `sdk/api/handlers/handlers_routing.go` | `providersForExecution`, first statement (`:130`) | `if errMsg := h.provimuxDoor(&modelName, originalRequestedModel, routeDecision); errMsg != nil { return nil, "", errMsg }` (3 lines) | the door (G2): every handler execution passes it before an account is chosen |
+| `sdk/api/handlers/handlers_execution.go` | `executeWithAuthManagerFormats`, first statements of the `if decisions` branch | `if errMsgDoor := h.provimuxDoor(&modelName, originalRequestedModel, routeDecision); errMsgDoor != nil { return nil, nil, errMsgDoor }` and `normalizedModel = modelName` (4 lines) | the door (G2) for `POST /v1/decisions`: from 8.1.12 Decisions picks its providers by model capability (`decisionsModelProviders`) and no longer passes `providersForExecution` |
 | `sdk/api/handlers/handlers_routing.go` | in `modelRouteDecision`, after `Model string` (`:334`) | `provimuxRule provimuxRuleValue // Provimux: only-my-names` (1 line; the type is an alias in `provimux_only_my_names.go`, so no import) | carries the rule value the router check (G3) judged under to the door (G2), directly or in the context of a prepared stream route, so one request is judged under one value (18.2). Without it a commit between the two let G3 skip the router under one rule and the door serve under the other: 449 of 2000 requests served in `TestProvimuxOnlyMyNamesRouterUnderAlternatingRules`. A sync must keep the field: our file reads and writes it, so a sync that drops it does not build, and K3's source checks require the door to start from it |
 | `sdk/api/handlers/handlers_routing.go` | `applyModelRouter`, after `var decision modelRouteDecision` (`:374`) | `if provimuxNoRouter(&decision, modelName) { return decision }` (3 lines) | the router check (G3): no router is asked about a name the rule does not serve; stores its rule value on the decision |
 | `internal/api/server_routes.go` | `codexAlphaSearch`, after the `if errRoute != nil` block (`:404-408`) | `if s.provimuxRefused(c, routing.Model, selectionModel) { return }` (3 lines) |
