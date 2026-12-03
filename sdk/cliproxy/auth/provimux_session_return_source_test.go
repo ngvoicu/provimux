@@ -22,18 +22,21 @@ import (
 // binding, after the rule (and its keepalive branch, which the rule notes and never returns); LookupAffinity only
 // observes (it selects nothing); explicitAffinityBinding is Pick's look-up; and peekRequestBinding (with its wrappers
 // boundAuthForRequest and peekBoundAuthForRequest) is used only where session-affinity-rebind-on is "never" for the
-// model (rebindNeverForModel), where the rule is not in effect. As of 8.1.11.
+// model (rebindNeverForModel), where the rule is not in effect. As of 8.1.13 (8.1.12 returns the binding's provider
+// from the look-ups Pick and explicitAffinityBinding use: the same places, under new names).
 var provimuxCacheReads = map[string][]string{
-	"Get":                           {"selector.go:LookupAffinity"},
-	"GetAndRefreshWithBinding":      {"selector.go:explicitAffinityBinding"},
-	"PeekWithBinding":               {"selector.go:explicitAffinityBinding", "selector.go:peekRequestBinding"},
-	"getWithAffinityOnly":           {"selector.go:Pick"},
-	"latestParentAffinityAuth":      {"selector.go:Pick", "selector.go:pickAntigravityKeepaliveReadOnly"},
-	"latestSessionAuth":             {"selector.go:LookupAffinity", "selector.go:peekRequestBinding"},
-	"latestSessionAuthWithState":    {"selector.go:Pick", "selector.go:pickAntigravityKeepaliveReadOnly"},
-	"latestSessionBindingWithState": {"selector.go:explicitAffinityBinding", "selector.go:ownSessionCrossAccountHistory"},
-	"peekWithAffinityOnly":          {"selector.go:pickAntigravityKeepaliveReadOnly"},
-	"releasedSessionHistory":        {"selector.go:Pick"},
+	"Get":                              {"selector.go:LookupAffinity"},
+	"PeekWithBinding":                  {"selector.go:peekRequestBinding"},
+	"getAndRefreshWithBindingProvider": {"selector.go:explicitAffinityBinding"},
+	"getWithAffinityOnly":              {"selector.go:Pick"},
+	"latestParentAffinityAuth":         {"selector.go:Pick", "selector.go:pickAntigravityKeepaliveReadOnly"},
+	"latestSessionAuth":                {"selector.go:LookupAffinity", "selector.go:peekRequestBinding"},
+	"latestSessionAuthWithState":       {"selector.go:Pick", "selector.go:pickAntigravityKeepaliveReadOnly"},
+	"latestSessionBindingWithProvider": {"selector.go:Pick", "selector.go:explicitAffinityBinding"},
+	"latestSessionBindingWithState":    {"selector.go:ownSessionCrossAccountHistory"},
+	"peekWithAffinityOnly":             {"selector.go:pickAntigravityKeepaliveReadOnly"},
+	"peekWithBindingProvider":          {"selector.go:explicitAffinityBinding"},
+	"releasedSessionHistory":           {"selector.go:Pick"},
 	// The selector's readers, by caller.
 	"explicitAffinityBinding": {"selector.go:Pick", "selector.go:pickAntigravityKeepaliveReadOnly"},
 	"peekRequestBinding":      {"conductor_home.go:findAllAntigravityCreditsCandidateAuths", "conductor_selection.go:shouldRetryAfterErrorWithAttempted", "selector.go:peekBoundAuthForRequest"},
