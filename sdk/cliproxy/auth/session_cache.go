@@ -25,6 +25,7 @@ type sessionBinding struct {
 	primaryKeySessionIDs map[string]string
 	provider             string
 	sequence             uint64
+	provimuxBorn         uint64 // Provimux: session-route, the binding's incarnation (provimux_session_born.go)
 }
 
 // sessionEntry stores an auth binding, its identifier aliases, and expiration.
@@ -56,6 +57,7 @@ type SessionCache struct {
 	releasedAuths       *sessionReleaseTracker
 	releasedHistory     *sessionHistoryTracker
 	protectModel        func(string) bool
+	provimuxBirths      uint64 // Provimux: session-route, the last incarnation given (provimux_session_born.go)
 }
 
 type sessionReleaseEntry struct {
@@ -1332,6 +1334,7 @@ func (c *SessionCache) MarkSessionCrossAccountForAuth(sourceAuthID string, sessi
 }
 
 func (c *SessionCache) replaceAliasGroupsLocked(authID string, expiresAt time.Time, aliases []string, binding sessionBinding, crossAccount bool, previousGroups ...sessionEntry) {
+	binding.provimuxBorn = c.provimuxBornLocked(authID, aliases, binding.provimuxBorn, previousGroups) // Provimux: session-route
 	for _, previous := range previousGroups {
 		c.removeAliasGroupLocked(previous)
 	}
