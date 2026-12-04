@@ -100,19 +100,25 @@ func putExampleDays(t *testing.T, store *testStore) {
 	}
 }
 
-var exampleExceptions = []string{"observed_at", "recording.saved_at", "prices"}
+var exampleExceptions = []string{"observed_at", "recording.saved_at"}
 
-// The examples of the design are what the code gives (05, section 4: "the examples").
+// Query the examples through the live reader against archived v1 days.
 func TestTheExamples(t *testing.T) {
 	store := openTestStore(t, "")
 	putExampleDays(t, store)
-	env := newTestEnv(t, store)
-	env.prices.set(map[string]modellists.PublishedPrice{}, testNow) // a dataset is held; devin/swe-2 has no price in it
-	answer := env.query(t, "period=month&group=kind&group=key&group=kind,provider,host")
+	query := func(store *testStore, raw string) *Response {
+		t.Helper()
+		env := newTestEnv(t, store)
+		opts := env.r.opts
+		opts.useReceipts = true
+		opts.store = func() (localStore, error) { return store.inner, nil }
+		env.r = newRecorder(opts)
+		return env.query(t, raw)
+	}
+	answer := query(store, "period=month&group=kind&group=key&group=kind,provider,host")
 	diffJSON(t, generic(t, answer, exampleExceptions...), generic(t, readDesign(t, "examples/savings-month.json"), exampleExceptions...))
 
-	empty := newTestEnv(t, openTestStore(t, ""))
-	diffJSON(t, generic(t, empty.query(t, "period=today"), exampleExceptions...),
+	diffJSON(t, generic(t, query(openTestStore(t, ""), "period=today"), exampleExceptions...),
 		generic(t, readDesign(t, "examples/savings-empty.json"), exampleExceptions...))
 }
 
