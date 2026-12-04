@@ -12,6 +12,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -340,7 +341,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 
 	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	httpResp, err := doClaudeUpstreamRequest(httpClient, httpReq)
+	httpResp, err := doClaudeUpstreamRequest(httpClient, httpReq, helps.KeeperClaudeRequest{
+		Auth: auth, Config: e.cfg, Secret: apiKey, Bearer: claudeCredentialUsesOAuth(auth, apiKey),
+		Fast: fastRequest, Body: bodyForUpstream, Track: reporter.TrackHTTPClient,
+	})
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return nil, wrapClaudeFastRequestError(fastRequest, 0, err)
@@ -431,7 +435,14 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			}
 		}
 
-		streamBody := threadBetas.StreamReader(decodedBody, func(messageID string) {
+		var rawStream io.Reader = decodedBody
+		attempt := keeperpin.CurrentAttempt(ctx)
+		var proof *keeperpin.StreamReader
+		if attempt != nil && attempt.Wire != nil {
+			proof = &keeperpin.StreamReader{Reader: rawStream, Wire: attempt.Wire, AllowBare: attempt.Admit == nil}
+			rawStream = proof
+		}
+		streamBody := threadBetas.StreamReader(rawStream, func(messageID string) {
 			commitClaudeContinuity(diagnosticsState, messageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
 			e.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, messageID)
 		})
@@ -506,6 +517,17 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 					case <-ctx.Done():
 					}
 					return
+				}
+			}
+			if upstreamCompleted && proof != nil {
+				if attempt.Admit == nil {
+					proof.FinishOrdinary()
+				} else {
+					_, errTail := io.Copy(io.Discard, proof)
+					if errTail != nil || !proof.Wire.ValidTerminal.Load() || ctx.Err() != nil {
+						emitResponseError(statusErr{code: http.StatusBadGateway, msg: "invalid Claude stream completion"})
+						return
+					}
 				}
 			}
 			if upstreamCompleted {

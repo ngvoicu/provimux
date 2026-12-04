@@ -21,6 +21,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	internallogging "github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -639,15 +640,25 @@ func (r *UsageReporter) buildAdditionalModelRecord(model string, detail usage.De
 }
 
 func (r *UsageReporter) PublishFailure(ctx context.Context, errs ...error) {
-	r.publishWithOutcome(ctx, usage.Detail{}, true, r.failFromErrors(ctx, errs...))
+	r.PublishFailureWithDetail(ctx, usage.Detail{}, errs...)
 }
 
 func (r *UsageReporter) PublishFailureWithDetail(ctx context.Context, detail usage.Detail, errs ...error) {
+	for _, err := range errs {
+		if errors.Is(err, keeperpin.ErrRefused) {
+			return
+		}
+	}
 	r.publishWithOutcome(ctx, detail, true, r.failFromErrors(ctx, errs...))
 }
 
 func (r *UsageReporter) TrackFailure(ctx context.Context, errPtr *error) {
 	if r == nil || errPtr == nil {
+		return
+	}
+	// Guarded preparation errors are local refusals until the model request
+	// reaches the transport. Only a released request counts as provider usage.
+	if keeperpin.Guarded(ctx) && !cliproxyexecutor.UpstreamAttempted(ctx) {
 		return
 	}
 	if *errPtr != nil {
