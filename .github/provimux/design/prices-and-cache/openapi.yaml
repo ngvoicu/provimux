@@ -342,11 +342,12 @@ components:
             the executors, so for that instant a list can state the new configuration while a
             request still leaves under the old one.
 
-            The Claude executor reports `{"cache.retention": "1h"}` when cloaking is on and the
-            account either configures `cloak.cache-ttl: 1h` or uses the Claude Code fingerprint
-            with the setting unset. It reports `{}` when cloaking is off, the setting is `5m`,
-            or Anthropic has reported usage credits for the account. This is the ordinary-turn
-            default for Claude accounts and for Kimi requests in Claude's Messages format.
+            With cloaking on, the Claude executor reports `{"cache.retention": "1h"}` for an
+            explicit `cloak.cache-ttl: 1h`, including on usage credits. With the setting unset,
+            a Claude Code fingerprint gets the same default until Anthropic reports usage credits
+            for the account. It reports `{}` when cloaking is off, the setting is `5m`, or usage
+            credits are confirmed with the setting unset. This is the ordinary-turn default for
+            Claude accounts and for Kimi requests in Claude's Messages format.
 
             Explicit caller cache markers can change the TTL on the wire. For example, an
             ordinary request with only explicit `5m` markers keeps that TTL. Probes, title helpers,
