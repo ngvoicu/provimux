@@ -512,11 +512,8 @@ func TestStartTwice(t *testing.T) {
 		r.opts.location = bucharest
 	})
 	recorded := func() int64 {
-		var n int64
-		for _, d := range (&testEnv{r: r}).waiting() {
-			n += d.requests()
-		}
-		return n
+		t.Helper()
+		return receiptQuery(t, r, "all").Totals.Requests
 	}
 
 	// Before Start a published record is not recorded. Start runs once per process: a later run of this test in the
