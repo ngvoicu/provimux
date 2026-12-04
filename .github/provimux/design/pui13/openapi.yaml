@@ -1,12 +1,11 @@
 openapi: 3.1.0
 info:
   title: Provimux management endpoints for the console
-  version: "1"
+  version: "2"
   description: |
     Read-only endpoints that exist only in Provimux (github.com/ngvoicu/provimux), under
     /v8/management/provimux/. Stock CLIProxyAPI answers 404 on these paths, and so does a Provimux older
-    than an endpoint; the console (provimux-ui) hides the matching page then, or falls back to an older
-    endpoint (model-lists, then live-lists).
+    than an endpoint; the console (provimux-ui) hides the matching page then.
 
     Rules of the contract:
     - Every property listed as required is always present. A value that is not known is null.
@@ -54,32 +53,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/Absent"
-  /provimux/live-lists:
-    get:
-      operationId: provimuxLiveLists
-      summary: Per login whose vendor list Provimux fetches, whether its model list is live or the catalog
-      description: |
-        Kept for consoles released before /provimux/model-lists. Its providers list grows as Provimux fetches
-        more vendors' lists (claude, codex, meta; since model-lists P2 also devin, kimi, xai, gemini).
-      responses:
-        "200":
-          description: The state of the live model lists.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/LiveListsResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/Absent"
-        "503":
-          description: The live-list fetcher's state is not available in this binary. Not a sign of absence.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
   /provimux/model-lists:
     get:
       operationId: provimuxModelLists
@@ -127,23 +100,23 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-  /provimux/names:
+  /provimux/virtual-models:
     get:
-      operationId: provimuxNames
-      summary: The names the owner set, every other name his accounts offer, and what was asked for and refused
+      operationId: provimuxVirtualModels
+      summary: The virtual models the owner set, every other model name offered by accounts, and what was asked for and refused
       description: |
-        The state of models.only-my-names (design: only-my-names.md, section 16). The answer has the same shape
-        whether the switch is on or off: with it off, `others` is what would stop being served. It is computed
-        when asked, from the rule in force and from what the accounts register at that moment: the same rule
-        value and the same registry every model list and every request are checked against. Usage is not here:
+        The state of models.only-virtual-models (design: only-virtual-models.md, section 16). The answer has the
+        same shape whether the switch is on or off: with it off, `others` is what would stop being served. It is
+        computed when asked, from the rule in force and from what the accounts register at that moment: the same
+        rule value and the same registry every model list and every request are checked against. Usage is not here:
         join `others` with GET /provimux/savings?group=model&include=requested_models.
       responses:
         "200":
-          description: The names and the state of the switch.
+          description: The virtual models and the state of the switch.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/NamesResponse"
+                $ref: "#/components/schemas/VirtualModelsResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -424,8 +397,8 @@ components:
           type: array
           description: |
             Sorted by id. Every model at least one enabled credential registered, also while all its routes are
-            cooling. While models.only-my-names applies, only the names it serves (GET /provimux/names lists the
-            rest under others); the rule is read as the answer is made.
+            cooling. While models.only-virtual-models applies, only the models it serves (GET
+            /provimux/virtual-models lists the rest under others); the rule is read as the answer is made.
           items:
             $ref: "#/components/schemas/Model"
     LiveListFailure:
@@ -445,77 +418,6 @@ components:
         http_status:
           type: [integer, "null"]
           description: The provider's status, for category http_status; otherwise null.
-    LiveListLogin:
-      type: object
-      required:
-        - auth_index
-        - provider
-        - login
-        - disabled
-        - source
-        - fetching
-        - fetched_at
-        - listed_models
-        - registered_models
-        - last_failure
-      properties:
-        auth_index:
-          type: [string, "null"]
-        provider:
-          type: string
-          example: claude
-        login:
-          $ref: "#/components/schemas/Login"
-        disabled:
-          type: boolean
-          description: The login is switched off and is never fetched.
-        source:
-          type: string
-          description: |
-            "live": models.live-lists is on and a list of this account is held, so it filters the login's models.
-            "catalog": the built-in catalog is used unchanged (the option is off, or no list of this account is
-            held). Clients treat other values as unknown.
-          example: live
-        fetching:
-          type: boolean
-          description: A fetch for this login is running now.
-        fetched_at:
-          oneOf:
-            - $ref: "#/components/schemas/Timestamp"
-            - type: "null"
-          description: When the held list of this account arrived. Null without one.
-        listed_models:
-          type: [integer, "null"]
-          description: How many model ids the provider returned. Null without a list.
-        registered_models:
-          type: integer
-          description: How many models the login serves now.
-        last_failure:
-          oneOf:
-            - $ref: "#/components/schemas/LiveListFailure"
-            - type: "null"
-          description: |
-            The account's last fetch, when it failed; null once a fetch succeeds, and for an earlier account in the
-            same auth file. With source "live" the previous list is kept.
-    LiveListsResponse:
-      type: object
-      required: [observed_at, enabled, providers, logins]
-      properties:
-        observed_at:
-          $ref: "#/components/schemas/Timestamp"
-        enabled:
-          type: boolean
-          description: The models.live-lists option.
-        providers:
-          type: array
-          description: Providers whose logins have live lists. Logins of other providers and all API keys keep the catalog and are not listed.
-          items:
-            type: string
-        logins:
-          type: array
-          description: Sorted by provider, login name, auth_index. Disabled logins included.
-          items:
-            $ref: "#/components/schemas/LiveListLogin"
     ModelListSource:
       type: string
       description: |
@@ -531,7 +433,7 @@ components:
       example: live
     ModelListsResponse:
       type: object
-      required: [observed_at, options, built_in, published, login_types, logins, keys]
+      required: [observed_at, options, built_in, readings, login_types, logins, keys]
       properties:
         observed_at:
           $ref: "#/components/schemas/Timestamp"
@@ -556,18 +458,18 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/Timestamp"
                 - type: "null"
-        published:
+        readings:
           type: object
           required: [state, dataset_version, generated_at, fetched_at, from_cache, last_failure]
           properties:
             state:
               type: string
               description: |
-                "held": a providers.dev document is held. "none": never fetched and nothing cached. "off": the
+                "held": a providers.dev readings catalog is held. "none": never fetched and nothing cached. "off": the
                 option is off. Clients treat other values as unknown. dataset_version and generated_at are the
-                document's; fetched_at is when it arrived (a 304 does not change it); from_cache: read from the
+                catalog's; fetched_at is when it arrived (a 304 does not change it); from_cache: read from the
                 disk at start and not confirmed by providers.dev since; last_failure: the last fetch, when it failed
-                (http_status, invalid_response for a malformed, incomplete or older document, network).
+                (http_status, invalid_response for a malformed, incomplete or older snapshot, network).
               example: "off"
             dataset_version:
               type: [string, "null"]
@@ -948,43 +850,44 @@ components:
           type: integer
           minimum: 0
           description: Refusals after which the client went away during the wait; the executor was not called a second time.
-    NamesResponse:
+    VirtualModelsResponse:
       type: object
-      required: [observed_at, only_my_names, applied, names, keep_ignored, others, refused]
+      required: [observed_at, only_virtual_models, applied, virtual_models, keep_ignored, others, refused]
       description: |
         The rule in force and what the accounts register, both read as the answer is made. The rule in force
         is the one of the last config the gateway committed; lists and requests follow it from that instant,
         whatever the accounts are doing. A write of the config answers just before its config is committed:
         the answer reflects a write once applied.config_etag equals the ETag the write returned. Every
-        registered name is in exactly one of names (as a name or one of its copies) and others.
+        registered name is in exactly one of virtual_models (as a virtual model or one of its copies) and others.
       properties:
         observed_at:
           $ref: "#/components/schemas/Timestamp"
-        only_my_names:
-          $ref: "#/components/schemas/OnlyMyNamesState"
+        only_virtual_models:
+          $ref: "#/components/schemas/OnlyVirtualModelsState"
         applied:
-          $ref: "#/components/schemas/NamesApplied"
-        names:
+          $ref: "#/components/schemas/RuleApplied"
+        virtual_models:
           type: array
           description: |
-            Every name the owner set: the names of the config in force (alias rows and keep), exactly as written
-            (trimmed). An alias that exists only in a login's own file is not one of them: it is under others
-            until keep lists it. Never also in others. Sorted by name, without case.
+            Every virtual model the owner set: the virtual models of the config in force (alias rows and keep),
+            exactly as written (trimmed). An alias that exists only in a login's own file is not one of them: it
+            is under others until keep lists it. Never also in others. Sorted by name, without case.
           items:
-            $ref: "#/components/schemas/OwnName"
+            $ref: "#/components/schemas/VirtualModel"
         keep_ignored:
           type: array
-          description: Entries of models.only-my-names.keep the gateway ignores.
+          description: Entries of models.only-virtual-models.keep the gateway ignores.
           items:
             $ref: "#/components/schemas/KeepIgnored"
         others:
           type: array
           description: |
             Every name an enabled account (or a plugin executor) registers now that a request could not be
-            served under (not one of the owner's names, nor a copy of one under a prefix the config declares, nor
-            one of them with a thinking suffix), with the accounts that register it; an alias in a login's own
-            file, and a copy under a prefix set only in a login's own file, included. Spellings that differ only in case are different names. Not listed to clients and refused
-            when only_my_names.enabled and applies; served otherwise (then it is what would stop being served).
+            served under (not one of the owner's virtual models, nor a copy of one under a prefix the config
+            declares, nor one of them with a thinking suffix), with the accounts that register it; an alias in a
+            login's own file, and a copy under a prefix set only in a login's own file, included. Spellings that
+            differ only in case are different names. Not listed to clients and refused when
+            only_virtual_models.enabled and applies; served otherwise (then it is what would stop being served).
             Sorted by name, without case.
           items:
             $ref: "#/components/schemas/OtherName"
@@ -993,13 +896,13 @@ components:
             - $ref: "#/components/schemas/RefusedNames"
             - type: "null"
           description: Null while the rule in force is off or does not apply.
-    OnlyMyNamesState:
+    OnlyVirtualModelsState:
       type: object
       required: [enabled, applies, not_applied]
       properties:
         enabled:
           type: boolean
-          description: models.only-my-names.enabled of the rule in force (see NamesApplied).
+          description: models.only-virtual-models.enabled of the rule in force (see RuleApplied).
         applies:
           type: boolean
           description: False when the gateway does not decide names itself; then nothing is held back.
@@ -1007,11 +910,11 @@ components:
           type: [string, "null"]
           description: Why it does not apply; null when it does. Clients treat a value they do not know as not applying.
           enum: [home, null]
-    NamesApplied:
+    RuleApplied:
       type: object
-      required: [generation, config_etag, applying]
+      required: [generation, config_etag]
       description: |
-        Which rule of models.only-my-names is in force: the one every model list and every request is checked
+        Which rule of models.only-virtual-models is in force: the one every model list and every request is checked
         against as this answer is made. A write of the config answers with an ETag; the answer reflects that
         write once config_etag equals it.
       properties:
@@ -1022,11 +925,6 @@ components:
         config_etag:
           type: [string, "null"]
           description: The config API's ETag (quoted SHA-256 of the file) of the config whose rule is in force; null when not known.
-        applying:
-          type: boolean
-          description: |
-            Always false: a rule is in force from the instant it is set, and nothing is on its way. Kept so that
-            a console written for the earlier answer needs no change.
     ServedCopy:
       type: object
       required: [id, accounts]
@@ -1034,14 +932,15 @@ components:
         id:
           type: string
           description: |
-            The id as clients send it: the name under a prefix the config declares ("team-a/opus" for "opus"), or
-            the name with a thinking suffix registered as an id ("opus(high)"). A copy that is itself one of the
-            owner's names (kept in full) is listed here and also has its own row in names.
+            The id as clients send it: the virtual model under a prefix the config declares ("team-a/opus" for
+            "opus"), or the virtual model with a thinking suffix registered as an id ("opus(high)"). A copy that
+            is itself one of the owner's virtual models (kept in full) is listed here and also has its own row in
+            virtual_models.
         accounts:
           type: integer
           minimum: 1
           description: Enabled accounts that register it now.
-    OwnName:
+    VirtualModel:
       type: object
       required: [name, set_by, accounts, copies]
       properties:
@@ -1053,12 +952,11 @@ components:
           minItems: 1
           description: |
             alias: an alias row of the config (an API key's models row whose alias differs from its name, or an
-            oauth-model-alias row). keep: models.only-my-names.keep. login-file is no longer given (an alias in a
-            login's own file is not a name of the config); the value stays in the enum for older consoles.
-            A name is the owner's or it is not: every account that registers it serves it, as with the switch off.
+            oauth-model-alias row). keep: models.only-virtual-models.keep.
+            A name is a virtual model or it is not: every account that registers it serves it, as with the switch off.
           items:
             type: string
-            enum: [alias, keep, login-file]
+            enum: [alias, keep]
         accounts:
           type: integer
           minimum: 0
@@ -1070,11 +968,11 @@ components:
         copies:
           type: array
           description: |
-            The registered ids served through the name that are not the name itself: its copies under a prefix
-            the config declares on a key or provider entry ("team-a/opus"), and its spellings with a thinking
-            suffix that an account registers as ids ("opus(high)", "team-a/opus(high)"). An id that is also one
-            of the owner's names in full (kept "team-a/opus" or "opus(high)") is here and has its own row. Not
-            counted in accounts. Sorted by id.
+            The registered ids served through the virtual model that are not the virtual model itself: its copies
+            under a prefix the config declares on a key or provider entry ("team-a/opus"), and its spellings with a
+            thinking suffix that an account registers as ids ("opus(high)", "team-a/opus(high)"). An id that is also
+            a virtual model in full (kept "team-a/opus" or "opus(high)") is here and has its own row. Not counted in
+            accounts. Sorted by id.
           items:
             $ref: "#/components/schemas/ServedCopy"
     KeepIgnored:

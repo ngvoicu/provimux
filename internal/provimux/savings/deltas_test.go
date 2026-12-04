@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 )
 
 func (s *testStore) setFail(errSet, errGet error) {
@@ -163,8 +162,8 @@ func TestDeltasQueryAndSaveDoNotInterleave(t *testing.T) {
 // While its first write is in flight a query waits for it.
 func TestDeltasRecordedOnlyFromDisk(t *testing.T) {
 	id, cr := "anthropic/claude-opus-5-5", 0.1
-	list := func(in float64) map[string]modellists.PublishedPrice {
-		return map[string]modellists.PublishedPrice{id: pp(in, 10, &cr)}
+	list := func(in float64) map[string]publishedPrice {
+		return map[string]publishedPrice{id: pp(in, 10, &cr)}
 	}
 
 	// A failed write.
@@ -232,7 +231,7 @@ func TestDeltasRecordedOnlyFromDisk(t *testing.T) {
 func TestDeltasFullStoreDoesNotFoldInTheNext(t *testing.T) {
 	a, b := openTestStore(t, ""), openTestStore(t, "")
 	env := newTestEnv(t, a)
-	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(2, 10, nil)}, testNow)
+	env.prices.set(map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(2, 10, nil)}, testNow)
 	for i := range maxRows {
 		env.record(claudeRecord("claude-opus-5-5", fmt.Sprintf("key-%04d", i), 10, 0, 0, 2))
 	}
@@ -410,14 +409,14 @@ func TestDeltasSwitchLandsInTheNewStore(t *testing.T) {
 func TestDeltasStoreOffThenOn(t *testing.T) {
 	store := openTestStore(t, "")
 	first := newTestEnv(t, store)
-	first.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
+	first.prices.set(map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	first.record(claudeRecord("claude-opus-5-5", "client-key-off-on-00001", 10, 0, 0, 1))
 	first.round()
 	_, secret, _ := decodeMeta(store.raw(t, metaKey))
 	fileBefore := store.raw(t, dayKey(today))
 
 	env := newTestEnv(t, store)
-	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
+	env.prices.set(map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	env.off.Store(true)
 	env.record(claudeRecord("claude-opus-5-5", "client-key-off-on-00001", 10, 0, 0, 1))
 	env.record(claudeRecord("claude-opus-5-5", "client-key-off-on-00001", 10, 0, 0, 1))
@@ -649,7 +648,7 @@ func TestFoldedKeysLeaveNoIDs(t *testing.T) {
 // makes it false, and a good one true again.
 func TestPersistentFollowsOnlyTheDays(t *testing.T) {
 	cr := 0.1
-	list := map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(2, 10, &cr)}
+	list := map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(2, 10, &cr)}
 	store := openTestStore(t, "")
 	gate := &rejectKey{localStore: store}
 	env := newTestEnv(t, store)
