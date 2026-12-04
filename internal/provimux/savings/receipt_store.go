@@ -59,9 +59,10 @@ func (g CoverageGap) with(other CoverageGap) CoverageGap {
 }
 
 type pendingReceipt struct {
-	day   string
-	scope string
-	data  []byte
+	day         string
+	scope       string
+	data        []byte
+	conflicting bool
 }
 
 type v2Recorder struct {
@@ -202,11 +203,28 @@ func minDay(a, b string) string {
 // ChangeStore serializes the configured Bolt switch with Savings flushes and
 // queries. Admission keeps its existing mode until the switch commits.
 func ChangeStore(persistent bool, path string, switchStore func()) {
-	r := defaultRecorder
+	defaultRecorder.changeStore(persistent, path, switchStore)
+}
+
+func (r *recorder) changeStore(persistent bool, path string, switchStore func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	switchStore()
+	if switchStore != nil {
+		switchStore()
+	}
 	r.changeScopeLocked(persistent, path)
+}
+
+func (r *recorder) markPendingConflicting(id string, expectedData []byte) {
+	v := r.v2
+	v.mu.Lock()
+	v.integrity = true
+	if cur := v.pending[id]; cur != nil && !cur.conflicting && (expectedData == nil || bytes.Equal(cur.data, expectedData)) {
+		cp := *cur
+		cp.conflicting = true
+		v.pending[id] = &cp
+	}
+	v.mu.Unlock()
 }
 
 func (r *recorder) changeScopeLocked(persistent bool, scope string) {
@@ -226,13 +244,16 @@ func (r *recorder) changeScopeLocked(persistent bool, scope string) {
 			clear(v.memory)
 		} else {
 			for _, pending := range v.pending {
+				if pending.conflicting {
+					v.integrity = true
+					continue
+				}
 				var rec receipt
 				if err := json.Unmarshal(pending.data, &rec); err == nil {
 					r.foldMemoryLocked(rec)
 				}
 			}
 			clear(v.pending)
-			v.integrity = false
 		}
 		r.lastSavedAt = time.Time{}
 	}
@@ -277,16 +298,22 @@ func (r *recorder) saveReceipts(ctx context.Context) {
 		}
 		v.mu.Unlock()
 	}
-	markIntegrityError := func() error {
-		v.mu.Lock()
-		v.integrity = true
-		v.mu.Unlock()
+	markIntegrityError := func(id string, data []byte) error {
+		r.markPendingConflicting(id, data)
 		_, err := store.KVSetNX(ctx, integrityErrorKey, []byte("true"), 0)
 		return err
 	}
 	allSaved := true
 	for _, id := range slices.Sorted(maps.Keys(pending)) {
 		item := pending[id]
+		if item.conflicting {
+			if err := markIntegrityError(id, item.data); err != nil {
+				r.failed(err)
+				return
+			}
+			allSaved = false
+			continue
+		}
 		payloadHash := receiptPayloadSHA256(item.data)
 		anchorKey := receiptIDPrefix + id
 		anchorData, err := json.Marshal(receiptIDAnchor{Day: item.day, SHA256: payloadHash})
@@ -314,7 +341,7 @@ func (r *recorder) saveReceipts(ctx context.Context) {
 					return
 				}
 				if !bytes.Equal(value, item.data) {
-					if err := markIntegrityError(); err != nil {
+					if err := markIntegrityError(id, item.data); err != nil {
 						r.failed(err)
 						return
 					}
@@ -330,7 +357,7 @@ func (r *recorder) saveReceipts(ctx context.Context) {
 			}
 			var anchor receiptIDAnchor
 			if json.Unmarshal(rawAnchor, &anchor) != nil || anchor.Day == "" || anchor.SHA256 == "" {
-				if err := markIntegrityError(); err != nil {
+				if err := markIntegrityError(id, item.data); err != nil {
 					r.failed(err)
 					return
 				}
@@ -338,7 +365,7 @@ func (r *recorder) saveReceipts(ctx context.Context) {
 				continue
 			}
 			if _, dayErr := parseDay(anchor.Day); dayErr != nil || anchor.Day != item.day || anchor.SHA256 != payloadHash {
-				if err := markIntegrityError(); err != nil {
+				if err := markIntegrityError(id, item.data); err != nil {
 					r.failed(err)
 					return
 				}
@@ -363,7 +390,7 @@ func (r *recorder) saveReceipts(ctx context.Context) {
 						return
 					}
 					if !bytes.Equal(existing, item.data) {
-						if err := markIntegrityError(); err != nil {
+						if err := markIntegrityError(id, item.data); err != nil {
 							r.failed(err)
 							return
 						}
@@ -372,7 +399,7 @@ func (r *recorder) saveReceipts(ctx context.Context) {
 					}
 				}
 			} else if !bytes.Equal(existing, item.data) {
-				if err := markIntegrityError(); err != nil {
+				if err := markIntegrityError(id, item.data); err != nil {
 					r.failed(err)
 					return
 				}
