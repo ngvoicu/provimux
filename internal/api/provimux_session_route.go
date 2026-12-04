@@ -16,6 +16,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/claude"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	coresession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 )
@@ -38,6 +39,7 @@ func (s *Server) registerProvimuxClientRoutes(v1 *gin.RouterGroup) {
 	}
 	v1.POST("/provimux/session-route", s.provimuxShowSessionRoute)
 	v1.POST("/provimux/session-route/release", s.provimuxReleaseSessionRoute)
+	v1.POST("/provimux/keeper/messages", s.provimuxKeeperQuote, claude.NewClaudeCodeAPIHandler(s.handlers).ClaudeMessages)
 }
 
 // provimuxSessionRouteRequest is ShowRequest or ReleaseRequest, read strictly.
