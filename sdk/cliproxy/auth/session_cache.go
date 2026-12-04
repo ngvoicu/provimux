@@ -25,7 +25,7 @@ type sessionBinding struct {
 	primaryKeySessionIDs map[string]string
 	provider             string
 	sequence             uint64
-	provimuxBorn         uint64 // Provimux: session-route, the binding's incarnation (provimux_session_born.go)
+	provimuxKeyBorn      map[string]uint64 // Provimux: session-route incarnations by key, immutable once stored
 }
 
 // sessionEntry stores an auth binding, its identifier aliases, and expiration.
@@ -593,6 +593,7 @@ func compactBindingPrimaryKeySessionIDs(aliases []string, keySessionIDs map[stri
 }
 
 func pruneBindingAliasesToKeys(aliases []string, binding sessionBinding) sessionBinding {
+	binding.provimuxKeyBorn = provimuxPruneKeyBorn(aliases, binding.provimuxKeyBorn) // Provimux: session-route
 	binding.primaryKeySessionIDs = compactBindingPrimaryKeySessionIDs(aliases, binding.primaryKeySessionIDs)
 	if len(binding.aliasSessionIDs) == 0 {
 		binding.aliasSessionIDs = nil
@@ -685,6 +686,7 @@ func mergeAddedAliasesIntoBinding(base, added sessionBinding) sessionBinding {
 }
 
 func removeDeletedKeyFromBinding(binding sessionBinding, deletedKey string, surviving []string) sessionBinding {
+	binding.provimuxKeyBorn = provimuxPruneKeyBorn(surviving, binding.provimuxKeyBorn) // Provimux: session-route
 	deletedSID := binding.aliasKeySessionIDs[deletedKey]
 	if deletedSID != "" {
 		for _, key := range surviving {
@@ -1122,6 +1124,7 @@ func (c *SessionCache) setAliasesLocked(authID string, binding sessionBinding, r
 				selectedPreviousAuthID = previous.authID
 			}
 		}
+		binding.provimuxKeyBorn = nil // Provimux: renew from live keys on authID, independently of inherited metadata.
 		if selectedPreviousAuthID != "" && selectedPreviousAuthID != authID {
 			// Never carry an older credential's provider onto a different bound credential.
 			binding.provider = added.provider
@@ -1200,6 +1203,7 @@ func (c *SessionCache) setAliasesLocked(authID string, binding sessionBinding, r
 		if !ok || current.binding.sequence != peer.binding.sequence || current.authID == authID {
 			continue
 		}
+		current.binding.provimuxKeyBorn = c.provimuxBornLocked(authID, current.aliases, nil) // Provimux: the peer changed accounts.
 		current.authID = authID
 		current.crossAccount = true
 		c.groups[key] = current
@@ -1334,7 +1338,8 @@ func (c *SessionCache) MarkSessionCrossAccountForAuth(sourceAuthID string, sessi
 }
 
 func (c *SessionCache) replaceAliasGroupsLocked(authID string, expiresAt time.Time, aliases []string, binding sessionBinding, crossAccount bool, previousGroups ...sessionEntry) {
-	binding.provimuxBorn = c.provimuxBornLocked(authID, aliases, binding.provimuxBorn, previousGroups) // Provimux: session-route
+	bindingCopy := pruneBindingAliasesToKeys(aliases, binding)
+	bindingCopy.provimuxKeyBorn = c.provimuxBornLocked(authID, aliases, bindingCopy.provimuxKeyBorn) // Provimux: session-route
 	for _, previous := range previousGroups {
 		c.removeAliasGroupLocked(previous)
 	}
@@ -1345,7 +1350,6 @@ func (c *SessionCache) replaceAliasGroupsLocked(authID string, expiresAt time.Ti
 	if existing, ok := c.groups[primaryKey]; ok {
 		c.removeAliasGroupLocked(existing)
 	}
-	bindingCopy := pruneBindingAliasesToKeys(aliases, binding)
 	entry := sessionEntry{authID: authID, expiresAt: expiresAt, aliases: append([]string(nil), aliases...), binding: bindingCopy, crossAccount: crossAccount}
 	c.groups[primaryKey] = entry
 	if bindingCopy.sequence != 0 {
