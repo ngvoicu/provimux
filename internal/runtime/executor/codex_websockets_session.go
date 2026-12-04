@@ -52,6 +52,7 @@ func (c *websocketConnectionCloser) Close() error {
 
 type codexWebsocketSession struct {
 	sessionInstructions helps.CodexInstructionChain
+	effortHistory       helps.CodexEffortHistory
 	sessionID           string
 
 	reqMu sync.Mutex
@@ -512,7 +513,7 @@ func (s *codexWebsocketSession) detachConnection(conn *websocket.Conn, lifecycle
 	matched := s.conn == conn
 	if matched {
 		closer = s.connCloser
-		s.conn = nil
+		s.setConnLocked(nil)
 		s.connCloser = nil
 		s.connCfg = nil
 		s.hasConnCfg = false
@@ -552,6 +553,33 @@ func websocketSessionTargetChanged(sess *codexWebsocketSession, authID string, w
 		return false
 	}
 	return !websocketSessionTargetMatches(sess, authID, wsURL, proxyURL, useSIWC...)
+}
+
+func (s *codexWebsocketSession) setConnLocked(conn *websocket.Conn) {
+	s.conn = conn
+	s.effortHistory.Bind(conn)
+}
+
+func (e *CodexWebsocketsExecutor) prepareWebsocketEffort(ctx context.Context, sess *codexWebsocketSession, auth *cliproxyauth.Auth, baseURL string, useSIWC bool, req *cliproxyexecutor.Request, opts *cliproxyexecutor.Options) helps.CodexEffortTurn {
+	if sess == nil {
+		// Non-streaming preparation precedes the existing request lock.
+		if sessionID := executionSessionIDFromOptions(*opts); sessionID != "" {
+			store := e.sessionStore()
+			store.mu.Lock()
+			sess = store.sessions[sessionID]
+			store.mu.Unlock()
+		}
+		if sess == nil {
+			return (*helps.CodexEffortHistory)(nil).Prepare(nil, req, opts)
+		}
+	}
+	authID := ""
+	if auth != nil {
+		authID = auth.ID
+	}
+	wsURL, _ := buildCodexResponsesWebsocketURL(strings.TrimSuffix(baseURL, "/") + "/responses")
+	conn, _ := existingWebsocketSessionConn(sess, authID, wsURL, executionProxyURL(ctx, sess.effectiveConfig(authID, e.cfg), auth), useSIWC)
+	return sess.effortHistory.Prepare(conn, req, opts)
 }
 
 func existingWebsocketSessionConn(sess *codexWebsocketSession, authID string, wsURL string, proxyURL string, useSIWC ...bool) (*websocket.Conn, *websocketConnectionCloser) {
@@ -628,7 +656,7 @@ func detachMismatchedWebsocketSessionConn(sess *codexWebsocketSession, authID st
 	closer := sess.connCloser
 	sess.lifecycle = nil
 	sess.lifecycleModel = ""
-	sess.conn = nil
+	sess.setConnLocked(nil)
 	sess.connCloser = nil
 	sess.connCfg = nil
 	sess.hasConnCfg = false
@@ -868,7 +896,7 @@ func (e *CodexWebsocketsExecutor) ensureUpstreamConnWithSIWC(ctx context.Context
 		logCodexWebsocketConnectedWithReused(sess, sess.sessionID, authID, wsURL, true)
 		return previous, previousCloser, nil, nil
 	}
-	sess.conn = conn
+	sess.setConnLocked(conn)
 	sess.connCloser = closer
 	sess.connCfg = e.cfg
 	sess.hasConnCfg = true
@@ -1102,7 +1130,7 @@ func (e *CodexWebsocketsExecutor) invalidateUpstreamConnWithNotify(sess *codexWe
 	closer := sess.connCloser
 	sess.lifecycle = nil
 	sess.lifecycleModel = ""
-	sess.conn = nil
+	sess.setConnLocked(nil)
 	sess.connCloser = nil
 	sess.connCfg = nil
 	sess.hasConnCfg = false
@@ -1237,7 +1265,7 @@ func closeCodexWebsocketSession(sess *codexWebsocketSession, reason string) {
 	closer := sess.connCloser
 	sess.lifecycle = nil
 	sess.lifecycleModel = ""
-	sess.conn = nil
+	sess.setConnLocked(nil)
 	sess.connCloser = nil
 	sess.connCfg = nil
 	sess.hasConnCfg = false

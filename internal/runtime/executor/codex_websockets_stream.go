@@ -89,6 +89,9 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		}
 	}
 
+	var handshake *http.Response
+	var rebuiltRetry bool
+prepare:
 	prepared, err := e.prepareCodexWebsocketStream(ctx, auth, req, opts, sess)
 	if err != nil {
 		unlockStreamSession()
@@ -158,11 +161,12 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		dialCtx = cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
 		conn, closer, respHS, errDial = e.ensureUpstreamConnWithSIWC(dialCtx, auth, sess, authID, wsURL, wsHeaders, useSIWC)
 	}
-	var upstreamHeaders http.Header
-	if respHS != nil {
-		upstreamHeaders = respHS.Header.Clone()
-	}
 	if errDial != nil {
+		if rebuiltRetry {
+			_ = recordWebsocketDialRetryFailure(ctx, e.cfg, wsReqLog, respHS, errDial)
+			unlockStreamSession()
+			return nil, errDial
+		}
 		if cliproxyexecutor.IsUpstreamWebsocketTurnError(errDial) {
 			unlockStreamSession()
 			return nil, codexWebsocketTurnEventID(errDial, originalPayload)
@@ -188,6 +192,16 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		unlockStreamSession()
 		return nil, errDial
 	}
+	if respHS != nil {
+		handshake = respHS
+	}
+	if prepared.effort.NeedsRebuild(conn) {
+		goto prepare // The parent belonged to the socket lost during preparation.
+	}
+	var upstreamHeaders http.Header
+	if handshake != nil && !rebuiltRetry {
+		upstreamHeaders = handshake.Header.Clone()
+	}
 	if errConn := prepared.sessionInstructions.OnConnection(conn); errConn != nil {
 		unlockStreamSession()
 		return nil, codexWebsocketTurnEventID(errConn, originalPayload)
@@ -197,7 +211,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		closeWebsocketAfterBindFailure(sess, conn, closer)
 		return nil, errBind
 	}
-	recordAPIWebsocketHandshake(ctx, e.cfg, respHS)
+	recordAPIWebsocketHandshake(ctx, e.cfg, handshake)
 	reporter.StartResponseTTFT()
 
 	if sess == nil {
@@ -256,6 +270,16 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				sess.clearActive(conn, readCh)
 				unlockStreamSession()
 				return nil, codexWebsocketTurnEventID(errConn, originalPayload)
+			}
+
+			if rebuiltRetry || prepared.effort.NeedsRebuild(nil) {
+				sess.clearActive(conn, readCh)
+				if rebuiltRetry {
+					unlockStreamSession()
+					return nil, errSend
+				}
+				rebuiltRetry = true
+				goto prepare
 			}
 
 			// Retry once with a new websocket connection for the same execution session.
@@ -536,6 +560,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				break
 			}
 
+			sess.effortHistory.Observe(conn, prepared.effort, payload)
 			prepared.sessionReceipt.Observe(payload)
 			eventType := ojson.GetBytesNoCopy(payload, "type").String()
 			isTerminalEvent := eventType == "response.completed" || eventType == "response.done" || eventType == "response.incomplete" || eventType == "response.failed" || eventType == "error"
@@ -801,6 +826,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				return
 			}
 
+			sess.effortHistory.Observe(conn, prepared.effort, payload)
 			prepared.sessionReceipt.Observe(payload)
 			eventType := ojson.GetBytesNoCopy(payload, "type").String()
 			isTerminalEvent := eventType == "response.completed" || eventType == "response.done" || eventType == "response.incomplete" || eventType == "response.failed" || eventType == "error"
@@ -907,6 +933,7 @@ type codexWebsocketPrepared struct {
 	multiAgentV2Conflict bool
 	sessionInstructions  helps.CodexInstructionTurn
 	sessionReceipt       helps.CodexInstructionReceipt
+	effort               helps.CodexEffortTurn
 
 	// Immutable pre-payload JSON value for duplex inheritance; never rebuild from clientBody.
 	// An empty Go string means absent, not an explicitly empty JSON string.
@@ -944,6 +971,16 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 		originalPayloadSource = opts.OriginalRequest
 	}
 	originalPayload := originalPayloadSource
+	var sess *codexWebsocketSession
+	if len(sessions) > 0 {
+		sess = sessions[0]
+	}
+	effort := e.prepareWebsocketEffort(ctx, sess, auth, baseURL, useSIWC, &req, &opts)
+	if len(opts.OriginalRequest) > 0 {
+		originalPayload = opts.OriginalRequest
+	} else {
+		originalPayload = req.Payload
+	}
 	targetModel := resolveResponsesSignatureTargetModel(baseModel, req, opts)
 	originalTranslated, body, updatesChanged, err := translateCodexRequestPairWithUpdateIntentContext(ctx, from, to, targetModel, originalPayload, req.Payload, true, isCompat)
 	if err != nil {
@@ -952,6 +989,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	originalTranslated = helps.SetStringIfDifferent(originalTranslated, "model", baseModel)
 	originalTranslated = syncCodexAPIKeyPromptCacheTTL(originalTranslated, auth, from, originalPayload)
 	doc := ojson.NewDoc(body)
+	effort.ObserveNormalized(doc, updatesChanged)
 	if shouldPreserveFullCodexOpenAIInclude(ctx, auth, baseURL, opts.Headers) {
 		originalTranslated = helps.PreserveCodexOpenAIResponsesInclude(originalTranslated, originalPayload, from)
 		helps.PreserveCodexOpenAIResponsesIncludeDoc(doc, req.Payload, from)
@@ -1014,15 +1052,12 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	if useSIWC {
 		applyCodexSIWCWebsocketBodyRulesDoc(doc, hasExplicitInstructions, cliproxyexecutor.Options{KeepTopLevelEffort: thinking.HasThinkingSuffix(req.Model)})
 	}
-	var sess *codexWebsocketSession
-	if len(sessions) > 0 {
-		sess = sessions[0]
-	}
 	sessionInstructions, errSession := e.prepareSessionInstructions(ctx, doc, auth, req, opts, sess, wsURL, useSIWC)
 	if errSession != nil {
 		return nil, errSession
 	}
 	helps.FinalizePayloadDoc(ctx, doc)
+	effort.Seal(doc)
 	body = doc.Bytes()
 	if errMarker := helps.ValidateCodexSessionInstructionMarker(body, from); errMarker != nil {
 		return nil, errMarker
@@ -1043,7 +1078,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 		responseFormat:       responseFormat,
 		to:                   to,
 		preserveNativeOutput: preserveNativeOutput,
-		originalPayload:      originalPayload,
+		originalPayload:      originalPayloadSource,
 		clientBody:           body,
 		upstreamModel:        upstreamModel,
 		wsURL:                wsURL,
@@ -1053,6 +1088,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 		optimizeMultiAgentV2: optimizeMultiAgentV2,
 		multiAgentV2Conflict: multiAgentV2Conflict,
 		sessionInstructions:  sessionInstructions,
+		effort:               effort,
 
 		unconfiguredInstructions: unconfiguredInstructions,
 	}, nil
