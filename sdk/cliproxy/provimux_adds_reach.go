@@ -6,6 +6,7 @@ import (
 	_ "unsafe" // go:linkname
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 
 	// The executors' payload helpers: the function linked below is their own.
@@ -53,18 +54,8 @@ var provimuxPayloadProtocols = map[string][]string{
 	"meta":                 {"meta"},
 }
 
-// provimuxAddsOf is what the gateway adds to an ordinary conversation turn on auth that selects a value providers.dev
-// publishes, by the control it selects (prices-and-cache.md 5.2, "adds"), the same for every model of auth. Today one:
-// the Claude executor gives each cache breakpoint it owns that carries no ttl the 1-hour cache ("cache.retention":
-// "1h") when the account takes Claude Code's fingerprint and its latest answer did not say it draws on usage credits
-// (then {}, as Claude Code drops to 5 minutes there). That decision is the executors' own (provimuxClaudeAdds1hCache,
-// their functions linked by name), read here, not copied, on each read: Claude's executor for every request of a
-// Claude account, Kimi's for a request in Claude's format, which it sends through the Claude executor. The kinds of
-// request it is not added to are in the contract; TestProvimuxAddsOnTheWire and TestProvimuxAddsFollowTheExecutor send
-// them.
-//
-// {} says the gateway adds nothing; nil (written as null) says it is unknown: a cache-reaching payload rule of the
-// committed configuration can apply to the account's requests (provimuxPayloadMayReachCache).
+// provimuxAddsOf reports the account's default for an ordinary turn. A nil
+// result means a payload rule can change the cache fields on that account.
 func provimuxAddsOf(m *coreauth.Manager, auth *coreauth.Auth, _ string) map[string]string {
 	if auth == nil {
 		return map[string]string{}
@@ -86,7 +77,7 @@ func provimuxAddsUnder(cfg *config.Config, auth *coreauth.Auth, kind string) map
 	default:
 		return map[string]string{}
 	}
-	if provimuxClaudeAdds1hCache(cfg, auth) {
+	if executor.ClaudeAdds1hCacheTTL(cfg, auth) {
 		return map[string]string{"cache.retention": "1h"}
 	}
 	return map[string]string{}
