@@ -18,6 +18,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/buildinfo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -1985,8 +1986,11 @@ func applyClaudeHeadersWithDeviceProfile(
 // call. Folding the wire-casing pass in here makes it structurally impossible
 // for one of the three request paths to drift away from the others, which is
 // exactly how the streaming and non-streaming beta sets diverged before.
-func doClaudeUpstreamRequest(client *http.Client, req *http.Request) (*http.Response, error) {
+func doClaudeUpstreamRequest(client *http.Client, req *http.Request, keeper ...helps.KeeperClaudeRequest) (*http.Response, error) {
 	applyClaudeWireHeaderCasing(req)
+	if attempt := keeperpin.CurrentAttempt(req.Context()); attempt != nil && len(keeper) == 1 {
+		return keeper[0].Do(client, req, attempt)
+	}
 	cliproxyexecutor.MarkUpstreamAttempt(req.Context())
 	return client.Do(req)
 }

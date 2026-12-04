@@ -341,7 +341,10 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 
 	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	httpResp, err := doClaudeUpstreamRequest(httpClient, httpReq)
+	httpResp, err := doClaudeUpstreamRequest(httpClient, httpReq, helps.KeeperClaudeRequest{
+		Auth: auth, Config: e.cfg, Secret: apiKey, Bearer: claudeCredentialUsesOAuth(auth, apiKey),
+		Fast: fastRequest, Body: bodyForUpstream, Track: reporter.TrackHTTPClient,
+	})
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return resp, wrapClaudeFastRequestError(fastRequest, 0, err)
@@ -401,6 +404,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return resp, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, err)
 	}
+	helps.KeeperClaudeJSON(httpReq, data)
 	var streamUsage helps.StreamUsageBuffer
 	threadMessageID := ""
 	if upstreamStream {
