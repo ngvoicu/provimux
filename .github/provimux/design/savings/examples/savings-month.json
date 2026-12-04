@@ -613,7 +613,7 @@
         "cache_write_12h_per_mtok": null
       },
       "unpriced_reasons": [],
-      "row_id": "521012d74666ab8b6c18c86b0e90784325bc64785b1f1a20fdfbe41932e11aa6"
+      "row_id": "12e141a318f22c0c20c0c09a48c56980889ebedfd6dc07a639180ff5ad30709e"
     },
     {
       "provider": "codex",
@@ -634,7 +634,7 @@
         "cache_write_12h_per_mtok": null
       },
       "unpriced_reasons": [],
-      "row_id": "3a73d9c478f2e5cc18d7207779f21d7f53b29111530c38ac86dcc162c74f034e"
+      "row_id": "74d2e54a8d93c9edcd238b433251d5b4784cea30d507e121e629a2f1729e4dff"
     },
     {
       "provider": "openrouter",
@@ -655,7 +655,7 @@
         "cache_write_12h_per_mtok": null
       },
       "unpriced_reasons": [],
-      "row_id": "997ae9881787d6e17b62e5b26286900a660045045bccb6460d42ba0470d988d5"
+      "row_id": "63b374aeb71945ff06daea0ab450b4a7b44f834ad443ecc8a64b179e34696362"
     },
     {
       "provider": "devin",
@@ -663,7 +663,7 @@
       "requests": 90,
       "tokens": 877500,
       "price": null,
-      "row_id": "252b6ac73ce72b5bc888fc8d22bbc895c525095c03eb663f239d30f7bde87af1",
+      "row_id": "1225fe041bce9efec5d6782b39f07cb7b198b431bfcdac1c5d7b0b046ba7e759",
       "unpriced_reasons": [
         "no_price"
       ]
@@ -687,7 +687,7 @@
         "cache_write_12h_per_mtok": null
       },
       "unpriced_reasons": [],
-      "row_id": "ca98877393e6535bd885a364c4e561c08ff2ace0e8c7f0cccab621eaa4c001c8"
+      "row_id": "9459ae8828d9cdb5d044179a0fdf6aca049012d1f0a95fb3ccdcad08e9a522d1"
     }
   ],
   "models_truncated": false,
