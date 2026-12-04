@@ -5,6 +5,29 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.15-pmx.2 (2026-12-05)
+
+- **Single `providers.dev` `/api/v2/readings/{provider}` catalog reader:** Provimux fetches `/api/v2/meta`
+  and `/api/v2/readings/{provider}` once in the background and caches them atomically in
+  `readings/current.json`, retiring v1 `/api/v1/entries` paging, `figures.json`, and `published.json`.
+- **Conditional Savings v2 receipts with full v1 history preservation:** Live turns settle against the exact
+  dispatch snapshot and active pricing regime (context-size thresholds, billing mode, service tier, UTC
+  window, and inherited subscription reference rates), preserving Claude omitted-vs-zero write-token counts,
+  cross-day UUID conflict protection, bounded outage queueing with HTTP 503 reporting, bounded memory-only
+  recording when persistence is disabled, and stable regime-aware `row_id`s alongside existing Bolt v1 daily
+  history.
+- **Negotiated `gateway_protocol: 3` and clean native `/v1/models`:** Clients sending `X-Provimux-Protocol: 3`
+  receive per-account forecasts on `GET /v1/models` and request-scoped `provimux.answered_attempt` receipts
+  across JSON, SSE, and WebSockets; unnegotiated `/v1/models` matches stock CLIProxyAPI native serializers
+  with `"contract": 2` and legacy `include=accounts`/`include=entries` views removed.
+- **Virtual models and console cutover:** `models.only-my-names` is renamed to `models.only-virtual-models`
+  (startup and management writes reject the retired key clearly naming the replacement), management exposes
+  `GET /v8/management/provimux/virtual-models`, `PUT /v8/management/config/models/only-virtual-models`, and
+  `readings` status on `GET /v8/management/provimux/model-lists`, and retired
+  `GET /v8/management/provimux/live-lists` is removed (pair with `provimux-ui v1.29.5-pmx.2`).
+- **Cleaner upstream sync footprint:** Eliminated the last `//go:linkname` directive and relocated
+  `ProvimuxPreparedModel` into the pre-branding owner stack so the owner layer builds cleanly on its own.
+
 ## v8.1.15-pmx.1 (2026-12-04)
 
 This release is built on CLIProxyAPI v8.1.15 and includes the changes from v8.1.14.
