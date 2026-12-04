@@ -1396,8 +1396,7 @@ CLIProxyAPI, which Provimux is built on, and a fix is being worked on.
 
 Today's workaround: set `websockets: false` in that login's file. The level is then right on every turn. The cost:
 Codex's own client loses the upstream WebSocket on that login too, and the gateway sends the whole conversation
-upstream on every turn. Pi with [pi-provimux](https://github.com/ngvoicu/pi-provimux) is not affected from a coming
-pi-provimux release, which states the level on every turn.
+upstream on every turn.
 
 ## Requests to providers
 
