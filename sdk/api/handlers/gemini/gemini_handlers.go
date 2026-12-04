@@ -56,8 +56,7 @@ func (h *GeminiAPIHandler) Models() []map[string]any {
 // GeminiModels handles the Gemini models listing endpoint.
 // It returns a JSON response containing available Gemini models and their specifications.
 func (h *GeminiAPIHandler) GeminiModels(c *gin.Context) {
-	// Provimux: the limits and kinds of input are those of the entries each model's routes name
-	rawModels := handlers.ProvimuxWithGeminiValues(h.Models(), h.ProvimuxModelValues(c))
+	rawModels := h.Models()
 	normalizedModels := make([]map[string]any, 0, len(rawModels))
 	defaultMethods := []string{"generateContent"}
 	for _, model := range rawModels {
@@ -104,8 +103,7 @@ func (h *GeminiAPIHandler) GeminiGetHandler(c *gin.Context) {
 	action := strings.TrimPrefix(request.Action, "/")
 
 	// Get dynamic models from the global registry and find the matching one
-	// Provimux: with the limits and kinds of input of the entries its routes name
-	availableModels := handlers.ProvimuxWithGeminiValues(h.Models(), h.ProvimuxModelValues(c))
+	availableModels := h.Models()
 	var targetModel map[string]any
 
 	for _, model := range availableModels {
