@@ -290,6 +290,10 @@ func (r *recorder) queryReceipts(ctx context.Context, req Request) (*Response, e
 		}
 	}
 	for _, item := range pending {
+		if item.conflicting {
+			recording.Partial, recording.IntegrityError = true, true
+			continue
+		}
 		since = minDay(since, item.day)
 	}
 	from, to = resolveRange(req, today, since)
@@ -333,8 +337,11 @@ func (r *recorder) queryReceipts(ctx context.Context, req Request) (*Response, e
 		}
 		seen[rec.ID] = sum
 		if item := pending[rec.ID]; item != nil {
-			if !bytes.Equal(value, item.data) {
+			if item.conflicting || !bytes.Equal(value, item.data) {
 				recording.Partial, recording.IntegrityError = true, true
+				if !item.conflicting {
+					r.markPendingConflicting(rec.ID, item.data)
+				}
 			}
 			delete(pending, rec.ID)
 		}
@@ -346,13 +353,23 @@ func (r *recorder) queryReceipts(ctx context.Context, req Request) (*Response, e
 	}
 	for _, id := range slices.Sorted(maps.Keys(pending)) {
 		item := pending[id]
+		if item.conflicting {
+			recording.Partial, recording.IntegrityError = true, true
+			continue
+		}
 		if item.day >= low && item.day < high {
 			if rawAnchor, found, err := store.KVGet(ctx, receiptIDPrefix+id); err != nil {
 				return unavailable()
 			} else if found {
 				var anchor receiptIDAnchor
-				if json.Unmarshal(rawAnchor, &anchor) != nil || anchor.Day != item.day || anchor.SHA256 != receiptPayloadSHA256(item.data) {
+				if json.Unmarshal(rawAnchor, &anchor) != nil || anchor.Day == "" || anchor.SHA256 == "" {
 					recording.Partial, recording.IntegrityError = true, true
+					r.markPendingConflicting(id, item.data)
+					continue
+				}
+				if _, dayErr := parseDay(anchor.Day); dayErr != nil || anchor.Day != item.day || anchor.SHA256 != receiptPayloadSHA256(item.data) {
+					recording.Partial, recording.IntegrityError = true, true
+					r.markPendingConflicting(id, item.data)
 					continue
 				}
 			}
