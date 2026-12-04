@@ -19,11 +19,11 @@ func TestCodexEffortHistoryWindow(t *testing.T) {
 	for i := 0; i <= codexEffortHistory; i++ {
 		history.Record(conn, fmt.Sprint(i), CodexEffortTurn{update: CodexEffortUpdate{level: "high"}})
 	}
-	if history.parent(conn, "0", false).update.HasEffort() || !history.parent(conn, "1", false).update.HasEffort() {
+	if history.parent(conn, "0", false, CodexEffortUpdate{}).update.HasEffort() || !history.parent(conn, "1", false, CodexEffortUpdate{}).update.HasEffort() {
 		t.Fatal("expected to retain the newest 16 answers")
 	}
 	history.Record(conn, strings.Repeat("a", codexEffortIDLen+1), CodexEffortTurn{})
-	if history.parent(conn, "1", false).update.HasEffort() || history.parent(conn, "", true).update.HasEffort() {
+	if history.parent(conn, "1", false, CodexEffortUpdate{}).update.HasEffort() || history.parent(conn, "", true, CodexEffortUpdate{}).update.HasEffort() {
 		t.Fatal("an unindexable ID still advances the window")
 	}
 }
@@ -34,13 +34,13 @@ func TestCodexEffortHistoryConnection(t *testing.T) {
 	update := CodexEffortTurn{update: CodexEffortUpdate{level: "high"}}
 	history.Bind(a)
 	history.Record(a, "answer", update)
-	if history.parent(b, "answer", false).update.HasEffort() {
+	if history.parent(b, "answer", false, CodexEffortUpdate{}).update.HasEffort() {
 		t.Fatal("another socket read the original record")
 	}
 	history.Bind(b)
 	history.Record(b, "answer", update)
 	history.Record(a, "late", update)
-	if !history.parent(b, "answer", false).update.HasEffort() || history.parent(a, "late", false).update.HasEffort() {
+	if !history.parent(b, "answer", false, CodexEffortUpdate{}).update.HasEffort() || history.parent(a, "late", false, CodexEffortUpdate{}).update.HasEffort() {
 		t.Fatal("late old-socket event changed the active history")
 	}
 	history.Bind(nil)
@@ -62,7 +62,7 @@ func TestCodexEffortFieldLength(t *testing.T) {
 	_ = body.Set("reasoning.effort", long)
 	req := executor.Request{Payload: body.Bytes()}
 	opts := executor.Options{SourceFormat: translator.FormatCodex}
-	turn := history.Prepare(conn, &req, &opts)
+	turn := history.Prepare(conn, &req, &opts, CodexEffortUpdate{})
 	turn.Seal(body)
 	history.Record(conn, "answer", turn)
 	if turn.baseline != "" || turn.update.HasEffort() {
@@ -88,7 +88,7 @@ func TestCodexEffortRestoresStringWithoutWritingIntoInputs(t *testing.T) {
 	prevPayload, prevOriginal := bytes.Clone(payload[:cap(payload)]), bytes.Clone(original[:cap(original)])
 	req := executor.Request{Payload: payload}
 	opts := executor.Options{SourceFormat: translator.FormatOpenAIResponse, OriginalRequest: original}
-	turn := history.Prepare(conn, &req, &opts)
+	turn := history.Prepare(conn, &req, &opts, CodexEffortUpdate{})
 	if turn.NeedsRebuild(conn) || !turn.NeedsRebuild(new(websocket.Conn)) {
 		t.Fatal("restored body lost its socket binding")
 	}
@@ -104,7 +104,36 @@ func TestCodexEffortRestoresStringWithoutWritingIntoInputs(t *testing.T) {
 	}
 	req = executor.Request{Payload: payload}
 	opts.OriginalRequest = []byte(`{"input":true}`)
-	if got := history.Prepare(conn, &req, &opts); got.restored || !bytes.Equal(req.Payload, payload) {
+	if got := history.Prepare(conn, &req, &opts, CodexEffortUpdate{}); got.restored || !bytes.Equal(req.Payload, payload) {
 		t.Fatal("restore only edited one of the source copies")
+	}
+}
+
+func TestCodexEffortSteerWindow(t *testing.T) {
+	var window CodexSteerEfforts
+	var submissions [32]uint64
+	high := CodexEffortUpdate{level: "high"}
+	for i := range submissions {
+		submissions[i] = window.Remember(high)
+	}
+	for i, ticket := range submissions {
+		update := window.Take(ticket)
+		if got, want := update.HasEffort(), i >= len(submissions)-codexEffortHistory; got != want {
+			t.Fatalf("submission %d retained = %t, want %t", i, got, want)
+		}
+		// Transfer an acknowledged effort to a fresh acceptance ticket.
+		if accepted := window.Remember(update); accepted != 0 && window.Get(accepted) != high {
+			t.Fatalf("acceptance %d did not retain the effort", i)
+		}
+	}
+	stored := 0
+	for _, entry := range window.entries {
+		if entry.update.HasEffort() {
+			stored++
+			window.Take(entry.ticket)
+		}
+	}
+	if stored != codexEffortHistory || window.entries != [codexEffortHistory]codexSteerEffort{} {
+		t.Fatalf("got %d accepted efforts or failed to clear them", stored)
 	}
 }

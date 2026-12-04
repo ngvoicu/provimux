@@ -560,7 +560,7 @@ func (s *codexWebsocketSession) setConnLocked(conn *websocket.Conn) {
 	s.effortHistory.Bind(conn)
 }
 
-func (e *CodexWebsocketsExecutor) prepareWebsocketEffort(ctx context.Context, sess *codexWebsocketSession, auth *cliproxyauth.Auth, baseURL string, useSIWC bool, req *cliproxyexecutor.Request, opts *cliproxyexecutor.Options) helps.CodexEffortTurn {
+func (e *CodexWebsocketsExecutor) prepareWebsocketEffort(ctx context.Context, sess *codexWebsocketSession, auth *cliproxyauth.Auth, baseURL string, useSIWC bool, req *cliproxyexecutor.Request, opts *cliproxyexecutor.Options, steer helps.CodexEffortUpdate) helps.CodexEffortTurn {
 	if sess == nil {
 		// Non-streaming preparation precedes the existing request lock.
 		if sessionID := executionSessionIDFromOptions(*opts); sessionID != "" {
@@ -570,7 +570,7 @@ func (e *CodexWebsocketsExecutor) prepareWebsocketEffort(ctx context.Context, se
 			store.mu.Unlock()
 		}
 		if sess == nil {
-			return (*helps.CodexEffortHistory)(nil).Prepare(nil, req, opts)
+			return (*helps.CodexEffortHistory)(nil).Prepare(nil, req, opts, steer)
 		}
 	}
 	authID := ""
@@ -579,7 +579,7 @@ func (e *CodexWebsocketsExecutor) prepareWebsocketEffort(ctx context.Context, se
 	}
 	wsURL, _ := buildCodexResponsesWebsocketURL(strings.TrimSuffix(baseURL, "/") + "/responses")
 	conn, _ := existingWebsocketSessionConn(sess, authID, wsURL, executionProxyURL(ctx, sess.effectiveConfig(authID, e.cfg), auth), useSIWC)
-	return sess.effortHistory.Prepare(conn, req, opts)
+	return sess.effortHistory.Prepare(conn, req, opts, steer)
 }
 
 func existingWebsocketSessionConn(sess *codexWebsocketSession, authID string, wsURL string, proxyURL string, useSIWC ...bool) (*websocket.Conn, *websocketConnectionCloser) {
