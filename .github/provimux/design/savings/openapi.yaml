@@ -347,9 +347,8 @@ components:
       type: object
       description: |
         Where the prices come from: providers.dev, by the entry each row's answers named (the price that entry
-        publishes in effect, in US dollars). `openrouter` and `provimux` are kept, empty, for a client that still
-        reads them; no price comes from either.
-      required: [currency, rates, providers_dev, openrouter, provimux]
+        publishes in effect, in US dollars).
+      required: [currency, rates, providers_dev]
       properties:
         currency:
           type: string
@@ -372,35 +371,6 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/Timestamp"
                 - type: "null"
-        openrouter:
-          type: object
-          description: Deprecated, always empty (models 0, fetched_at null). OpenRouter's list is no longer read.
-          required: [url, fetched_at, models, remote]
-          properties:
-            url:
-              type: string
-            fetched_at:
-              oneOf:
-                - $ref: "#/components/schemas/Timestamp"
-                - type: "null"
-              description: When the list in use was downloaded. Null when there is none.
-            models:
-              type: integer
-              minimum: 0
-              description: Models with a price in that list. 0 when there is none.
-            remote:
-              type: boolean
-              description: False under --local-model, where the list is never downloaded and a saved copy is used if there is one.
-        provimux:
-          type: object
-          description: Deprecated, always empty (models 0). Provimux's own table is gone.
-          required: [updated, models]
-          properties:
-            updated:
-              $ref: "#/components/schemas/Day"
-            models:
-              type: integer
-              minimum: 0
     InputTokens:
       type: object
       description: Mutually exclusive buckets; `total` is their sum.

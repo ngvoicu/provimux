@@ -262,6 +262,11 @@ func (r *recorder) queryReceipts(ctx context.Context, req Request) (*Response, e
 	if gap.From != "" {
 		recording.CoverageGap = &gap
 	}
+	if raw, found, err := store.KVGet(ctx, integrityErrorKey); err != nil {
+		return unavailable()
+	} else if found && len(raw) > 0 {
+		recording.Partial, recording.IntegrityError = true, true
+	}
 
 	if raw, found, err := store.KVGet(ctx, metaKey); err != nil {
 		return unavailable()
@@ -310,6 +315,7 @@ func (r *recorder) queryReceipts(ctx context.Context, req Request) (*Response, e
 		}
 		rows.foldReceipt(rec)
 	}
+	seen := map[string][sha256.Size]byte{}
 	if err := rangeStore.ProvimuxRange(ctx, receiptPrefix, low, high, func(suffix string, value []byte) bool {
 		var rec receipt
 		day, id, valid := strings.Cut(suffix, ":")
@@ -318,6 +324,14 @@ func (r *recorder) queryReceipts(ctx context.Context, req Request) (*Response, e
 			recording.Partial = true
 			return true
 		}
+		sum := sha256.Sum256(value)
+		if prev, dup := seen[rec.ID]; dup {
+			if prev != sum {
+				recording.Partial, recording.IntegrityError = true, true
+			}
+			return true
+		}
+		seen[rec.ID] = sum
 		if item := pending[rec.ID]; item != nil {
 			if !bytes.Equal(value, item.data) {
 				recording.Partial, recording.IntegrityError = true, true
@@ -333,6 +347,15 @@ func (r *recorder) queryReceipts(ctx context.Context, req Request) (*Response, e
 	for _, id := range slices.Sorted(maps.Keys(pending)) {
 		item := pending[id]
 		if item.day >= low && item.day < high {
+			if rawAnchor, found, err := store.KVGet(ctx, receiptIDPrefix+id); err != nil {
+				return unavailable()
+			} else if found {
+				var anchor receiptIDAnchor
+				if json.Unmarshal(rawAnchor, &anchor) != nil || anchor.Day != item.day || anchor.SHA256 != receiptPayloadSHA256(item.data) {
+					recording.Partial, recording.IntegrityError = true, true
+					continue
+				}
+			}
 			var rec receipt
 			if json.Unmarshal(item.data, &rec) == nil {
 				fold(rec)
@@ -371,6 +394,6 @@ func (r *recorder) receiptAnswer(req Request, recording Recording, days []queryD
 		recording.SavedAt = new(formatTime(r.lastSavedAt))
 	}
 	answer.Recording = recording
-	answer.Prices = Prices{Currency: "USD", Rates: "conditional", ProvidersDev: ProvidersDevSource{URL: providersDevURL}, OpenRouter: OpenRouterSource{URL: openRouterModelsURL}}
+	answer.Prices = Prices{Currency: "USD", Rates: "conditional", ProvidersDev: ProvidersDevSource{URL: providersDevURL}}
 	return answer
 }
