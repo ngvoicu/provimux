@@ -437,3 +437,163 @@ func TestReceiptQueryDefenseInDepthDeduplicatesStoredCrossDayIDs(t *testing.T) {
 		t.Fatalf("query-time dedup kept wrong receipt: models=%+v", got.Models)
 	}
 }
+
+func TestReceiptConflictingPendingNotFoldedOnDisableHandoff(t *testing.T) {
+	t.Run("conflict_only", func(t *testing.T) {
+		// date-safe: fixed consecutive UTC days for persistence disable handoff checks.
+		day1Time := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+		day2Time := day1Time.AddDate(0, 0, 1)
+		now := day1Time
+		day1 := day1Time.Format(time.DateOnly)
+		day2 := day2Time.Format(time.DateOnly)
+
+		path := filepath.Join(t.TempDir(), "handoff-conflict.db")
+		bolt, err := kvstore.OpenBoltStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var active localStore = bolt
+		r := newRecorder(options{
+			useReceipts: true,
+			now:         func() time.Time { return now },
+			location:    time.UTC,
+			store:       func() (localStore, error) { return active, nil },
+		})
+		r.changeStore(true, path, nil)
+
+		first := testReceipt(day1, "first-model")
+		r.admitReceipt(first, "")
+		r.saveReceipts(t.Context())
+		if got := receiptQuery(t, r, "all"); got.Totals.Requests != 1 || got.Totals.Valuations.Charged.Total.USD != 1 ||
+			got.Recording.IntegrityError || got.Recording.PendingReceipts != 0 {
+			t.Fatalf("day-1 ack: totals=%+v recording=%+v", got.Totals, got.Recording)
+		}
+
+		now = day2Time
+		conflict := first
+		conflict.Day = day2
+		conflict.Model = "conflicting-model"
+		r.admitReceipt(conflict, "")
+		r.saveReceipts(t.Context())
+
+		day2Before := receiptQuery(t, r, "today")
+		if day2Before.Totals.Requests != 0 || day2Before.Totals.Valuations.Charged.Total.USD != 0 ||
+			!day2Before.Recording.IntegrityError || !day2Before.Recording.Partial || day2Before.Recording.PendingReceipts != 1 {
+			t.Fatalf("day-2 before disable: totals=%+v recording=%+v", day2Before.Totals, day2Before.Recording)
+		}
+		allBefore := receiptQuery(t, r, "all")
+		if allBefore.Totals.Requests != 1 || allBefore.Totals.Valuations.Charged.Total.USD != 1 ||
+			!allBefore.Recording.IntegrityError || !allBefore.Recording.Partial || allBefore.Recording.PendingReceipts != 1 {
+			t.Fatalf("all-time before disable: totals=%+v recording=%+v", allBefore.Totals, allBefore.Recording)
+		}
+
+		// Pre-switch flush followed by ChangeStore(false, ...) handoff.
+		r.saveReceipts(t.Context())
+		r.changeStore(false, "", func() {
+			_ = bolt.Close()
+			active = nil
+		})
+
+		day2After := receiptQuery(t, r, "today")
+		if day2After.Totals.Requests != 0 || day2After.Totals.Valuations.Charged.Total.USD != 0 || len(day2After.Models) != 0 ||
+			day2After.Recording.Persistent || !day2After.Recording.IntegrityError || !day2After.Recording.Partial || day2After.Recording.PendingReceipts != 0 {
+			t.Fatalf("day-2 after disable: totals=%+v models=%+v recording=%+v", day2After.Totals, day2After.Models, day2After.Recording)
+		}
+		allAfter := receiptQuery(t, r, "all")
+		if allAfter.Totals.Requests != 0 || allAfter.Totals.Valuations.Charged.Total.USD != 0 || len(allAfter.Models) != 0 ||
+			allAfter.Recording.Persistent || !allAfter.Recording.IntegrityError || !allAfter.Recording.Partial || allAfter.Recording.PendingReceipts != 0 {
+			t.Fatalf("all-time after disable: totals=%+v models=%+v recording=%+v", allAfter.Totals, allAfter.Models, allAfter.Recording)
+		}
+
+		// Re-enabling Bolt preserves Bolt's durable integrity_error and excludes the conflicting model.
+		reopened, err := kvstore.OpenBoltStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = reopened.Close() })
+		r.changeStore(true, path, func() { active = reopened })
+
+		allReenabled := receiptQuery(t, r, "all")
+		if allReenabled.Totals.Requests != 1 || allReenabled.Totals.Valuations.Charged.Total.USD != 1 ||
+			len(allReenabled.Models) != 1 || allReenabled.Models[0].Model != "first-model" ||
+			!allReenabled.Recording.Persistent || !allReenabled.Recording.IntegrityError || !allReenabled.Recording.Partial || allReenabled.Recording.PendingReceipts != 0 {
+			t.Fatalf("all-time after re-enable: totals=%+v models=%+v recording=%+v", allReenabled.Totals, allReenabled.Models, allReenabled.Recording)
+		}
+		day2Reenabled := receiptQuery(t, r, "today")
+		if day2Reenabled.Totals.Requests != 0 || day2Reenabled.Totals.Valuations.Charged.Total.USD != 0 || !day2Reenabled.Recording.IntegrityError {
+			t.Fatalf("day-2 after re-enable: totals=%+v recording=%+v", day2Reenabled.Totals, day2Reenabled.Recording)
+		}
+	})
+
+	t.Run("conflict_plus_valid_unwritten_pending", func(t *testing.T) {
+		// date-safe: fixed consecutive UTC days for mixed conflict and valid handoff checks.
+		day1Time := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+		day2Time := day1Time.AddDate(0, 0, 1)
+		now := day1Time
+		day1 := day1Time.Format(time.DateOnly)
+		day2 := day2Time.Format(time.DateOnly)
+
+		path := filepath.Join(t.TempDir(), "handoff-mixed.db")
+		bolt, err := kvstore.OpenBoltStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrapper := &faultReceiptStore{BoltStore: bolt}
+		var active localStore = wrapper
+		r := newRecorder(options{
+			useReceipts: true,
+			now:         func() time.Time { return now },
+			location:    time.UTC,
+			store:       func() (localStore, error) { return active, nil },
+		})
+		r.changeStore(true, path, nil)
+
+		first := testReceipt(day1, "first-model")
+		r.admitReceipt(first, "")
+		r.saveReceipts(t.Context())
+
+		now = day2Time
+		conflict := first
+		conflict.Day = day2
+		conflict.Model = "conflicting-model"
+		r.admitReceipt(conflict, "")
+		r.saveReceipts(t.Context())
+
+		day2Before := receiptQuery(t, r, "today")
+		if day2Before.Totals.Requests != 0 || day2Before.Totals.Valuations.Charged.Total.USD != 0 || !day2Before.Recording.IntegrityError {
+			t.Fatalf("day-2 before valid pending: totals=%+v recording=%+v", day2Before.Totals, day2Before.Recording)
+		}
+		allBefore := receiptQuery(t, r, "all")
+		if allBefore.Totals.Requests != 1 || allBefore.Totals.Valuations.Charged.Total.USD != 1 || !allBefore.Recording.IntegrityError {
+			t.Fatalf("all-time before valid pending: totals=%+v recording=%+v", allBefore.Totals, allBefore.Recording)
+		}
+
+		// Stall Bolt writes, admit a distinct valid receipt plus a conflicting duplicate for its UUID.
+		wrapper.failWrites = true
+		validPending := testReceipt(day2, "valid-unwritten-model")
+		r.admitReceipt(validPending, "")
+		inMemoryConflict := validPending
+		inMemoryConflict.Model = "in-memory-conflicting-model"
+		r.admitReceipt(inMemoryConflict, "")
+
+		// Pre-switch flush fails to persist validPending while conflict remains marked conflicting.
+		r.saveReceipts(t.Context())
+		r.changeStore(false, "", func() {
+			_ = bolt.Close()
+			active = nil
+		})
+
+		day2After := receiptQuery(t, r, "today")
+		if day2After.Totals.Requests != 1 || day2After.Totals.Valuations.Charged.Total.USD != 1 ||
+			len(day2After.Models) != 1 || day2After.Models[0].Model != "valid-unwritten-model" ||
+			day2After.Recording.Persistent || !day2After.Recording.IntegrityError || !day2After.Recording.Partial || day2After.Recording.PendingReceipts != 0 {
+			t.Fatalf("day-2 mixed handoff: totals=%+v models=%+v recording=%+v", day2After.Totals, day2After.Models, day2After.Recording)
+		}
+		allAfter := receiptQuery(t, r, "all")
+		if allAfter.Totals.Requests != 1 || allAfter.Totals.Valuations.Charged.Total.USD != 1 ||
+			len(allAfter.Models) != 1 || allAfter.Models[0].Model != "valid-unwritten-model" ||
+			allAfter.Recording.Persistent || !allAfter.Recording.IntegrityError || !allAfter.Recording.Partial || allAfter.Recording.PendingReceipts != 0 {
+			t.Fatalf("all-time mixed handoff: totals=%+v models=%+v recording=%+v", allAfter.Totals, allAfter.Models, allAfter.Recording)
+		}
+	})
+}
