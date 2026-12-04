@@ -1114,8 +1114,8 @@ func TestProvimuxKimiAndXAIAreNotAsked(t *testing.T) {
 		if !row || state.Supported || state.Source != "built-in" || state.Live != nil {
 			t.Fatalf("%s status = %+v", tc.provider, state)
 		}
-		if slices.Contains(provimuxLiveListSource{}.Providers(), tc.provider) {
-			t.Fatalf("live-lists names %s as asked", tc.provider)
+		if slices.Contains(liveModelListProviders(), tc.provider) {
+			t.Fatalf("liveModelListProviders names %s as asked", tc.provider)
 		}
 	}
 	if requests.Load() != 0 {
@@ -1162,9 +1162,9 @@ func TestProvimuxFetchDeadline(t *testing.T) {
 	if after := provimuxRegistered(auth); !slices.Equal(after, before) {
 		t.Fatalf("a timed-out fetch changed the list: %v -> %v", before, after)
 	}
-	state := provimuxLiveListSource{}.State(auth)
-	if state.Fetching || !state.HasList || state.Failure == nil || state.Failure.Category != provimuxLiveFailureNetwork {
-		t.Fatalf("state = %+v failure = %+v", state, state.Failure)
+	state := provimuxLiveListSource{}.state(auth)
+	if state.fetching || !state.hasList || state.failure == nil || state.failure.Category != provimuxLiveFailureNetwork {
+		t.Fatalf("state = %+v failure = %+v", state, state.failure)
 	}
 
 	// Devin's request is sent by its own client: it gets the same deadline.

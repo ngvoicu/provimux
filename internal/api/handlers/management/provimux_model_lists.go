@@ -19,7 +19,21 @@ import (
 // ?auth_index= one login's models with the source of each field; with ?view=live each login's
 // list as its vendor returned it, unmerged (what groundtruth's discovery reads). Read-only: it
 // reports recorded state, starts no fetch and predicts nothing. Contract:
-// .github/provimux/design/pui13/openapi.yaml. GET /provimux/live-lists stays for released consoles.
+// .github/provimux/design/pui13/openapi.yaml.
+
+// ProvimuxLiveListFailure describes the latest failed fetch attempt for a live list or the
+// providers.dev readings catalog. It holds codes only, never error text.
+type ProvimuxLiveListFailure struct {
+	At         time.Time
+	Category   string // http_status, credentials, invalid_response, network, other
+	HTTPStatus int    // the provider's status for http_status, else 0
+}
+
+type provimuxLiveListFailure struct {
+	At         string `json:"at"`
+	Category   string `json:"category"`
+	HTTPStatus *int   `json:"http_status"`
+}
 
 // ProvimuxModelListLogin is one login's model-list state as sdk/cliproxy records it.
 type ProvimuxModelListLogin struct {
@@ -78,11 +92,11 @@ type ProvimuxModelListSource interface {
 var (
 	provimuxModelListSourceMu sync.RWMutex
 	provimuxModelListSource   ProvimuxModelListSource
-	provimuxPublishedSource   func() ProvimuxPublishedState
+	provimuxReadingsSource    func() ProvimuxReadingsState
 )
 
-// ProvimuxPublishedState is providers.dev's document as sdk/cliproxy holds it (step P3).
-type ProvimuxPublishedState struct {
+// ProvimuxReadingsState is the providers.dev readings snapshot as sdk/cliproxy holds it.
+type ProvimuxReadingsState struct {
 	State          string // held or none; the handler says off when the option is off
 	DatasetVersion string
 	GeneratedAt    time.Time
@@ -91,23 +105,23 @@ type ProvimuxPublishedState struct {
 	Failure        *ProvimuxLiveListFailure
 }
 
-// SetProvimuxPublishedStateSource registers the reader of providers.dev's document; nil removes it.
-func SetProvimuxPublishedStateSource(source func() ProvimuxPublishedState) {
+// SetProvimuxReadingsStateSource registers the reader of the held readings snapshot; nil removes it.
+func SetProvimuxReadingsStateSource(source func() ProvimuxReadingsState) {
 	provimuxModelListSourceMu.Lock()
 	defer provimuxModelListSourceMu.Unlock()
-	provimuxPublishedSource = source
+	provimuxReadingsSource = source
 }
 
-// provimuxPublishedOf is the response's published block.
-func provimuxPublishedOf(on bool) provimuxModelListPublished {
+// provimuxReadingsOf is the response's readings block.
+func provimuxReadingsOf(on bool) provimuxModelListReadings {
 	provimuxModelListSourceMu.RLock()
-	source := provimuxPublishedSource
+	source := provimuxReadingsSource
 	provimuxModelListSourceMu.RUnlock()
 	if !on || source == nil {
-		return provimuxModelListPublished{State: "off"}
+		return provimuxModelListReadings{State: "off"}
 	}
 	state := source()
-	out := provimuxModelListPublished{State: state.State, FromCache: state.FromCache}
+	out := provimuxModelListReadings{State: state.State, FromCache: state.FromCache}
 	if out.State == "" {
 		out.State = "none"
 	}
@@ -145,13 +159,13 @@ func currentProvimuxModelListSource() ProvimuxModelListSource {
 }
 
 type provimuxModelListsResponse struct {
-	ObservedAt string                     `json:"observed_at"`
-	Options    provimuxModelListOptions   `json:"options"`
-	BuiltIn    provimuxModelListBuiltIn   `json:"built_in"`
-	Published  provimuxModelListPublished `json:"published"`
-	LoginTypes []string                   `json:"login_types"`
-	Logins     []provimuxModelListRow     `json:"logins"`
-	Keys       []provimuxKeyModelListRow  `json:"keys"` // config API keys (key-model-lists.md 7.1)
+	ObservedAt string                    `json:"observed_at"`
+	Options    provimuxModelListOptions  `json:"options"`
+	BuiltIn    provimuxModelListBuiltIn  `json:"built_in"`
+	Readings   provimuxModelListReadings `json:"readings"`
+	LoginTypes []string                  `json:"login_types"`
+	Logins     []provimuxModelListRow    `json:"logins"`
+	Keys       []provimuxKeyModelListRow `json:"keys"` // config API keys (key-model-lists.md 7.1)
 }
 
 type provimuxModelListOptions struct {
@@ -164,7 +178,7 @@ type provimuxModelListBuiltIn struct {
 	GeneratedAt    *string `json:"generated_at"`
 }
 
-type provimuxModelListPublished struct {
+type provimuxModelListReadings struct {
 	State          string                   `json:"state"`
 	DatasetVersion *string                  `json:"dataset_version"`
 	GeneratedAt    *string                  `json:"generated_at"`
@@ -260,7 +274,7 @@ func (h *Handler) ProvimuxModelLists(c *gin.Context) {
 		ObservedAt: provimuxTime(provimuxNow().UTC()),
 		Options:    provimuxModelListOptions{LiveLists: liveListsOn, PublishedLists: publishedOn},
 		// The built-in lists are the catalog's, which names no providers.dev dataset (P1 dropped).
-		Published:  provimuxPublishedOf(publishedOn),
+		Readings:   provimuxReadingsOf(publishedOn),
 		LoginTypes: append([]string{}, source.LoginTypes()...),
 		Logins:     []provimuxModelListRow{},
 	}
