@@ -41,7 +41,7 @@ func (m *Manager) newUpstreamAttemptContext(ctx context.Context) context.Context
 		ctx = WithRequestScopedErrorConfig(ctx, m.runtimeConfigSnapshot())
 	}
 	ctx = provimuxWithManager(ctx, m) // Provimux: which manager's executor answers (answered-by.md)
-	return cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
+	return cliproxyexecutor.WithUpstreamAttemptTracker(m.withKeeperObservation(ctx))
 }
 
 func newUpstreamAttemptContext(ctx context.Context) context.Context {
@@ -391,6 +391,10 @@ func (m *Manager) normalizeSessionAffinityNeverTerminalError(err error, provider
 // A provider may bind opaque tool or response IDs to their originating
 // credential. Resolve that binding before the normal availability checks.
 func (m *Manager) withContinuationAuth(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) cliproxyexecutor.Options {
+	return m.withContinuationAuthUsing(ctx, providers, req, opts, m.Executor)
+}
+
+func (m *Manager) withContinuationAuthUsing(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, lookup func(string) (ProviderExecutor, bool)) cliproxyexecutor.Options {
 	if pinnedAuthIDFromMetadata(opts.Metadata) != "" {
 		return opts
 	}
@@ -400,7 +404,7 @@ func (m *Manager) withContinuationAuth(ctx context.Context, providers []string, 
 		providers = append(slices.Clone(providers), copilot.Provider)
 	}
 	for _, provider := range providers {
-		exec, _ := m.Executor(provider)
+		exec, _ := lookup(provider)
 		router, ok := exec.(interface {
 			ContinuationAuth(cliproxyexecutor.Request, cliproxyexecutor.Options) string
 		})
