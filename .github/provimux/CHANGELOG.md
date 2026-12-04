@@ -5,6 +5,26 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.15-pmx.1 (2026-12-04)
+
+This release is built on CLIProxyAPI v8.1.15 and includes the changes from v8.1.14.
+
+- **Claude cloaking follows the current Claude Code handshake.** The TLS ClientHello offers X25519MLKEM768,
+  cloaked requests use per-credential UUIDv4 session IDs, and Claude HTTP 429 responses forward
+  `anthropic-ratelimit` headers to callers.
+- **Claude cache retention can be set per credential.** `cloak.cache-ttl` accepts `1h` or `5m`, and an ordinary
+  request with explicit five-minute cache markers keeps that TTL. When `cloak.cache-ttl` is unset, Provimux
+  falls back to five-minute retention after Anthropic confirms usage credits for that account. An explicit
+  `1h` or `5m` setting remains effective on usage credits.
+- **WebSocket disconnects and stream endings are handled more reliably.** Terminal WebSocket closes wait for
+  active writes. Fragmented terminal SSE events are buffered across chunks, and early cancellation reconciles
+  terminal results already delivered to the caller.
+- **Bound Antigravity requests stay on the committed credential.** Retries keep the original upstream error
+  if the bound credential cannot be dispatched. Credential metadata saves preserve live authentication state,
+  including concurrent OAuth revocations and token rejections.
+
+[CLIProxyAPI changes from v8.1.13 through v8.1.15](https://github.com/router-for-me/CLIProxyAPI/compare/v8.1.13...v8.1.15)
+
 ## v8.1.13-pmx.3 (2026-12-04)
 
 - **pi-cache-keeper can pin a Claude refresh or summary to the account that last answered.** Send
