@@ -14,7 +14,7 @@ func TestProvimuxAnsweredByOffIsToday(t *testing.T) {
 
 	answeredBySwitch(t, false)
 	checkAnsweredGolden(t, "models.json", answeredByModels(t, manager, ""))
-	checkAnsweredGolden(t, "models-accounts.json", answeredByModels(t, manager, "?include=accounts"))
+	checkAnsweredGolden(t, "models.json", answeredByModels(t, manager, "?include=accounts"))
 	checkAnsweredGolden(t, "model-routes.json", answeredByRoutes(t, manager))
 	answeredBySwitch(t, true)
 	checkAnsweredGolden(t, "models.json", answeredByModels(t, manager, ""))

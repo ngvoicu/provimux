@@ -108,7 +108,7 @@ func TestProvimuxSessionRouteAccountNoLongerListed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, list := f.do(http.MethodGet, "/v1/models?include=entries", "sk-sr-one", nil, "")
+	_, list := f.do(http.MethodGet, "/v1/models", "sk-sr-one", http.Header{"X-Provimux-Protocol": {"3"}}, "")
 	_, show := f.show("sk-sr-one", header, `{"model":"`+srAPIModel+`"}`)
 	if bytes.Contains(list, []byte("changed.fixture.example.test")) {
 		t.Fatalf("the list shows the disabled account: %s", list)
