@@ -1,25 +1,21 @@
 openapi: 3.1.0
 info:
   title: Provimux Savings endpoint for the console
-  version: "1"
+  version: "2"
   description: |
     One read-only endpoint that exists only in Provimux (github.com/ngvoicu/provimux), under
     /v8/management/provimux/. Stock CLIProxyAPI, and a Provimux older than this endpoint, answer 404;
     the console (provimux-ui) hides the Savings page then.
 
-    It reports daily totals Provimux recorded from its own usage records, and values them with a
-    public price list. Rules of the contract (the first four are those of ../pui13/openapi.yaml):
-    - Every property listed as required is always present. A value that is not known is null.
-    - Times are RFC 3339 in UTC. Days are calendar days of the server's time zone, written YYYY-MM-DD.
-    - The server only adds properties. It never removes one or changes a type or a meaning.
-      Clients ignore properties and enum values they do not know.
-    - No response carries a client API key, a provider key, a token, an auth ID, an account email or a
-      base URL beyond its host. A client key appears as an id only this server can compute, and its
-      last 4 characters when the key is at least 16 characters long.
-    - Money is US dollars as a JSON number rounded to 6 decimals. Everything under `estimate` is an
-      estimate at list prices; only `reported_cost` is a charge an upstream reported.
-    - A request is one usage record: one attempt at one upstream. A client request that is retried on
-      another account counts once per attempt.
+    Savings reports recorded usage and money for a civil-day range. Historical v1
+    estimates use their recorded day prices. V2 receipts use the conditions and
+    catalog held at dispatch and retain each settlement through refresh and restart.
+    - Times are RFC 3339 in UTC. Days use the server's recording timezone.
+    - The response contains only grouped data and opaque client key references with the permitted tail.
+    - Valuations are in USD. Known-receipt counts give the coverage for each sum.
+      Provider-reported charges are independent, with their original integral nanodollar values.
+    - A request counts a primary attempt. Additional model receipts can contribute usage and money.
+
 servers:
   - url: http://127.0.0.1:8317/v8/management
 security:
@@ -138,14 +134,17 @@ paths:
         "404":
           $ref: "#/components/responses/Absent"
         "503":
-          description: |
-            The local store is on but could not be read. Not a sign of absence: the console keeps the
-            page and shows the error. A store that is switched off is not an error: the answer is 200
-            with `recording.persistent` false.
+          description: The configured local store is unreadable. The response includes recording status.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
+                required: [error, recording]
+                properties:
+                  error:
+                    type: string
+                  recording:
+                    $ref: "#/components/schemas/Recording"
 components:
   securitySchemes:
     managementKey:
@@ -300,7 +299,7 @@ components:
     Recording:
       type: object
       description: What is known about the record itself, so the page can say what its numbers cover.
-      required: [since, persistent, saved_at, folded_days]
+      required: [since, persistent, saved_at, folded_days, pending_receipts, rejected_submissions, coverage_gap, partial, integrity_error]
       properties:
         since:
           type: ["string", "null"]
@@ -308,12 +307,33 @@ components:
           description: The first day that has totals. Null when nothing was ever recorded.
         persistent:
           type: boolean
-          description: |
-            True when the local store is on and this process's last write of a day to it (before the
-            first write: its last read for the days) succeeded. False when the store is off
-            (server.kv-store.disabled), cannot be opened or refused the last write of a day: what is
-            not yet written then lives in memory and ends with the process. A failure to read or write
-            only the price list copy does not change it.
+          description: True when local Bolt recording is configured. False for memory-only recording.
+        pending_receipts:
+          type: integer
+          minimum: 0
+          maximum: 4096
+          description: Admitted v2 receipt IDs awaiting Bolt acknowledgement.
+        rejected_submissions:
+          type: integer
+          minimum: 0
+          description: Saturating process-lifetime count of submissions declined at capacity.
+        coverage_gap:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [from, to]
+              properties:
+                from:
+                  $ref: "#/components/schemas/Day"
+                to:
+                  $ref: "#/components/schemas/Day"
+          description: Inclusive conservative interval of days with rejected submissions in this store.
+        partial:
+          type: boolean
+          description: True when coverage intersects a gap or storage integrity affects the result.
+        integrity_error:
+          type: boolean
+          description: True on conflicting content submitted or stored for the same receipt ID.
         saved_at:
           oneOf:
             - $ref: "#/components/schemas/Timestamp"
@@ -336,23 +356,18 @@ components:
           enum: [USD]
         rates:
           type: string
-          description: |
-            Which rates the estimates use. `base`: each entry's price in effect (`price_at_publication.rates`).
-            The higher rates an entry publishes above a prompt size (its tiers) and fast or priority tiers
-            are not applied, because a daily total has no request sizes: for long prompts the estimate is
-            below what the provider charges.
-            The console says "at base list prices". Clients treat a value they do not know as unknown
-            rates. Added after the first review.
+          enum: [base, conditional]
+          description: Conditional rates are captured per receipt. Historical day prices retain their v1 basis.
         providers_dev:
           type: object
-          description: The providers.dev dataset whose summaries price rows now.
+          description: Per-group v2 snapshots appear under models.regime.
           required: [url, dataset_version, generated_at]
           properties:
             url:
               type: string
             dataset_version:
               type: [string, "null"]
-              description: Null when no summary is held (providers.dev off, or never reached).
+              description: Null when there is no single catalog for the request range.
             generated_at:
               oneOf:
                 - $ref: "#/components/schemas/Timestamp"
@@ -487,8 +502,14 @@ components:
       description: |
         What upstreams reported having charged (OpenRouter's usage.cost), summed. Not an estimate.
         0 with requests 0 when no answer carried a cost.
-      required: [usd, byok_upstream_usd, requests]
+      required: [usd, byok_upstream_usd, requests, charge_nanodollars, byok_upstream_nanodollars]
       properties:
+        charge_nanodollars:
+          type: integer
+          minimum: 0
+        byok_upstream_nanodollars:
+          type: integer
+          minimum: 0
         usd:
           $ref: "#/components/schemas/Money"
           description: The charges, including byok_upstream_usd.
@@ -501,8 +522,20 @@ components:
           description: Requests whose answer carried a cost.
     Metrics:
       type: object
-      required: [requests, failures, tokens, cache_hit_rate, estimate, reported_cost]
+      required: [requests, failures, tokens, cache_hit_rate, estimate, reported_cost, receipts, valuations, unknown_reasons]
       properties:
+        receipts:
+          type: integer
+          minimum: 0
+          description: V2 receipts represented in these metrics.
+        valuations:
+          $ref: "#/components/schemas/Valuations"
+        unknown_reasons:
+          type: object
+          description: V2 receipt counts per reason that a routing fact, rate or monetary result is unavailable.
+          additionalProperties:
+            type: integer
+            minimum: 1
         requests:
           type: integer
           minimum: 0
@@ -521,6 +554,45 @@ components:
           $ref: "#/components/schemas/Estimate"
         reported_cost:
           $ref: "#/components/schemas/ReportedCost"
+    Valuations:
+      type: object
+      required: [listed, charged, reference]
+      properties:
+        listed:
+          $ref: "#/components/schemas/Valuation"
+        charged:
+          $ref: "#/components/schemas/Valuation"
+        reference:
+          $ref: "#/components/schemas/Valuation"
+    Valuation:
+      type: object
+      description: Text amounts are summed across only the receipts with each known component.
+      required: [input, output, read, write, total, without_cache, saved_by_caching]
+      properties:
+        input:
+          $ref: "#/components/schemas/CoveredAmount"
+        output:
+          $ref: "#/components/schemas/CoveredAmount"
+        read:
+          $ref: "#/components/schemas/CoveredAmount"
+        write:
+          $ref: "#/components/schemas/CoveredAmount"
+        total:
+          $ref: "#/components/schemas/CoveredAmount"
+        without_cache:
+          $ref: "#/components/schemas/CoveredAmount"
+        saved_by_caching:
+          $ref: "#/components/schemas/CoveredAmount"
+    CoveredAmount:
+      type: object
+      required: [usd, known_receipts]
+      properties:
+        usd:
+          type: number
+          description: Sum of the known amounts. Cache savings can be negative.
+        known_receipts:
+          type: integer
+          minimum: 0
     ClientKey:
       type: object
       description: A client API key, never the key itself.
@@ -593,8 +665,14 @@ components:
       description: US dollars per million tokens.
     ModelPrice:
       type: object
-      required: [provider, model, requests, tokens, price, unpriced_reasons]
+      required: [row_id, provider, model, requests, tokens, price, unpriced_reasons]
       properties:
+        row_id:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: Stable opaque ID of the model-price group and its recorded pricing regime.
+        regime:
+          $ref: "./schemas/receipt.schema.json#/$defs/regime"
         provider:
           type: string
         model:
@@ -610,7 +688,7 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Price"
             - type: "null"
-          description: Null for a model without a price (unpriced).
+          description: Legacy v1 price projection. V2 groups expose their pricing regime in regime.
         unpriced_reasons:
           type: array
           items:
