@@ -10,8 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
 
@@ -203,47 +204,50 @@ func TestReviewDatedModelIDs(t *testing.T) {
 	}
 }
 
-// Finding 9: a Kimi login served through its Claude Messages route counts under kimi, the account's
-// provider, not claude, the executor's. Its tokens keep the Claude route's semantics.
+// A provider selected at dispatch can differ from the executor's protocol.
 func TestReviewProviderIsTheAccounts(t *testing.T) {
-	reg := registry.GetGlobalRegistry()
-	reg.RegisterClient("review-kimi-login", "kimi", []*registry.ModelInfo{{ID: "kimi-k2.6"}})
-	t.Cleanup(func() { reg.UnregisterClient("review-kimi-login") })
 	opts := defaultOptions()
 	opts.store = func() (localStore, error) { return nil, nil }
 	opts.now = func() time.Time { return testNow }
 	opts.location = bucharest
 	r := newRecorder(opts)
-	r.HandleUsage(context.Background(), coreusage.Record{
-		Provider: "claude", Model: "kimi-k2.6", AuthType: "oauth", AuthID: "review-kimi-login",
+	record := coreusage.Record{
+		RequestID: uuid.NewString(), Provider: "claude", Model: "kimi-k2.6", AuthType: "oauth",
 		Detail: coreusage.Detail{InputTokens: 100, CacheReadTokens: 900, OutputTokens: 10},
+	}
+	record.Detail = coreusage.EnsureTokenBreakdownForProvider(record.Detail, record.Provider, record.ExecutorType)
+	r.recordUsage(executor.ProvimuxSettledUsage{
+		RequestID: uuid.NewString(), AttemptID: record.RequestID, Day: today, TZ: bucharest.String(),
+		At: testNow, Provider: "kimi", Model: record.Model, Kind: "oauth", Primary: true, Confirmed: true, Record: record,
 	})
-	r.HandleUsage(context.Background(), coreusage.Record{
-		Provider: "claude", Model: "claude-opus-5-5", AuthType: "oauth", AuthID: "review-unregistered",
+	r.HandleUsage(t.Context(), coreusage.Record{
+		Provider: "claude", Model: "claude-opus-5-5", AuthType: "oauth",
 		Detail: coreusage.Detail{InputTokens: 1, OutputTokens: 1},
 	})
-	got := map[string]counters{}
-	for k, c := range (&testEnv{r: r}).waiting()[today].rows {
-		got[k.p+"/"+k.m] = *c
+	answer, err := r.query(t.Context(), Request{Period: "today", Groups: [][]string{{"provider", "model"}}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if c, ok := got["kimi/kimi-k2.6"]; !ok || c.In != 100 || c.Cr != 900 {
-		t.Fatalf("pending %v: want kimi/kimi-k2.6 with in 100, cr 900", got)
+	got := map[string]InputTokens{}
+	for _, row := range answer.Breakdowns[0].Rows {
+		got[*row.Provider+"/"+*row.Model] = row.Tokens.Input
+	}
+	if c, ok := got["kimi/kimi-k2.6"]; !ok || c.Uncached != 100 || c.CacheRead != 900 {
+		t.Fatalf("buckets %v: want kimi/kimi-k2.6 with 100 uncached and 900 cached", got)
 	}
 	if _, ok := got["claude/claude-opus-5-5"]; !ok {
-		t.Fatalf("an auth the registry does not know keeps the executor's provider: %v", got)
+		t.Fatalf("unbound usage retains the executor provider: %v", got)
 	}
 }
 
-// Finding 10: the answer says its estimates use base list rates.
-func TestReviewPricesSayBaseRates(t *testing.T) {
-	answer := generic(t, newTestEnv(t, nil).query(t, "period=today")).(map[string]any)
-	prices, _ := answer["prices"].(map[string]any)
-	if prices["rates"] != "base" {
-		t.Fatalf("prices.rates = %v, want base", prices["rates"])
+func TestReviewPricesSayConditionalRates(t *testing.T) {
+	r := newRecorder(options{useReceipts: true, now: func() time.Time { return testNow }, location: bucharest})
+	if got := receiptQuery(t, r, "today").Prices.Rates; got != "conditional" {
+		t.Fatalf("prices.rates = %s, want conditional", got)
 	}
 	for _, name := range []string{"examples/savings-month.json", "examples/savings-empty.json"} {
-		if !strings.Contains(string(readDesign(t, name)), `"rates": "base"`) {
-			t.Errorf("%s does not carry prices.rates", name)
+		if !strings.Contains(string(readDesign(t, name)), `"rates": "conditional"`) {
+			t.Errorf("%s does not carry conditional prices.rates", name)
 		}
 	}
 }
