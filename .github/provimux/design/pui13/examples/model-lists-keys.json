@@ -2,7 +2,7 @@
   "observed_at": "2026-11-24T18:04:11Z",
   "options": { "live_lists": true, "published_lists": false },
   "built_in": { "dataset_version": null, "generated_at": null },
-  "published": {
+  "readings": {
     "state": "off",
     "dataset_version": null,
     "generated_at": null,

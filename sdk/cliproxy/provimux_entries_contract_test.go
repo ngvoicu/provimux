@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	moejson "github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	claudemodels "github.com/router-for-me/CLIProxyAPI/v8/internal/client/claude/models"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
@@ -521,12 +521,15 @@ func TestProvimuxLearnedModelShapesWhatIsSent(t *testing.T) {
 			provimuxPublishedReset(t)
 			login := sentLogins(t, h)["claude"]
 			const id = "provimux-test-claude-login"
-			window := 131072
-			held := &modellists.Document{Listings: map[string]modellists.Listing{"claude-subscription": {Provider: "claude-subscription",
-				Models: []modellists.ListingModel{{ID: id, ContextWindow: &window, MaxOutput: &limit}}}}}
-			provimuxPublished.mu.Lock()
-			provimuxPublished.setDocLocked(held, false)
-			provimuxPublished.mu.Unlock()
+			win64, lim64 := int64(131072), int64(limit)
+			r := provimuxTestReading("claude-subscription", id, nil, nil)
+			r.Offers = []readings.Offer{{ID: id, Position: 0, ContextWindow: &win64, MaxOutput: &lim64}}
+			cat := provimuxBuildTestCatalog(t, readings.ProviderReadings{
+				Provider: "claude-subscription",
+				Listing:  &readings.Listing{Basis: "api"},
+				Readings: []readings.Reading{r},
+			})
+			provimuxActiveReadings.set(nil, true, cat, false, time.Time{}, nil)
 			info := provimuxComposeLearned("claude", &registry.ModelInfo{ID: id, Object: "model", Type: "claude"})
 			if info.MaxCompletionTokens != limit {
 				t.Fatalf("registered output limit %d, want %d", info.MaxCompletionTokens, limit)

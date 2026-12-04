@@ -11,7 +11,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
 )
 
-// E (only-my-names round 2): requests are also counted under the name the client sent, apart from
+// E (only-virtual-models round 2): requests are also counted under the name the client sent, apart from
 // the rows, and given with include=requested_models. The rows and every existing field are unchanged;
 // a day written before keeps only its rows.
 func TestRequestedModels(t *testing.T) {
@@ -76,7 +76,7 @@ func TestRequestedModels(t *testing.T) {
 }
 
 // The requested-name tally keeps the name as sent, trimmed and cut, in its own case: a tool that sent
-// B-Coder is reported as B-Coder (only-my-names compares names exactly; "keep all used" keeps what is
+// B-Coder is reported as B-Coder (only-virtual-models compares names exactly; "keep all used" keeps what is
 // reported). b-coder sent too is another name. Rows keep their lower-case model.
 func TestRequestedModelsKeepCase(t *testing.T) {
 	store := openTestStore(t, "")

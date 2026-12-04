@@ -3,9 +3,13 @@ package savings
 import (
 	"strings"
 	"time"
-
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 )
+
+// publishedPrice is an entry's base rates in US dollars per million tokens for legacy v1 day pricing.
+type publishedPrice struct {
+	Input, Output                                                          *float64
+	CacheRead, CacheWrite, CacheWrite1h, CacheWrite30m, CacheWrite12h, CacheWrite5m *float64
+}
 
 // Prices come from providers.dev, by the entry a row's answers named (02-prices.md section 4): the price that entry
 // publishes in effect (rows 6 and 7 of providers.dev's reading rules), read from the summaries Provimux holds. A row
@@ -97,7 +101,7 @@ type priceID struct{ e, pp string }
 
 // priceAt is the price of entry in effect at the instant at, by priceOf (the summary held now), or nil: no entry, no
 // summary held for it, a billing of not_applicable, or no input or output price.
-func priceAt(priceOf func(ref string, at time.Time) (modellists.PublishedPrice, bool), entry string, at time.Time) *price {
+func priceAt(priceOf func(ref string, at time.Time) (publishedPrice, bool), entry string, at time.Time) *price {
 	entry = strings.TrimSpace(entry)
 	if priceOf == nil || entry == "" {
 		return nil

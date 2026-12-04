@@ -12,7 +12,6 @@ import (
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
 
@@ -436,7 +435,7 @@ func TestADayKeepsItsPrices(t *testing.T) {
 	if d := storedDay(t, store, today); d.rows[unknown] == nil || d.rows[unknown].pm != "" {
 		t.Fatal("no price list yet: no pm")
 	}
-	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
+	env.prices.set(map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	env.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
 	env.round()
 	d := storedDay(t, store, today)
@@ -445,7 +444,7 @@ func TestADayKeepsItsPrices(t *testing.T) {
 		d.prices[priceID{e: "anthropic/claude-opus-5-5"}].In != 4 {
 		t.Fatalf("a row answered with the list held has its price, the earlier one none: %+v %+v", r, d.prices)
 	}
-	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(99, 99, nil)}, testNow.Add(time.Hour))
+	env.prices.set(map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(99, 99, nil)}, testNow.Add(time.Hour))
 	env.record(claudeRecord("claude-opus-5-5", "", 1, 0, 0, 1))
 	env.round()
 	if d = storedDay(t, store, today); d.prices[priceID{e: "anthropic/claude-opus-5-5"}].In != 4 || d.rows[held].n.Req != 2 {
@@ -478,7 +477,7 @@ func TestTheZoneChanges(t *testing.T) {
 func TestConcurrent(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
-	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
+	env.prices.set(map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	var wg sync.WaitGroup
 	const workers, each = 8, 200
 	for w := 0; w < workers; w++ {

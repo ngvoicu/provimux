@@ -1,7 +1,7 @@
 package musecode
 
 import (
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"net/http"
 	"sort"
 	"strings"
@@ -219,7 +219,7 @@ func (h *Handler) HandleModels(c *gin.Context) {
 	}
 
 	// Provimux: what the catalog tells of a model is its entries' values (prices-and-cache.md 4.0).
-	var values func(string) modellists.ModelValues
+	var values func(string) readings.ModelValues
 	if valuesLoader != nil {
 		values = valuesLoader(c)
 	}
