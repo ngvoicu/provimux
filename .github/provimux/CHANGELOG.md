@@ -5,7 +5,7 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
-## Unreleased
+## v8.1.13-pmx.2 (2026-12-04)
 
 - **A changed thinking level carries forward on Codex WebSocket continuations.** This fixes later turns
   reverting to the request-level setting when Sign in with ChatGPT or the model requires Provimux to remove
