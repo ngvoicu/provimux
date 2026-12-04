@@ -49,6 +49,7 @@ func offerAnsweredAuth(ctx context.Context, internalSource bool, s logging.AuthS
 		return
 	}
 	if g, ok := ctx.Value("gin").(*gin.Context); ok && g != nil && g.Request != nil && !websocket.IsWebSocketUpgrade(g.Request) {
+		offerProvimuxKeeperWinner(g, s)
 		logging.OfferGinCPAAuthStatement(g, s)
 	}
 }
