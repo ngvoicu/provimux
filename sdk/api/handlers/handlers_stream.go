@@ -467,6 +467,7 @@ func (h *BaseAPIHandler) executeStreamWithAuthManager(ctx context.Context, handl
 }
 
 func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context, entryProtocol, exitProtocol, modelName string, rawJSON []byte, alt string, allowImageModel bool, execOptions modelExecutionOptions) (<-chan []byte, http.Header, <-chan *interfaces.ErrorMessage) {
+	ctx = coreexecutor.WithProvimuxRequest(ctx)
 	// Every return offers the statement of what it returns: the answered credential's for a stream that produced a
 	// deliverable payload, none otherwise.
 	offerCtx := ctx

@@ -29,6 +29,8 @@ func (k rowKey) folded() bool { return k.m == otherValue }
 
 // row is one row of a day: its counters and the price it was first valued with.
 type row struct {
+	settled *accumulator
+	regime  *receiptRegime
 	pm, pmm string
 	n       counters
 }

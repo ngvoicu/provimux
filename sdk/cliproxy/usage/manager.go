@@ -775,6 +775,11 @@ func (m *Manager) Publish(ctx context.Context, record Record) {
 	if record.Detail.Measurements != nil {
 		record.Detail.Measurements = MeasurementsPtr(record.Detail.MeasurementSlice())
 	}
+	if observe := executionObserver(ctx); observe != nil {
+		observed := record
+		observed.Detail = EnsureTokenBreakdownForProvider(record.Detail, record.Provider, record.ExecutorType)
+		observe(ctx, observed)
+	}
 	// ensure worker is running even if Start was not called explicitly
 	m.Start(context.Background())
 	m.mu.Lock()
