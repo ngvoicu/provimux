@@ -481,8 +481,8 @@ func TestALaterListPricesNoRecordedRow(t *testing.T) {
 	}
 }
 
-// The answer names the providers.dev dataset whose summaries priced the rows, without a saver round. The
-// deprecated OpenRouter and table sources stay empty.
+// The answer names the providers.dev dataset whose summaries priced the rows, without a saver round, and omits
+// the retired prices.openrouter and prices.provimux placeholders.
 func TestQueryReadsTheHeldSummaries(t *testing.T) {
 	env := newTestEnv(t, nil)
 	env.prices.set(map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
@@ -490,8 +490,14 @@ func TestQueryReadsTheHeldSummaries(t *testing.T) {
 	env.record(claudeRecord("no-entry", "", 1_000_000, 0, 0, 0))
 	a := env.query(t, "period=today")
 	if a.Prices.ProvidersDev.DatasetVersion == nil || *a.Prices.ProvidersDev.DatasetVersion != "ds-test" || a.Totals.Estimate.CostUSD != 4 ||
-		a.Totals.Estimate.UnpricedRequests != 1 || a.Prices.OpenRouter.Models != 0 || a.Prices.OpenRouter.FetchedAt != nil || a.Prices.Provimux.Models != 0 {
+		a.Totals.Estimate.UnpricedRequests != 1 {
 		t.Fatalf("prices %+v cost %v", a.Prices, a.Totals.Estimate)
+	}
+	wire := generic(t, a).(map[string]any)["prices"].(map[string]any)
+	for _, retired := range []string{"openrouter", "provimux"} {
+		if _, exists := wire[retired]; exists {
+			t.Fatalf("retired prices.%s still present: %+v", retired, wire)
+		}
 	}
 	for _, m := range a.Models {
 		if m.Model == "claude-opus-5-5" && (m.Price == nil || m.Price.Source != "providers.dev" || m.Price.ID != "anthropic/claude-opus-5-5" || m.Price.Match != "entry") {

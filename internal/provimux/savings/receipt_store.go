@@ -3,6 +3,8 @@ package savings
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"math"
@@ -20,8 +22,20 @@ import (
 const (
 	maxPendingReceipts = 4096
 	gapKey             = "provimux:savings:v2:coverage_gap"
+	receiptIDPrefix    = "provimux:savings:v2:id:"
+	integrityErrorKey  = "provimux:savings:v2:integrity_error"
 	legacyDayPrefix    = keyPrefix + "day:"
 )
+
+type receiptIDAnchor struct {
+	Day    string `json:"day"`
+	SHA256 string `json:"sha256"`
+}
+
+func receiptPayloadSHA256(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
 
 type receiptStore interface {
 	ProvimuxRange(context.Context, string, string, string, func(string, []byte) bool) error
@@ -263,25 +277,105 @@ func (r *recorder) saveReceipts(ctx context.Context) {
 		}
 		v.mu.Unlock()
 	}
+	markIntegrityError := func() error {
+		v.mu.Lock()
+		v.integrity = true
+		v.mu.Unlock()
+		_, err := store.KVSetNX(ctx, integrityErrorKey, []byte("true"), 0)
+		return err
+	}
 	allSaved := true
 	for _, id := range slices.Sorted(maps.Keys(pending)) {
 		item := pending[id]
-		key := receiptPrefix + item.day + ":" + id
-		written, err := store.KVSetNX(ctx, key, item.data, 0)
+		payloadHash := receiptPayloadSHA256(item.data)
+		anchorKey := receiptIDPrefix + id
+		anchorData, err := json.Marshal(receiptIDAnchor{Day: item.day, SHA256: payloadHash})
 		if err != nil {
 			r.failed(err)
 			return
 		}
-		if !written {
-			value, found, err := store.KVGet(ctx, key)
-			if err != nil || !found {
-				r.failed(fmt.Errorf("read existing v2 receipt"))
+		receiptKey := receiptPrefix + item.day + ":" + id
+
+		anchorWritten, err := store.KVSetNX(ctx, anchorKey, anchorData, 0)
+		if err != nil {
+			r.failed(err)
+			return
+		}
+		if anchorWritten {
+			written, err := store.KVSetNX(ctx, receiptKey, item.data, 0)
+			if err != nil {
+				r.failed(err)
 				return
 			}
-			if !bytes.Equal(value, item.data) {
-				v.mu.Lock()
-				v.integrity = true
-				v.mu.Unlock()
+			if !written {
+				value, found, err := store.KVGet(ctx, receiptKey)
+				if err != nil || !found {
+					r.failed(fmt.Errorf("read existing v2 receipt"))
+					return
+				}
+				if !bytes.Equal(value, item.data) {
+					if err := markIntegrityError(); err != nil {
+						r.failed(err)
+						return
+					}
+					allSaved = false
+					continue
+				}
+			}
+		} else {
+			rawAnchor, found, err := store.KVGet(ctx, anchorKey)
+			if err != nil || !found {
+				r.failed(fmt.Errorf("read existing v2 receipt anchor"))
+				return
+			}
+			var anchor receiptIDAnchor
+			if json.Unmarshal(rawAnchor, &anchor) != nil || anchor.Day == "" || anchor.SHA256 == "" {
+				if err := markIntegrityError(); err != nil {
+					r.failed(err)
+					return
+				}
+				allSaved = false
+				continue
+			}
+			if _, dayErr := parseDay(anchor.Day); dayErr != nil || anchor.Day != item.day || anchor.SHA256 != payloadHash {
+				if err := markIntegrityError(); err != nil {
+					r.failed(err)
+					return
+				}
+				allSaved = false
+				continue
+			}
+			existing, found, err := store.KVGet(ctx, receiptKey)
+			if err != nil {
+				r.failed(err)
+				return
+			}
+			if !found {
+				written, err := store.KVSetNX(ctx, receiptKey, item.data, 0)
+				if err != nil {
+					r.failed(err)
+					return
+				}
+				if !written {
+					existing, found, err = store.KVGet(ctx, receiptKey)
+					if err != nil || !found {
+						r.failed(fmt.Errorf("read existing v2 receipt"))
+						return
+					}
+					if !bytes.Equal(existing, item.data) {
+						if err := markIntegrityError(); err != nil {
+							r.failed(err)
+							return
+						}
+						allSaved = false
+						continue
+					}
+				}
+			} else if !bytes.Equal(existing, item.data) {
+				if err := markIntegrityError(); err != nil {
+					r.failed(err)
+					return
+				}
 				allSaved = false
 				continue
 			}
