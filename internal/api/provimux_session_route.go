@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/onlymynames"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/virtualmodels"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/sessionroute"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
@@ -166,14 +166,14 @@ func provimuxNoRepeatedMember(raw []byte) error {
 }
 
 // provimuxRoutedName resolves the name the client sent as the request path does before it chooses an account: with
-// "serve only my names" in force, auto becomes the first of his served names (the door); then, outside Home mode,
-// upstream resolves auto to the first available model. The thinking suffix is kept, as there. Any other name is routed
-// as it is. A plugin's model router, which reads the turn's body, is not reproduced: the name it routed to is the one
-// to ask about. It returns the resolved name and the name the door judges.
+// "serve only virtual models" in force, auto becomes the first served virtual model (the door); then, outside Home
+// mode, upstream resolves auto to the first available model. The thinking suffix is kept, as there. Any other name
+// is routed as it is. A plugin's model router, which reads the turn's body, is not reproduced: the name it routed to
+// is the one to ask about. It returns the resolved name and the name the door judges.
 func (s *Server) provimuxRoutedName(model string) (routed, judged string) {
 	name := strings.TrimSpace(model)
-	if rule := onlymynames.Current(); rule.Applies() {
-		if parsed := thinking.ParseSuffix(name); strings.TrimSpace(parsed.ModelName) == onlymynames.Auto {
+	if rule := virtualmodels.Current(); rule.Applies() {
+		if parsed := thinking.ParseSuffix(name); strings.TrimSpace(parsed.ModelName) == virtualmodels.Auto {
 			if first := registry.ProvimuxFirstServedUnder(rule); first != "" {
 				name = first
 				if parsed.HasSuffix {
@@ -209,9 +209,9 @@ func (s *Server) provimuxSessionRouteParse(c *gin.Context, release bool) (reques
 		return request, "", false
 	}
 	routed, judged := s.provimuxRoutedName(request.Model)
-	if rule := onlymynames.Current(); rule.Applies() && rule.Refuses(judged) {
-		onlymynames.Count(rule, judged)
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": onlymynames.NotServedMessage(judged), "type": "invalid_request_error", "code": "model_not_found", "param": "model"}})
+	if rule := virtualmodels.Current(); rule.Applies() && rule.Refuses(judged) {
+		virtualmodels.Count(rule, judged)
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": virtualmodels.NotServedMessage(judged), "type": "invalid_request_error", "code": "model_not_found", "param": "model"}})
 		return request, "", false
 	}
 	return request, routed, true
