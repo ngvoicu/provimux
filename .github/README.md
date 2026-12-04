@@ -698,9 +698,10 @@ curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
   that carries an account: `answered` (the entries your own key's answers from it named, newest first), `expected`
   (the entry Provimux expects for that model on that account where nothing between the route and the wire can change
   it, else `null`), and `adds` (the cache default Provimux applies to an ordinary conversation turn).
-  When cloaking is on, `{"cache.retention": "1h"}` is the Claude executor's default for a Claude Code fingerprint
-  or a configured `cloak.cache-ttl: 1h`. The listing shows `{}` when cloaking is off, the setting is `5m`, or
-  Anthropic has reported that the account is drawing on usage credits. A caller can set its own cache markers.
+  When cloaking is on, the Claude executor lists `{"cache.retention": "1h"}` for an explicit `cloak.cache-ttl: 1h`,
+  including on usage credits. With the setting unset, a Claude Code fingerprint gets the same default until
+  Anthropic reports that the account is drawing on usage credits. The listing shows `{}` once credits are confirmed
+  with the setting unset, when cloaking is off, or when the setting is `5m`. A caller can set its own cache markers.
   Probes, title helpers, and subagents without the 1-hour opt-in get no added hour. No price, lifetime or limit is passed.
 - **`adds` is `null`, unknown, on the accounts a payload rule of your configuration can reach a request's cache
   fields on** (Claude's `cache_control` or its ttl, OpenAI's and Codex's `prompt_cache_options` or
