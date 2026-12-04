@@ -697,13 +697,11 @@ curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
 - **What comes back (contract 2).** The list as `include=accounts` gives it, plus `"contract": 2`, and on each row
   that carries an account: `answered` (the entries your own key's answers from it named, newest first), `expected`
   (the entry Provimux expects for that model on that account where nothing between the route and the wire can change
-  it, else `null`), and `adds` (what Provimux adds to an ordinary conversation turn: `{"cache.retention": "1h"}` on a
-  Claude login with Claude Code's fingerprint while Claude Code's disguise (cloaking) is on for it, never to a probe, a
-  title helper or a subagent without the 1-hour opt-in. It is `{}`, nothing added, everywhere else: with cloaking off
-  for the account (`cloak` mode `never` or `uncloak`), when Provimux adds no hour to any request; while Anthropic's
-  latest answer for that login's token says it draws on usage credits, as Claude Code (a route whose configuration
-  sets its own credential header does not follow that state and keeps the hour); and on every account without the
-  fingerprint). No price, lifetime or limit is passed.
+  it, else `null`), and `adds` (the cache default Provimux applies to an ordinary conversation turn).
+  When cloaking is on, `{"cache.retention": "1h"}` is the Claude executor's default for a Claude Code fingerprint
+  or a configured `cloak.cache-ttl: 1h`. The listing shows `{}` when cloaking is off, the setting is `5m`, or
+  Anthropic has reported that the account is drawing on usage credits. A caller can set its own cache markers.
+  Probes, title helpers, and subagents without the 1-hour opt-in get no added hour. No price, lifetime or limit is passed.
 - **`adds` is `null`, unknown, on the accounts a payload rule of your configuration can reach a request's cache
   fields on** (Claude's `cache_control` or its ttl, OpenAI's and Codex's `prompt_cache_options` or
   `prompt_cache_retention`): such a rule can send a lifetime the client never asked for. Which accounts it reaches is
