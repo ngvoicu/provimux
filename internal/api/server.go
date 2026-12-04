@@ -270,7 +270,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 
 	// Home heartbeat gate: when home is enabled, block all endpoints with 503 until the
 	// subscribe-config heartbeat connection is healthy.
-	engine.Use(s.homeHeartbeatMiddleware())
+	engine.Use(s.provimuxKeeperHomeHeartbeat())
 	engine.Use(s.exampleAPIKeySafeModeMiddleware())
 
 	// Setup routes
@@ -299,7 +299,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	// Create HTTP server
 	s.server = &http.Server{
 		Addr:              provimuxListenAddress(cfg.Host, cfg.Port), // Provimux: IPv6 hosts (upstream "%s:%d")
-		Handler:           wrapUnconsumedRequestBodyHandler(engine),
+		Handler:           wrapUnconsumedRequestBodyHandler(provimuxKeeperIngress(engine)),
 		ReadHeaderTimeout: muxSniffDeadline,
 	}
 
