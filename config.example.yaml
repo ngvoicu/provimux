@@ -32,15 +32,14 @@ models:
   # never dropped. fixed-models: true on a key (or its group) turns this off for it. Other API keys keep the
   # catalog. false here turns it off for every login and key.
   # live-lists: false
-  # On unless set to false. Ask providers.dev for its model lists of these login types: one request, the
-  # same for every user, at startup, every 6 hours and on POST /v8/management/models/refresh (a 304 changes
-  # nothing). It fills gaps only, never overrides: a field both the catalog and the vendor's list leave
-  # empty, and a learned model's fields its vendor's list leaves out; only name, window, output limit and
-  # modalities, never thinking or web search. It never decides which models a login
-  # offers. providers.dev unreachable never blocks a start or
-  # empties a list; the last accepted document is kept on disk (model-lists/published.json).
-  # The same round asks providers.dev for the prices and cache lifetimes of its entries (a few requests a
-  # round, one per page of 200, the same for every user; model-lists/figures.json); false turns them off too.
+  # On unless set to false. Ask providers.dev for its v2 readings catalog (/api/v2/meta and
+  # /api/v2/readings/{provider}, the same for every user) at startup, every 6 hours and on
+  # POST /v8/management/models/refresh (a 304 changes nothing). It fills gaps only, never overrides: a field
+  # both the catalog and the vendor's list leave empty, and a learned model's fields its vendor's list leaves
+  # out; only name, window, output limit and modalities, never thinking or web search. It never decides which
+  # models a login offers. providers.dev unreachable never blocks a start or empties a list; the last accepted
+  # snapshot is kept on disk (readings/current.json) and also supplies the prices and cache lifetimes of its
+  # entries for Savings and model routes; false turns it off too.
   # published-lists: false
   # On unless set to false. Each answer names the account that gave it by an opaque marker (the
   # X-Provimux-Account response header; on the Responses WebSocket the provimux_account field of
