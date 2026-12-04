@@ -5,16 +5,32 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
-## Unreleased (on CLIProxyAPI v8.1.13)
+## v8.1.13-pmx.1 (2026-12-04)
 
-Upgrade note:
+- **Existing conversations pick an account again once after upgrading from v8.1.8-pmx.5 or earlier.** The first
+  start skips the old session-affinity snapshot because bindings now belong to individual client keys. Each
+  conversation is routed afresh at its next message, which may miss a warm prompt cache if it lands on a different
+  account. Snapshots written by this version are restored on subsequent restarts.
+- **A session-route release token expires with its binding.** When a binding is removed or expires, its `expect`
+  token ends, even if another alias still has a binding. Using that stale token returns HTTP 409 and leaves any
+  later binding in place.
+- **Decisions respects only-my-names and identifies the account that answered.** `POST /v1/decisions` rejects
+  names disallowed by only-my-names before sending the request upstream. Successful responses identify the account
+  that answered and include `X-Provimux-Entry` when Provimux knows which providers.dev entry received the request.
+- **Live model-list refresh waits for the providers.dev refresh to finish** before the refresh loop returns.
 
-- **The first start after upgrading from v8.1.8-pmx.5 or earlier forgets which account each conversation was on.**
-  The session-affinity file those versions wrote is not read back: since CLIProxyAPI 8.1.10 a binding belongs to one
-  client key and holds more than it did, and the file's own check (the pin) says the old build kept its bindings
-  differently, so restoring them would mean guessing. Each conversation picks an account again at its next message,
-  once; where that is another account than before, that one message may miss a warm prompt cache. Nothing else is
-  lost, and from this version on the file is read back across restarts again.
+CLIProxyAPI changes since v8.1.8
+
+- Decisions routes by model capability and advertises support to clients including Pi. Copilot adds non-streaming
+  Decisions and replaces its Auto model with Fusion tiers.
+- Per-credential model alias edits apply immediately. The management API can release session-affinity bindings,
+  and `session-affinity-rebind-on-models` controls rebinding for individual models.
+- CLIProxyAPI itself now provides Devin's `model-level-cooling` setting. It cools the affected model after a
+  quota-exhaustion response and keeps cooldowns scoped during configuration reloads and credential refreshes.
+- Provider fixes cover Codex WebSocket errors and GPT-6 token estimates, Claude tool streaming and login plan
+  metadata, Gemini tool calls and responses, Kimi stream endings, and Antigravity thinking, compaction, and failover.
+
+[CLIProxyAPI changes from v8.1.8 through v8.1.13](https://github.com/router-for-me/CLIProxyAPI/compare/v8.1.8...v8.1.13)
 
 ## v8.1.8-pmx.5 (2026-12-02)
 
