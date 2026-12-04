@@ -1,0 +1,480 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/MoeForge/moego/ojson"
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	executor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	session "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
+)
+
+type keeperAuthority struct {
+	Config, Executor uint64
+}
+
+type keeperKey struct {
+	Caller, Model string
+	Identity      session.KeeperIdentity
+}
+
+// KeeperWinner is the private statement of the attempt supplying an answer.
+type KeeperWinner struct {
+	AuthID, Marker, Model, Entry string
+	Epoch, Version               uint64
+	Wire                         *keeperpin.Wire
+	Authority                    keeperAuthority
+}
+
+type keeperRow struct {
+	winner    KeeperWinner
+	terms     keeperpin.Terms
+	signer    string
+	idleSince time.Time
+}
+
+const keeperCapacity = 4096
+
+type keeperAnswerTable struct {
+	configGeneration uint64 // guarded by Manager.mu
+	mu               sync.Mutex
+	authority        keeperAuthority
+	rows             map[keeperKey]*keeperRow
+	pending          map[*KeeperTurn]struct{}
+	overflow         int
+}
+
+// KeeperTurn owns a reservation from the first terminal candidate sent on an
+// ordinary stream to its termination. Each overlapping stream owns its own.
+type KeeperTurn struct {
+	manager   *Manager
+	key       keeperKey
+	authority keeperAuthority
+	winner    atomic.Pointer[KeeperWinner]
+	overflow  bool // owned under keeperAnswerTable.mu
+}
+
+// ProvimuxKeeperTurn takes the identity and authority before model rewriting
+// or plugins can supply any request options or replace the answer.
+func (m *Manager) ProvimuxKeeperTurn(caller, model string, identity session.KeeperIdentity, valid bool) *KeeperTurn {
+	if m == nil || caller == "" || model == "" || !logging.ProvimuxAnsweredBy() {
+		return nil
+	}
+	if !valid {
+		identity = session.KeeperIdentity{}
+	}
+	m.mu.RLock()
+	authority := m.keeperAuthorityLocked()
+	m.mu.RUnlock()
+	return &KeeperTurn{manager: m, key: keeperKey{Caller: caller, Model: strings.Clone(model), Identity: identity}, authority: authority}
+}
+
+func (m *Manager) keeperAuthorityLocked() keeperAuthority {
+	return keeperAuthority{Config: m.keeperAnswers.configGeneration, Executor: m.executorRevisions["claude"]}
+}
+
+func (t *keeperAnswerTable) syncAuthority(authority keeperAuthority) {
+	if t.authority != authority {
+		t.rows = nil
+		t.pending = nil
+		t.overflow = 0
+		t.authority = authority
+	}
+}
+
+func (k keeperKey) conflicts(other keeperKey) bool {
+	return k.Caller == other.Caller && k.Model == other.Model &&
+		(k.Identity.Session == "" || other.Identity.Session == "" || k.Identity == other.Identity)
+}
+
+func (t *KeeperTurn) Pending() {
+	if t == nil {
+		return
+	}
+	m := t.manager
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	book := &m.keeperAnswers
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	book.syncAuthority(m.keeperAuthorityLocked())
+	if book.authority != t.authority {
+		return
+	}
+	if _, already := book.pending[t]; already || t.overflow {
+		return
+	}
+	if len(book.pending) >= keeperCapacity {
+		t.overflow = true
+		book.overflow++
+		return
+	}
+	if book.pending == nil {
+		book.pending = make(map[*KeeperTurn]struct{})
+	}
+	book.pending[t] = struct{}{}
+}
+
+func (t *KeeperTurn) Finish(success bool) {
+	if t == nil {
+		return
+	}
+	m := t.manager
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	book := &m.keeperAnswers
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	book.syncAuthority(m.keeperAuthorityLocked())
+	if t.authority != book.authority {
+		return
+	}
+	if t.overflow {
+		book.overflow--
+		t.overflow = false
+	}
+	delete(book.pending, t)
+	if !success {
+		return
+	}
+	winner := t.winner.Load()
+	if t.key.Identity.Session == "" || winner == nil || winner.Authority != t.authority || !winner.Wire.ValidTerminal.Load() {
+		for key := range book.rows {
+			if t.key.conflicts(key) {
+				delete(book.rows, key)
+			}
+		}
+		return
+	}
+	if book.rows == nil {
+		book.rows = make(map[keeperKey]*keeperRow)
+	}
+	now := time.Now()
+	if len(book.rows) >= keeperCapacity && book.rows[t.key] == nil {
+		var oldestKey keeperKey
+		var oldest *keeperRow
+		for key, row := range book.rows {
+			if oldest == nil || row.idleSince.Before(oldest.idleSince) {
+				oldest, oldestKey = row, key
+			}
+		}
+		delete(book.rows, oldestKey)
+	}
+	snapshot := *winner
+	snapshot.Wire = nil
+	book.rows[t.key] = &keeperRow{winner: snapshot, terms: winner.Wire.Terms, signer: winner.Wire.Signer, idleSince: now}
+}
+
+func (t *KeeperTurn) SetWinner(winner *KeeperWinner) {
+	if t != nil {
+		t.winner.Store(winner)
+	}
+}
+
+func keeperLive(row *keeperRow, cfg *internalconfig.Config, now time.Time) bool {
+	ttl := time.Hour
+	if cfg != nil {
+		if parsed, err := time.ParseDuration(strings.TrimSpace(cfg.Routing.SessionAffinityTTL)); err == nil && parsed > 0 {
+			ttl = max(time.Second, parsed)
+		}
+	}
+	return row != nil && now.Before(row.idleSince.Add(ttl))
+}
+
+func (t *KeeperTurn) touch(row *keeperRow) {
+	m := t.manager
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	book := &m.keeperAnswers
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	book.syncAuthority(m.keeperAuthorityLocked())
+	now := time.Now()
+	if t.authority == book.authority && book.rows[t.key] == row && keeperLive(row, m.runtimeConfigSnapshot(), now) {
+		row.idleSince = now
+	}
+}
+
+type keeperAttemptAuthorityKey struct{}
+
+func (m *Manager) withKeeperObservation(ctx context.Context) context.Context {
+	if !keeperpin.Observing(ctx) || keeperpin.Guarded(ctx) {
+		return ctx
+	}
+	m.mu.RLock()
+	authority := m.keeperAuthorityLocked()
+	m.mu.RUnlock()
+	ctx = context.WithValue(ctx, keeperAttemptAuthorityKey{}, authority)
+	return keeperpin.WithAttempt(ctx, &keeperpin.Attempt{})
+}
+
+func keeperWinner(ctx context.Context, auth *Auth, statement logging.AuthStatement) *KeeperWinner {
+	attempt := keeperpin.CurrentAttempt(ctx)
+	if auth == nil || attempt == nil || attempt.Wire == nil || statement.Provimux.Account == "" || statement.Provimux.Entry == "" ||
+		statement.Provimux.ModelSent != attempt.Wire.Model {
+		return nil
+	}
+	authority, ok := ctx.Value(keeperAttemptAuthorityKey{}).(keeperAuthority)
+	if !ok {
+		return nil
+	}
+	return &KeeperWinner{AuthID: auth.ID, Epoch: auth.RegistrationEpoch, Version: auth.CredentialVersion,
+		Marker: statement.Provimux.Account, Model: statement.Provimux.ModelSent, Entry: statement.Provimux.Entry,
+		Wire: attempt.Wire, Authority: authority}
+}
+
+// KeeperResult is one prepared native execution. Finish records confirmed
+// delivery and touches only the exact live row reserved by this request.
+type KeeperResult struct {
+	Response  executor.Response
+	Stream    *executor.StreamResult
+	Statement logging.AuthStatement
+	Winner    *KeeperWinner
+	Finish    func()
+}
+
+// keeperCandidate reads the current authority and selector view under Manager.mu.
+func (m *Manager) keeperCandidate(ctx context.Context, authority keeperAuthority, id, model string, opts executor.Options) (*Auth, ProviderExecutor, bool) {
+	if !logging.ProvimuxAnsweredBy() || m.keeperAuthorityLocked() != authority || m.HomeEnabled() {
+		return nil, nil, false
+	}
+	a := m.auths[id]
+	exec, found := m.executorLocked("claude")
+	hooks := provimuxAnswerEntry.Load()
+	if !found || hooks == nil || hooks.kind(exec) != "claude" || a == nil ||
+		!hooks.vouch(a) || m.provimuxForeignTookPart(a, exec) || isAuthDisabled(a) ||
+		canonicalSchedulingProvider(executorKeyFromAuth(a)) != "claude" ||
+		!authSelectionEligibilityForRequest(ctx, opts).allows(a, model) || authWeight(a) <= 0 ||
+		slices.Contains(homeExcludedAuthIDsFromMetadata(opts.Metadata), id) ||
+		!m.authSupportsRouteModel(registry.GetGlobalRegistry(), a, model) {
+		return nil, nil, false
+	}
+	_, available, err := m.availableAuthsForSelector(ctx, m.selector, []*Auth{a}, "claude", model, time.Now(), false, opts.Headers)
+	if err != nil || len(available) != 1 || hasLiveQuotaCooldown(a, m.selectionModelKeyForAuth(a, model), time.Now()) {
+		return nil, nil, false
+	}
+	return a, exec, true
+}
+
+func keeperCredentialMatches(a *Auth, row *keeperRow) bool {
+	return a != nil && a.ID == row.winner.AuthID && a.RegistrationEpoch == row.winner.Epoch &&
+		a.ProvimuxAccountMarker() == row.winner.Marker &&
+		(!strings.HasPrefix(row.winner.Marker, "s.") || a.CredentialVersion == row.winner.Version)
+}
+
+func keeperQuoteMatches(row *keeperRow, quote keeperpin.Quote, terms keeperpin.Terms) bool {
+	if row.winner.Marker != quote.Marker || row.winner.Entry != quote.Entry {
+		return false
+	}
+	ordinary := row.terms
+	if ordinary.Retention != terms.Retention || ordinary.Tier != terms.Tier || ordinary.Scope != terms.Scope {
+		return false
+	}
+	if quote.Cache == "" {
+		return terms.Retention == "5m" && !terms.Explicit && !ordinary.Explicit
+	}
+	return terms.Retention == quote.Cache
+}
+
+// ExecuteKeeperMessages has no selector, router, plugin, Home or retry branch.
+// The native executor prepares the real request and commits admission only at
+// the private transport boundary.
+func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, providers []string, req executor.Request, opts executor.Options, quote keeperpin.Quote, released func()) (out KeeperResult, err error) {
+	if m == nil || turn == nil || turn.key.Identity.Session == "" || m.HomeEnabled() {
+		return out, keeperpin.ErrRefused
+	}
+	providers = m.normalizeProviders(providers)
+	if !slices.Contains(providers, "claude") {
+		return out, keeperpin.ErrRefused
+	}
+	book := &m.keeperAnswers
+	book.mu.Lock()
+	row := book.rows[turn.key]
+	if book.authority != turn.authority || !keeperLive(row, m.runtimeConfigSnapshot(), time.Now()) || !keeperQuoteMatches(row, quote, row.terms) {
+		book.mu.Unlock()
+		return out, keeperpin.ErrRefused
+	}
+	book.mu.Unlock()
+
+	original := req
+	previous := ojson.GetBytesNoCopy(original.Payload, "thread.previous_message_id").String()
+	originalPin := pinnedAuthIDFromMetadata(opts.Metadata)
+	// Resolve each continuation source separately before introducing any pin.
+	checkOwners := func() bool {
+		lookup := opts
+		lookup.Metadata = cloneRequestMetadata(opts.Metadata)
+		delete(lookup.Metadata, executor.PinnedAuthMetadataKey)
+		unverified := false
+		generic, errGeneric := m.withContinuationAuthUsing(ctx, providers, original, lookup, func(provider string) (ProviderExecutor, bool) {
+			native, ok := m.Executor(provider)
+			switch native.(type) {
+			case interface {
+				ContinuationAuth(context.Context, executor.Request, executor.Options) (string, error)
+			}, interface {
+				ContinuationAuth(executor.Request, executor.Options) string
+			}:
+				hooks := provimuxAnswerEntry.Load()
+				if hooks == nil || !hooks.own(native) {
+					unverified = true
+					return nil, false
+				}
+			}
+			return native, ok
+		})
+		thread, found, errThread := withClaudeThreadAuth(ctx, providers, original, lookup)
+		for _, owner := range []string{originalPin, pinnedAuthIDFromMetadata(generic.Metadata), pinnedAuthIDFromMetadata(thread.Metadata)} {
+			if owner != "" && owner != row.winner.AuthID {
+				return false
+			}
+		}
+		if unverified || errGeneric != nil || errThread != nil || (previous != "" && !found) {
+			return false
+		}
+		_, continuation, errContinuation := m.withAntigravityContinuationAuth(ctx, providers, original, thread)
+		owner := pinnedAuthIDFromMetadata(continuation.Metadata)
+		return errContinuation == nil && (owner == "" || owner == row.winner.AuthID)
+	}
+	if !checkOwners() {
+		return out, keeperpin.ErrRefused
+	}
+	routeModel := req.Model
+	m.mu.RLock()
+	current, native, ok := m.keeperCandidate(ctx, turn.authority, row.winner.AuthID, routeModel, opts)
+	if ok {
+		current = current.Clone()
+	}
+	m.mu.RUnlock()
+	if !ok || !keeperCredentialMatches(current, row) {
+		return out, keeperpin.ErrRefused
+	}
+	execCtx := m.WithAuthTransport(ctx, current)
+	execCtx = contextWithRequestedModelAlias(execCtx, opts, routeModel)
+	prepared, errPrepare := m.prepareRequestAuthAtVersion(execCtx, native, current, current.RegistrationEpoch, current.CredentialVersion)
+	if errPrepare != nil || !keeperCredentialMatches(prepared, row) {
+		return out, keeperpin.ErrRefused
+	}
+	models, pooled, alias, routing := m.executionModelCandidatesWithAliasAt(prepared, routeModel, false)
+	if pooled || len(models) != 1 || len(m.filterExecutionModelsForRequest(execCtx, prepared, routeModel, models, false, opts.Headers)) != 1 {
+		return out, keeperpin.ErrRefused
+	}
+	model := models[0]
+	req.Model = model
+	req = attachResolvedExecutionModelInfo(routing, req, prepared, routeModel, model, false)
+	opts.Metadata = ensureCanonicalSessionMetadata(opts.Metadata, opts.Headers, opts.OriginalRequest)
+	opts.Metadata[executor.PinnedAuthMetadataKey] = prepared.ID
+	publishSelectedAuthMetadata(opts.Metadata, prepared)
+	resultModel := m.stateModelForExecution(prepared, routeModel, model, false)
+	attempt := &keeperpin.Attempt{}
+	execCtx = keeperpin.WithAttempt(execCtx, attempt)
+	execCtx = m.newUpstreamAttemptContext(execCtx)
+	execCtx = context.WithValue(execCtx, keeperAttemptAuthorityKey{}, turn.authority)
+	execCtx = withUpstreamAttemptProvider(syncMetadataSessionToContext(execCtx, opts.Metadata), "claude")
+
+	var admitted bool
+	var sequence uint64
+	attempt.Admit = func(wire *keeperpin.Wire) bool {
+		if admitted || wire.Previous != previous || wire.Model != row.winner.Model || wire.Signer != row.signer ||
+			!keeperQuoteMatches(row, quote, wire.Terms) || !checkOwners() {
+			return false
+		}
+		entry := provimuxAnswerEntry.Load().entry(prepared, executor.ProvimuxSentRequest{
+			Scheme: "https", Host: "api.anthropic.com", Signer: wire.Signer, Model: wire.Model,
+		})
+		if entry != quote.Entry {
+			return false
+		}
+		m.configCooldownMu.Lock()
+		defer m.configCooldownMu.Unlock()
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		latest, _, eligible := m.keeperCandidate(execCtx, turn.authority, prepared.ID, routeModel, opts)
+		if !eligible || !keeperCredentialMatches(latest, row) || latest.CredentialVersion != prepared.CredentialVersion ||
+			latest.Generation != prepared.Generation {
+			return false
+		}
+		nowModels, nowPooled, _, nowRouting := m.executionModelCandidatesWithAliasAt(latest, routeModel, false)
+		if nowPooled || !slices.Equal(nowModels, models) || nowRouting != routing ||
+			len(m.filterExecutionModelsForRequest(execCtx, latest, routeModel, models, false, opts.Headers)) != 1 {
+			return false
+		}
+		return session.ProvimuxWithClaudeThreadOwner(turn.key.Caller, previous, prepared.ID, func() bool {
+			book.mu.Lock()
+			defer book.mu.Unlock()
+			if book.authority != turn.authority || book.overflow != 0 || book.rows[turn.key] != row || !keeperLive(row, m.runtimeConfigSnapshot(), time.Now()) || execCtx.Err() != nil {
+				return false
+			}
+			for pending := range book.pending {
+				if pending.key.conflicts(turn.key) {
+					return false
+				}
+			}
+			admitted = true
+			sequence = m.nextExecutionSeq()
+			return true
+		})
+	}
+	attempt.Released = released
+
+	if opts.Stream {
+		out.Stream, err = native.ExecuteStream(execCtx, prepared, req, opts)
+	} else {
+		out.Response, err = native.Execute(execCtx, prepared, req, opts)
+	}
+	if !admitted {
+		return KeeperResult{}, keeperpin.ErrRefused
+	}
+	if err != nil || !opts.Stream {
+		err = markUpstreamExecutionAttemptFromContext(execCtx, err)
+		if execCtx.Err() != nil {
+			m.recordCanceledUpstreamCooldown(execCtx, prepared, "claude", resultModel, routeModel, opts, err, false, sequence)
+			return KeeperResult{}, execCtx.Err()
+		}
+		result := Result{AuthID: prepared.ID, Provider: "claude", Model: resultModel, RouteModel: routeModel,
+			Options: opts, AccessToken: authAccessTokenForRequest(execCtx, prepared, opts.Headers), RefreshToken: authRefreshToken(prepared),
+			CredentialVersion: prepared.CredentialVersion, RegistrationEpoch: prepared.RegistrationEpoch, ExecutionSeq: sequence,
+			Success: err == nil, CompletedResponse: err == nil && !out.Response.Incomplete && isCompletedExecutionPayload(out.Response.Payload)}
+		if err != nil {
+			result.Error = resultErrorFromError(err)
+			result.RetryAfter = retryAfterFromError(err)
+			result.CredentialScope = isCredentialScopedError(err)
+			action, matched := matchRequestScopedErrorAction(prepared, err, m.requestScopedErrorConfig(execCtx))
+			applyRequestScopedActionToResult(err, action, matched, &result)
+		}
+		m.MarkResult(execCtx, result)
+		if err != nil {
+			if errors.Is(err, keeperpin.ErrRefused) {
+				return KeeperResult{}, &Error{Code: "invalid_upstream_response", Message: "Claude execution failed after admission"}
+			}
+			return KeeperResult{}, annotateTrustedRetryAfterByHint(err)
+		}
+	}
+	if opts.Stream {
+		if out.Stream == nil || out.Stream.Chunks == nil {
+			return KeeperResult{}, &Error{Code: "invalid_upstream_stream", Message: "missing Claude stream"}
+		}
+		out.Stream = m.wrapStreamResult(execCtx, prepared, "claude", resultModel, routeModel, out.Stream.Headers, nil, out.Stream.Chunks, alias, false, opts, sequence)
+	} else {
+		rewriteForceMappedResponse(&out.Response, alias)
+		if out.Response.Incomplete {
+			return KeeperResult{}, &Error{Code: "incomplete_upstream_response", Message: "incomplete Claude response"}
+		}
+	}
+	opts.Metadata[executor.AnsweredAuthCallbackMetadataKey] = func(string, string, string) {}
+	opts.Metadata[ProvimuxAnswerCallbackMetadataKey] = func(s logging.AuthStatement) { out.Statement = s }
+	publishAnsweredAuthMetadata(execCtx, opts.Metadata, prepared)
+	out.Winner = keeperWinner(execCtx, prepared, out.Statement)
+	if out.Winner != nil && (out.Winner.Marker != quote.Marker || out.Winner.Entry != quote.Entry || out.Winner.Model != row.winner.Model) {
+		out.Winner = nil
+	}
+	out.Finish = func() { turn.touch(row) }
+	return out, nil
+}
