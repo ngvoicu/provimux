@@ -21,6 +21,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/onlymynames"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/origin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	native "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
@@ -488,6 +489,27 @@ func (f *keeperFixture) show(headers http.Header) ojson.Result {
 		f.t.Fatalf("show %d %s", out.Code, out.Body)
 	}
 	return ojson.Parse(out.Body.String())
+}
+
+func TestKeeperPinGatewayRespectsOnlyMyNames(t *testing.T) {
+	f := newKeeperFixture(t, nil, "a")
+	previous, _, _ := registry.ProvimuxNamesView()
+	t.Cleanup(func() { registry.SetProvimuxNamesRule(previous) })
+	registry.SetProvimuxNamesRule(onlymynames.NewRule(false, false))
+
+	headers := keeperHeaders()
+	ordinary, quote := f.baseline(headers, "")
+	marker := ordinary.Header().Get("X-Provimux-Account")
+	keeperReceipt(t, f.guarded(headers, quote, ""), marker)
+
+	// Change the routing rule without invalidating the keeper's observed answer.
+	registry.SetProvimuxNamesRule(onlymynames.NewRule(true, false))
+	f.refuse(headers, quote, "")
+
+	rule := onlymynames.NewRule(true, false)
+	rule.AddKeep([]string{keeperModel})
+	registry.SetProvimuxNamesRule(rule)
+	keeperReceipt(t, f.guarded(headers, quote, ""), marker)
 }
 
 func TestKeeperPinGatewayQuotaBindingAndRelease(t *testing.T) {
