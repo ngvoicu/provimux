@@ -217,6 +217,82 @@ func TestCodexEffortThirtyTwoOutstandingSteersKeepAcknowledgements(t *testing.T)
 	}
 }
 
+func TestCodexEffortAcceptedSteerSurvivesRejectedBurst(t *testing.T) {
+	for _, rejected := range []int{16, 31} {
+		t.Run(fmt.Sprintf("rejected=%d", rejected), func(t *testing.T) {
+			const steer = `{"type":"response.steer","event_id":"event%d","previous_response_id":"root","input":[{"type":"message","role":"user","content":"clarify"},{"type":"configuration_update","reasoning":{"effort":%q}}]}`
+			server := newEffortRecorderServer(t, func(peer effortRecorderPeer) {
+				if peer.read() == nil {
+					return
+				}
+				peer.send(`{"type":"response.created","response":{"id":"root","output":[]}}`)
+				for i := 0; i <= rejected; i++ {
+					body := ojson.NewDoc(peer.read())
+					if body.Get("type").String() != "response.steer" || body.Get("event_id").String() != fmt.Sprintf("event%d", i) {
+						t.Errorf("unexpected steer %d: %s", i, body.Bytes())
+						return
+					}
+					if i == 0 {
+						peer.send(`{"type":"response.steer.accepted","steer":{"id":"s0","previous_response_id":"root"}}`)
+					}
+				}
+				for i := 1; i <= rejected; i++ {
+					peer.send(fmt.Sprintf(`{"type":"response.steer.failed","steer":{"id":"s%d","previous_response_id":"root"},"error":{"code":"invalid_input","message":"steer failed"}}`, i))
+				}
+				peer.send(`{"type":"response.incomplete","response":{"id":"root","incomplete_details":{"reason":"steered"},"output":[]}}`)
+				peer.answer("successor", "root")
+				// The child reads the effort recorded for the automatic successor.
+				child := ojson.NewDoc(peer.read())
+				if child.Get("type").String() != "response.create" || child.Get("previous_response_id").String() != "successor" || child.Get("reasoning.effort").String() != "high" {
+					t.Errorf("child did not inherit high from the automatic successor: %s", child.Bytes())
+				}
+				peer.answer("child", "successor")
+			})
+			t.Cleanup(server.Close)
+
+			acks := make(map[string]string)
+			runEffortDuplexProbe(t, codexSIWCAuthForUpdateTest(server.URL), "gpt-6-astra", `{"model":"gpt-6-astra","reasoning":{"effort":"low"},"input":[]}`,
+				func(event *ojson.Doc, send func(string)) bool {
+					kind := event.Get("type").String()
+					switch kind {
+					case "response.created":
+						if event.Get("response.id").String() == "root" {
+							send(fmt.Sprintf(steer, 0, "high"))
+						}
+					case "response.steer.accepted", "response.steer.failed":
+						id := event.Get("steer.id").String()
+						if previous, duplicate := acks[id]; duplicate {
+							t.Fatalf("duplicate steer acknowledgement for %s: %s then %s", id, previous, kind)
+						}
+						acks[id] = kind
+						if id == "s0" && kind == "response.steer.accepted" {
+							for i := 1; i <= rejected; i++ {
+								send(fmt.Sprintf(steer, i, "medium"))
+							}
+						}
+					case "response.completed":
+						switch event.Get("response.id").String() {
+						case "successor":
+							send(`{"type":"response.create","previous_response_id":"successor","reasoning":{"effort":"low"},"input":[]}`)
+						case "child":
+							return true
+						}
+					}
+					return false
+				})
+			if len(acks) != rejected+1 || acks["s0"] != "response.steer.accepted" {
+				t.Errorf("wanted %d acknowledgements with s0 accepted, got %v", rejected+1, acks)
+			}
+			for i := 1; i <= rejected; i++ {
+				id := fmt.Sprintf("s%d", i)
+				if kind := acks[id]; kind != "response.steer.failed" {
+					t.Errorf("wanted %s to fail, got %q", id, kind)
+				}
+			}
+		})
+	}
+}
+
 func TestCodexEffortDuplexCapabilityChangeSendsOriginal(t *testing.T) {
 	for _, forwarding := range []bool{false, true} {
 		t.Run(fmt.Sprintf("forwarding=%t", forwarding), func(t *testing.T) {
