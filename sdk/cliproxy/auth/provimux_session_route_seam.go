@@ -196,15 +196,14 @@ type provimuxSeamBinding struct {
 	// Returned is the number of the rule's last return of a binding under this key (design section 15), 0 when none
 	// is known: a binding made after a return is another life, even on the same account.
 	Returned uint64
-	// Born is the binding's incarnation in Cache (provimux_session_born.go): another one once anyone removed the
-	// binding, whatever the path, even when it was made again on the same account.
+	// Born is the key's incarnation in Cache (provimux_session_born.go). It changes after removal or expiry.
 	Born uint64
 }
 
 func provimuxSeamBindingOf(affinity *SessionAffinitySelector, key string, entry sessionEntry) provimuxSeamBinding {
 	cache := affinity.cache
 	return provimuxSeamBinding{AuthID: entry.authID, ExpiresAt: entry.expiresAt, TTL: cache.ttl,
-		Session: entry.binding.sessionID, Cache: cache, Returned: affinity.provimux.returnedOfLocked(key), Born: entry.binding.provimuxBorn}
+		Session: entry.binding.sessionID, Cache: cache, Returned: affinity.provimux.returnedOfLocked(key), Born: entry.binding.provimuxKeyBorn[key]}
 }
 
 // provimuxSeamLookup reads the binding under key without touching it (no refresh, no eviction order), under the
@@ -217,7 +216,7 @@ func provimuxSeamLookup(affinity *SessionAffinitySelector, key string) (provimux
 	cache.mu.RLock()
 	defer cache.mu.RUnlock()
 	entry, ok := cache.entries[key]
-	if !ok || entry.authID == "" || !time.Now().Before(entry.expiresAt) {
+	if !ok || entry.authID == "" || !cache.now().Before(entry.expiresAt) {
 		return provimuxSeamBinding{}, false
 	}
 	return provimuxSeamBindingOf(affinity, key, entry), true
@@ -247,7 +246,7 @@ func provimuxSeamRelease(affinity *SessionAffinitySelector, key string, still fu
 	defer cache.mu.Unlock()
 	cache.ensureInitializedLocked()
 	entry, ok := cache.entries[key]
-	if !ok || entry.authID == "" || !time.Now().Before(entry.expiresAt) || !still(provimuxSeamBindingOf(affinity, key, entry)) {
+	if !ok || entry.authID == "" || !cache.now().Before(entry.expiresAt) || !still(provimuxSeamBindingOf(affinity, key, entry)) {
 		return false
 	}
 	cache.removeAliasGroupLocked(entry)
