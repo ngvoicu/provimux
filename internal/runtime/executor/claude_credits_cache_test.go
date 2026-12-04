@@ -276,9 +276,8 @@ func (s *claudeCreditsServer) body() string {
 	return s.seen
 }
 
-// The next normal turn after an answer on credits goes out without the 1-hour ttl, streamed and not; an answer that
-// states nothing affirmatively (Issue #5915's refusal) keeps it that way; after an answer within the plan it has the
-// hour again. On credits the executor adds no hour anywhere.
+// With no configured TTL, a credits answer switches ordinary turns to 5m until an answer within the plan.
+// An inconclusive answer keeps the current state. Configured TTLs take precedence on both request paths.
 func TestClaudeExecutor_NoOneHourCacheWhileOnCredits(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		name := "execute"
@@ -351,6 +350,22 @@ func TestClaudeExecutor_NoOneHourCacheWhileOnCredits(t *testing.T) {
 			// That answer was within the plan: the hour again.
 			if wire := ok(claudeCreditsHeadersWithinPlan, withSystem); !strings.Contains(wire, `"ttl":"1h"`) {
 				t.Fatalf("turn after an answer within the plan: want the 1-hour ttl, sent %s", wire)
+			}
+
+			ok(claudeCreditsHeadersOnCredits, plain)
+			for _, cacheTTL := range []string{config.ClaudeCloakCacheTTL1h, config.ClaudeCloakCacheTTL5m} {
+				executor = NewClaudeExecutor(&config.Config{ClaudeKey: []config.ClaudeKey{{
+					APIKey: token,
+					Cloak:  &config.CloakConfig{CacheTTL: cacheTTL},
+				}}})
+				wire := ok(claudeCreditsHeadersOnCredits, withSystem)
+				if !strings.Contains(wire, `"cache_control"`) {
+					t.Fatalf("configured %s on credits: no cache breakpoints, sent %s", cacheTTL, wire)
+				}
+				if cacheTTL == config.ClaudeCloakCacheTTL1h && !strings.Contains(wire, `"ttl":"1h"`) ||
+					cacheTTL == config.ClaudeCloakCacheTTL5m && strings.Contains(wire, `"ttl"`) {
+					t.Fatalf("configured %s on credits: unexpected cache TTL, sent %s", cacheTTL, wire)
+				}
 			}
 		})
 	}
