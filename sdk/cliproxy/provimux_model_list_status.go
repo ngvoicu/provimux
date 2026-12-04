@@ -124,9 +124,9 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 			break
 		}
 		state.Supported = true
-		held := source.State(auth)
-		state.Fetching = held.Fetching
-		state.Failure = held.Failure
+		held := source.state(auth)
+		state.Fetching = held.fetching
+		state.Failure = held.failure
 		identity := liveModelListIdentity(auth)
 		liveModelLists.mu.Lock()
 		list, ok := liveModelLists.lists[auth.ID]

@@ -1,47 +1,50 @@
 package cliproxy
 
 import (
-	"net/http"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
 // The critical review of P3 (findings 1 to 6): providers.dev fills gaps only. Each test takes its case from
-// the review: a listing row that differs from the catalog in every field it states must change no value the
+// the review: an offer row that differs from the catalog in every field it states must change no value the
 // catalog states, in the catalog's readers (registrations, LookupModelInfo, the executors' lookups).
 
-// provimuxReviewLoad makes providers.dev's held document the one served: the listings given, fetched by the
-// real client from a test server.
-func provimuxReviewLoad(t *testing.T, listings ...map[string]any) {
+// provimuxReviewLoad makes providers.dev's held catalog the one served: the provider sets given, fetched by the
+// real v2 readings client from an in-process transport.
+func provimuxReviewLoad(t *testing.T, providers ...readings.ProviderReadings) {
 	t.Helper()
-	pd := provimuxPD(t)
-	// date-safe: a published page's generated_at, compared only with other documents' (never with a clock).
-	pd.serve(http.StatusOK, `"review"`, provimuxPDPage("2026-11-24T04:20:11Z", listings...))
+	pd := newProvimuxV2Transport()
+	pd.serveListings(`"review"`, liveModelListNow().UTC().Truncate(time.Second), providers...)
 	cfg := &config.Config{}
 	cfg.Models.PublishedLists = new(true)
-	(&Service{cfg: cfg}).refreshPublishedLists(t.Context(), cfg)
-	if state := provimuxPublishedStateOf(); state.State != "held" {
-		t.Fatalf("document not held: %+v", state)
+	svc := &Service{cfg: cfg}
+	svc.readingsRefresh.transport = pd
+	svc.refreshProvimuxReadingsNow(t.Context(), cfg)
+	if state := provimuxReadingsStateOf(); state.State != "held" {
+		t.Fatalf("readings catalog not held: %+v", state)
 	}
 }
 
-// provimuxReviewRow is a row that states every field, each different from the catalog model's.
-func provimuxReviewRow(raw *ModelInfo) map[string]any {
-	window := provimuxFirstPositive(raw.ContextLength, raw.InputTokenLimit)*2 + 1000
-	return map[string]any{"id": raw.ID, "name": raw.DisplayName + " (providers.dev)", "context_window": window,
-		"max_output":       provimuxFirstPositive(raw.MaxCompletionTokens, raw.OutputTokenLimit)/2 + 1,
-		"input_modalities": []string{"text", "pdf"}, "output_modalities": []string{"text", "image"},
-		"reasoning": map[string]any{"supported": false, "levels": []string{"low", "medium", "high"}, "budget_min": 1, "budget_max": 999,
-			"can_disable": true, "dynamic": false, "disable_with": "off"},
-		"web_search": true, "aliases": []string{}}
+// provimuxReviewRow is an offer row that states every field, each different from the catalog model's.
+func provimuxReviewRow(raw *ModelInfo) readings.Offer {
+	window := int64(provimuxFirstPositive(raw.ContextLength, raw.InputTokenLimit)*2 + 1000)
+	output := int64(provimuxFirstPositive(raw.MaxCompletionTokens, raw.OutputTokenLimit)/2 + 1)
+	return readings.Offer{
+		ID:               raw.ID,
+		Name:             provimuxStr(raw.DisplayName + " (providers.dev)"),
+		ContextWindow:    &window,
+		MaxOutput:        &output,
+		InputModalities:  []string{"text", "pdf"},
+		OutputModalities: []string{"text", "image"},
+	}
 }
 
 // provimuxReviewUnchanged fails for every field the catalog states that a reader sees differently. The
@@ -108,10 +111,10 @@ func provimuxOutputOf(model *ModelInfo) int {
 }
 
 // provimuxReviewSection serves one row per catalog model of section (listing provider) and checks every
-// model through the channel lookup, against what the lookup gave before the document.
+// model through the channel lookup, against what the lookup gave before the catalog load.
 func provimuxReviewSection(t *testing.T, section, channel, provider string, ids ...string) {
 	t.Helper()
-	var rows []map[string]any
+	var rows []readings.Offer
 	var raws, before []*ModelInfo
 	for _, model := range provimuxReviewCatalog(section) {
 		if len(ids) > 0 && !containsFold(ids, model.ID) {
@@ -128,7 +131,7 @@ func provimuxReviewSection(t *testing.T, section, channel, provider string, ids 
 	if len(raws) == 0 {
 		t.Fatalf("%s: no catalog model of %v", section, ids)
 	}
-	provimuxReviewLoad(t, provimuxPDListing(provider, rows...))
+	provimuxReviewLoad(t, provimuxV2Provider(provider, rows...))
 	for i, raw := range raws {
 		// What a reader saw without providers.dev (the catalog, or the definition Provimux keeps in code for
 		// the same id) must be what it sees with it.
@@ -169,10 +172,10 @@ func TestProvimuxReviewGeminiArgonOutputUnchanged(t *testing.T) {
 	provimuxPublishedReset(t)
 	raw := provimuxCatalogModel(t, "aistudio", provimuxReviewRawCatalog("aistudio"), "gemini-4-argon", "with an output limit",
 		func(m *ModelInfo) bool { return provimuxOutputOf(m) > 1 })
-	output := provimuxOutputOf(raw) / 2
+	output := int64(provimuxOutputOf(raw) / 2)
 	row := provimuxReviewRow(raw)
-	row["max_output"] = output
-	provimuxReviewLoad(t, provimuxPDListing("google", row))
+	row.MaxOutput = &output
+	provimuxReviewLoad(t, provimuxV2Provider("google", row))
 	for _, channel := range []string{"aistudio", "gemini"} {
 		if seen := registry.LookupStaticModelInfoByChannel(raw.ID, channel); seen != nil && provimuxOutputOf(seen) != provimuxOutputOf(raw) {
 			t.Fatalf("%s %s output = %d/%d, catalog %d/%d", channel, raw.ID, seen.MaxCompletionTokens, seen.OutputTokenLimit,
@@ -190,10 +193,10 @@ func TestProvimuxReviewCodex61WindowUnchanged(t *testing.T) {
 	provimuxPublishedReset(t)
 	raw := provimuxCatalogModel(t, "codex", provimuxReviewRawCatalog("codex"), "gpt-6.1-sol", "with a window",
 		func(m *ModelInfo) bool { return m.ContextLength > 0 })
-	window := raw.ContextLength*4 + 1000
+	window := int64(raw.ContextLength*4 + 1000)
 	row := provimuxReviewRow(raw)
-	row["context_window"] = window
-	provimuxReviewLoad(t, provimuxPDListing("openai-codex", row))
+	row.ContextWindow = &window
+	provimuxReviewLoad(t, provimuxV2Provider("openai-codex", row))
 	for name, models := range map[string][]*ModelInfo{"pro": registry.GetCodexProModels(), "plus": registry.GetCodexPlusModels(), "team": registry.GetCodexTeamModels()} {
 		for _, model := range models {
 			if model.ID == raw.ID {
@@ -225,8 +228,10 @@ func TestProvimuxReviewGapsAreFilled(t *testing.T) {
 	provimuxPublishedReset(t)
 	raw := provimuxCatalogModel(t, "vertex", provimuxReviewRawCatalog("vertex"), "imagen-4.0-ultra-generate-001", "without a window or an output limit",
 		func(m *ModelInfo) bool { return provimuxWindowOf(m) == 0 && provimuxOutputOf(m) == 0 })
-	provimuxReviewLoad(t, provimuxPDListing("google-vertex", map[string]any{"id": raw.ID, "context_window": 8192,
-		"max_input": 4096, "max_output": 2048, "name": "other", "aliases": []string{}}))
+	provimuxReviewLoad(t, provimuxV2Provider("google-vertex", readings.Offer{
+		ID: raw.ID, ContextWindow: provimuxInt64(8192), MaxInput: provimuxInt64(4096), MaxOutput: provimuxInt64(2048),
+		Name: provimuxStr("other"),
+	}))
 	seen := registry.LookupStaticModelInfoByChannel(raw.ID, "vertex")
 	if seen == nil || provimuxFirstPositive(seen.ContextLength, seen.InputTokenLimit) != 4096 ||
 		provimuxFirstPositive(seen.MaxCompletionTokens, seen.OutputTokenLimit) != 2048 || seen.DisplayName != raw.DisplayName || seen.Thinking != nil {
@@ -239,11 +244,10 @@ func TestProvimuxReviewGapsAreFilled(t *testing.T) {
 func TestProvimuxReviewLearnedModelGuards(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
-	provimuxReviewLoad(t, provimuxPDListing("devin",
-		map[string]any{"id": "no-window", "context_window": 1000000, "max_input": 800000, "max_output": 900000, "aliases": []string{},
-			"reasoning": map[string]any{"supported": true, "levels": []string{"low", "high"}, "budget_max": 4096, "can_disable": true, "dynamic": true}},
-		map[string]any{"id": "has-thinking", "max_output": 1000, "aliases": []string{},
-			"reasoning": map[string]any{"supported": false, "levels": []string{"low", "high"}, "budget_max": 4096, "can_disable": true}}))
+	provimuxReviewLoad(t, provimuxV2Provider("devin",
+		readings.Offer{ID: "no-window", ContextWindow: provimuxInt64(1000000), MaxInput: provimuxInt64(800000), MaxOutput: provimuxInt64(900000)},
+		readings.Offer{ID: "has-thinking", MaxOutput: provimuxInt64(1000)},
+	))
 
 	got := provimuxComposeLearned("devin", &ModelInfo{ID: "no-window", Type: "devin"})
 	if got.ContextLength != 800000 {
@@ -277,13 +281,14 @@ func TestProvimuxReviewLearnedGeminiGetsNoLevels(t *testing.T) {
 	provimuxPublishedReset(t)
 	ids := []string{"gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.1-pro-preview-customtools", "gemini-3-pro-image",
 		"gemini-nano-banana-2.1", "gemini-robotics-er-2-preview"}
-	var rows []map[string]any
+	var rows []readings.Offer
 	for _, id := range ids {
-		rows = append(rows, map[string]any{"id": id, "context_window": 1048576, "max_output": 65536, "input_modalities": []string{"text", "image"},
-			"output_modalities": []string{"text"}, "web_search": true, "aliases": []string{},
-			"reasoning": map[string]any{"supported": true, "levels": []string{"low", "medium", "high"}, "budget_max": 24576, "dynamic": true}})
+		rows = append(rows, readings.Offer{
+			ID: id, ContextWindow: provimuxInt64(1048576), MaxOutput: provimuxInt64(65536),
+			InputModalities: []string{"text", "image"}, OutputModalities: []string{"text"},
+		})
 	}
-	provimuxReviewLoad(t, provimuxPDListing("google", rows...))
+	provimuxReviewLoad(t, provimuxV2Provider("google", rows...))
 	for _, id := range ids {
 		got := provimuxComposeLearned("gemini", &ModelInfo{ID: id, Type: "gemini", DisplayName: id, InputTokenLimit: 1048576, ContextLength: 1048576})
 		if got.Thinking != nil || got.NativeCapabilities != nil {
@@ -296,29 +301,23 @@ func TestProvimuxReviewLearnedGeminiGetsNoLevels(t *testing.T) {
 }
 
 // Finding 6: a real start. The option's switch is still off and the disk copy unread when the first login
-// registers; that registration must already see the document on disk (here a Vertex login, whose models
+// registers; that registration must already see the snapshot on disk (here a Vertex login, whose models
 // the catalog decides: a catalog model without a window or an output limit, imagen-4.0-generate-001 when
 // written, taken from the catalog; the disk copy states both).
 func TestProvimuxReviewColdStartFirstLogin(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
-	provimuxPublished.mu.Lock()
-	provimuxPublished.cacheRead = false
-	provimuxPublished.mu.Unlock()
-	provimuxPublished.on.Store(false) // a fresh process: nothing has set it yet
+	provimuxActiveReadings.set(nil, false, nil, false, time.Time{}, nil) // a fresh process: nothing has set it yet
 	registry.ProvimuxCatalogOverlayChanged()
 	raw := provimuxCatalogModel(t, "vertex", provimuxReviewRawCatalog("vertex"), "imagen-4.0-generate-001", "without a window or an output limit",
 		func(m *ModelInfo) bool { return provimuxWindowOf(m) == 0 && provimuxOutputOf(m) == 0 })
 	dir := t.TempDir()
+	t.Setenv("WRITABLE_PATH", "")
 	window, output := 4096, 1024
-	seed := modellists.NewStore(filepath.Join(dir, modellists.FolderName))
-	if err := seed.WritePublished(&modellists.Document{Schema: modellists.PublishedSchema, ETag: `"v1"`, DatasetVersion: "ds-cache",
-		// date-safe: a held document's times; no clock compares them.
-		GeneratedAt: time.Date(2026, 11, 22, 4, 0, 0, 0, time.UTC), FetchedAt: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC),
-		Listings: map[string]modellists.Listing{"google-vertex": {Provider: "google-vertex", Models: []modellists.ListingModel{
-			{ID: raw.ID, ContextWindow: &window, MaxOutput: &output}}}}}); err != nil {
-		t.Fatal(err)
-	}
+	generated := liveModelListNow().UTC().Add(-time.Hour).Truncate(time.Second)
+	provimuxSeedReadingsCache(t, dir, generated, provimuxV2Provider("google-vertex", readings.Offer{
+		ID: raw.ID, ContextWindow: provimuxInt64(int64(window)), MaxOutput: provimuxInt64(int64(output)),
+	}))
 	cfg := &config.Config{}
 	cfg.Models.PublishedLists = new(true)
 	svc := &Service{cfg: cfg, coreManager: coreauth.NewManager(nil, nil, nil), configPath: filepath.Join(dir, "config.yaml")}
@@ -334,6 +333,6 @@ func TestProvimuxReviewColdStartFirstLogin(t *testing.T) {
 		t.Fatalf("not registered: %v", provimuxRegistered(auth))
 	}
 	if provimuxFirstPositive(got.ContextLength, got.InputTokenLimit) != window || provimuxFirstPositive(got.MaxCompletionTokens, got.OutputTokenLimit) != output {
-		t.Fatalf("the first registration of a start missed the disk copy: %+v (on=%v)", got, provimuxPublished.on.Load())
+		t.Fatalf("the first registration of a start missed the disk copy: %+v", got)
 	}
 }

@@ -1,6 +1,7 @@
 package readings
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,8 @@ import (
 )
 
 const maxCacheBytes = 64 << 20
+
+var errOversized = errors.New("response exceeds size limit")
 
 type asset struct {
 	ETag *string         `json:"etag"`
@@ -85,7 +88,7 @@ func (f cacheFile) catalog(wanted map[string]bool, clock time.Time) (*Catalog, e
 func readBounded(reader io.Reader, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err == nil && int64(len(data)) > limit {
-		err = fmt.Errorf("response exceeds %d bytes", limit)
+		err = fmt.Errorf("%w (%d bytes)", errOversized, limit)
 	}
 	return data, err
 }

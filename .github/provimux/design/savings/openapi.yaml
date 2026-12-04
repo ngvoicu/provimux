@@ -72,7 +72,7 @@ paths:
           required: false
           description: |
             `requested_models` adds `requested_models` to the answer: requests by the model name the clients
-            sent (only-my-names, round 2). Another value is a 400. Without it the answer is unchanged.
+            sent (only-virtual-models, round 2). Another value is a 400. Without it the answer is unchanged.
           schema:
             type: array
             items:
@@ -258,7 +258,7 @@ components:
       description: |
         Requests by the model name the client sent (an alias, a name with an account's prefix), without a
         thinking suffix, trimmed and cut to 128 bytes, in the case it was sent ("B-Coder" and "b-coder" are
-        two names, as only-my-names compares them); names recorded before that change are lower case. Over
+        two names, as only-virtual-models compares them); names recorded before that change are lower case. Over
         the whole range; the filters do not apply. Rows count the same
         requests under the model the account ran. Present only with include=requested_models.
       properties:

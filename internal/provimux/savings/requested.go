@@ -9,7 +9,7 @@ import (
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
 
-// Requests by the model name the client sent (only-my-names round 2). The rows count a request under
+// Requests by the model name the client sent (only-virtual-models round 2). The rows count a request under
 // the model the account ran (an alias's traffic under the vendor's model, without the account's
 // prefix); the console's "used in the last 30 days" must count what the owner's tools send, so each
 // day also keeps, apart from its rows, the requests and tokens per requested name. The rows, their
@@ -17,7 +17,7 @@ import (
 
 // requestedName is the name the client sent (Record.Alias: the executor's requested-model alias, the
 // model itself when there is none), without a thinking suffix, trimmed and cut to a row's length, in
-// its own case: only-my-names compares names exactly, so "keep all used" must keep what was sent
+// its own case: only-virtual-models compares names exactly, so "keep all used" must keep what was sent
 // (B-Coder, not b-coder). Days recorded before this change hold the names in lower case.
 func requestedName(record coreusage.Record) string {
 	name := strings.TrimSpace(record.Alias)

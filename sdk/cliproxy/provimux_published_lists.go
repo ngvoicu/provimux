@@ -1,78 +1,29 @@
 package cliproxy
 
 import (
-	"context"
-	"errors"
-	"net/http"
+	"math"
 	"strings"
-	"sync"
-	"sync/atomic"
-	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/buildinfo"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
-	log "github.com/sirupsen/logrus"
 )
 
-// Provimux: providers.dev's model lists (model-lists.md step P3, sections 5.1 to 5.4).
+// Provimux: providers.dev's model-list gap filling, sourced from the single held readings catalog
+// (provimux_readings.go; model-lists.md 13.5).
 //
 // providers.dev fills gaps only, never overrides, and only name, window, output limit and modalities;
 // never the thinking block or web search, for any model. A model the catalog has: the vendor's list where
 // the catalog leaves a field empty (13.1), then the catalog, then providers.dev for a field both leave
 // empty (the registry's catalog overlay, provimuxCatalogOverlayOf). A model the catalog lacks (a learned
-// model): the vendor's live list first; then providers.dev's listing, for those fields the vendor's list
-// does not state, within the guards of provimuxComposeLearned; then the parser's placeholder (a name equal
-// to the id, text output), never an invented limit. Which models a login offers is not decided here: its
-// live list, else the catalog.
+// model): the vendor's live list first; then providers.dev's listing offer, for those fields the vendor's
+// list does not state, within the guards of provimuxComposeLearned; then the parser's placeholder (a name
+// equal to the id, text output), never an invented limit. Which models a login offers is not decided here:
+// its live list, else the catalog.
 //
 // What this fills is what the gateway registers to shape the requests it sends (an executor's default output
-// limit, for one), as on pmx.3. It is never told to a client as a model's value: the model lists, contract 2 and
-// the console's routes read the entries a model's routes name (modellists.ValuesOf; prices-and-cache.md 4.0).
-// The held listings also serve those readers (modellists.SetListingsHeld): the listing of each provider the
-// request-to-provider map can name, beside the login types' listings below.
-//
-// Start never waits for providers.dev: the last accepted document is read from disk with the live
-// lists, and the fetch runs in the background, at start, every 6 hours and on
-// POST /v8/management/models/refresh. A 304 changes nothing. After a failure: 10 minutes, then
-// 1 hour, then the normal 6 hours; the held document stays. The same round also asks for the
-// entries' prices and cache lifetimes, on its own schedule (provimux_figures.go).
-
-const (
-	provimuxPublishedInterval = 6 * time.Hour
-	provimuxPublishedScan     = 10 * time.Minute
-)
-
-// provimuxPublishedBackoff is the wait after the 1st, 2nd, ... consecutive failure; past the end, the
-// normal interval.
-var provimuxPublishedBackoff = []time.Duration{10 * time.Minute, time.Hour}
-
-// provimuxPublishedBase is providers.dev's listings resource; tests point it at a test server.
-var provimuxPublishedBase = modellists.PublishedURL
-
-var provimuxPublishedFetchTimeout = 30 * time.Second
-
-type provimuxPublishedStore struct {
-	on atomic.Bool // models.published-lists, outside home mode; set from the service's config
-
-	mu         sync.Mutex
-	doc        *modellists.Document
-	fromCache  bool
-	cacheRead  bool
-	failure    *management.ProvimuxLiveListFailure
-	failures   int       // consecutive
-	next       time.Time // the next fetch is due
-	index      map[string]map[string]*modellists.ListingModel
-	wake       chan struct{}
-	running    atomic.Bool
-	fetching   sync.Mutex // one fetch at a time
-	lastLogged string     // dataset version of the last accepted-document line
-}
-
-var provimuxPublished = &provimuxPublishedStore{wake: make(chan struct{}, 1)}
+// limit, for one). It is never told to a client as a model's value: the model lists and the console's routes
+// read the entries a model's routes name from the held readings catalog.
 
 // provimuxPublishedListsOn is the option for this process: on, outside home mode.
 func provimuxPublishedListsOn(cfg *config.Config) bool {
@@ -82,29 +33,7 @@ func provimuxPublishedListsOn(cfg *config.Config) bool {
 	return cfg.Models.PublishedListsOn() && !cfg.Home.Enabled
 }
 
-// setDoc installs a document and its index. Callers hold mu.
-func (st *provimuxPublishedStore) setDocLocked(doc *modellists.Document, fromCache bool) {
-	st.doc, st.fromCache = doc, fromCache
-	st.index = map[string]map[string]*modellists.ListingModel{}
-	if doc == nil {
-		return
-	}
-	for provider, listing := range doc.Listings {
-		byKey := map[string]*modellists.ListingModel{}
-		for i := range listing.Models {
-			model := &listing.Models[i]
-			for _, id := range append([]string{model.ID}, model.Aliases...) {
-				key := provimuxPublishedKey(provider, id)
-				if _, dup := byKey[key]; key != "" && !dup {
-					byKey[key] = model
-				}
-			}
-		}
-		st.index[provider] = byKey
-	}
-}
-
-// provimuxPublishedKey is the key a listing row and a learned model are matched by: lower case, and for
+// provimuxPublishedKey is the key an offer and a learned model are matched by: lower case, and for
 // Devin without the devin/ namespace.
 func provimuxPublishedKey(provider, id string) string {
 	key := strings.ToLower(strings.TrimSpace(id))
@@ -114,211 +43,8 @@ func provimuxPublishedKey(provider, id string) string {
 	return key
 }
 
-// loadCache reads the disk copy once, before any request. A damaged or foreign file is ignored with
-// one warning (by the store).
-func (st *provimuxPublishedStore) loadCache(cache *modellists.Store) {
-	if cache == nil {
-		return
-	}
-	st.mu.Lock()
-	if st.cacheRead || st.doc != nil {
-		st.cacheRead = true
-		st.mu.Unlock()
-		return
-	}
-	st.cacheRead = true
-	st.mu.Unlock()
-	doc, err := cache.ReadPublished()
-	if err != nil || doc == nil {
-		return
-	}
-	st.mu.Lock()
-	if st.doc != nil { // a fetch finished meanwhile
-		st.mu.Unlock()
-		return
-	}
-	st.setDocLocked(doc, true)
-	st.mu.Unlock()
-	registry.ProvimuxCatalogOverlayChanged() // never with mu held: the overlay takes it
-	log.Infof("model lists from providers.dev: dataset %s of %s, %d listings, read from the disk cache",
-		provimuxShortVersion(doc.DatasetVersion), doc.GeneratedAt.UTC().Format(time.DateOnly), len(doc.Listings))
-}
-
-// lookup returns providers.dev's row for a learned model of a login type, or nil (option off, no
-// document, no listing, no row).
-func (st *provimuxPublishedStore) lookup(section, id string) *modellists.ListingModel {
-	if !st.on.Load() {
-		return nil
-	}
-	provider := modellists.ListingProvider(section)
-	if provider == "" {
-		return nil
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if model := st.index[provider][provimuxPublishedKey(provider, id)]; model != nil {
-		copied := *model
-		return &copied
-	}
-	return nil
-}
-
-func (st *provimuxPublishedStore) request() {
-	st.mu.Lock()
-	st.next = time.Time{}
-	st.mu.Unlock()
-	provimuxFigures.request() // the round's second request (prices-and-cache.md 6.2)
-	select {
-	case st.wake <- struct{}{}:
-	default:
-	}
-}
-
-// due reports whether a fetch should run now.
-func (st *provimuxPublishedStore) due(now time.Time) bool {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return !now.Before(st.next)
-}
-
-// runPublishedListRefresh is the background fetcher. It never blocks the start.
-func (s *Service) runPublishedListRefresh(ctx context.Context) {
-	if !provimuxPublished.running.CompareAndSwap(false, true) {
-		return
-	}
-	defer provimuxPublished.running.Store(false)
-	timer := time.NewTimer(0)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-provimuxPublished.wake:
-		case <-timer.C:
-			timer.Reset(provimuxPublishedScan)
-		}
-		s.provimuxPublishedRound(ctx)
-	}
-}
-
-// provimuxPublishedRound is one round: the switch, then the listings and the figures when each is due.
-func (s *Service) provimuxPublishedRound(ctx context.Context) {
-	cfg := s.currentConfig()
-	on := provimuxPublishedListsOn(cfg)
-	if provimuxSetPublishedOn(on) {
-		// Turned on or off: the learned models' fields change with it.
-		s.provimuxPublishedChanged(provimuxAllSections())
-	}
-	if !on {
-		return
-	}
-	// The figures' disk copy is held before any request of the round (prices-and-cache.md 6.2).
-	provimuxFigures.loadCache(liveModelLists.cache.Load())
-	if provimuxPublished.due(liveModelListNow()) {
-		s.refreshPublishedLists(ctx, cfg)
-	}
-	s.provimuxFiguresRound(ctx, cfg) // the round's second request, with its own due time and back-off
-}
-
-// refreshPublishedLists sends the one request and applies its answer.
-func (s *Service) refreshPublishedLists(ctx context.Context, cfg *config.Config) {
-	st := provimuxPublished
-	st.fetching.Lock()
-	defer st.fetching.Unlock()
-	st.mu.Lock()
-	held := st.doc
-	st.mu.Unlock()
-	etag := ""
-	if held != nil {
-		etag = held.ETag
-	}
-	client := &http.Client{}
-	if cfg != nil {
-		util.SetProxy(&cfg.SDKConfig, client)
-	}
-	fetchCtx, cancel := context.WithTimeout(ctx, provimuxPublishedFetchTimeout)
-	defer cancel()
-	now := liveModelListNow()
-	result, err := modellists.Fetch(fetchCtx, client, provimuxPublishedBase, etag, "provimux/"+buildinfo.DisplayVersion(), now)
-	if ctx.Err() != nil {
-		return
-	}
-	var merged *modellists.Document
-	var changed []string
-	if err == nil && !result.NotModified {
-		merged, changed, err = modellists.Accept(held, result.Document)
-	}
-	if err != nil {
-		s.provimuxPublishedFailed(err, held, now)
-		return
-	}
-	st.mu.Lock()
-	st.failure, st.failures = nil, 0
-	st.next = now.Add(provimuxPublishedInterval)
-	if result.NotModified {
-		// 304: the held document is current. Nothing else changes.
-		st.fromCache = false
-		st.mu.Unlock()
-		return
-	}
-	st.setDocLocked(merged, false)
-	logged := st.lastLogged == merged.DatasetVersion
-	st.lastLogged = merged.DatasetVersion
-	st.mu.Unlock()
-	registry.ProvimuxCatalogOverlayChanged()
-	if cache := liveModelLists.cache.Load(); cache != nil {
-		_ = cache.WritePublished(merged)
-	}
-	if !logged {
-		log.Infof("model lists from providers.dev: dataset %s of %s, %d listings", provimuxShortVersion(merged.DatasetVersion),
-			merged.GeneratedAt.UTC().Format(time.DateOnly), len(merged.Listings))
-	}
-	for _, provider := range result.Bad {
-		if _, kept := merged.Listings[provider]; kept {
-			log.Warnf("model lists from providers.dev: listing %s missing or not valid; keeping the held one", provider)
-		} else {
-			log.Debugf("model lists from providers.dev: no listing %s yet", provider)
-		}
-	}
-	var sections []string
-	for _, provider := range changed {
-		sections = append(sections, modellists.LoginTypesOf(provider)...)
-	}
-	s.provimuxPublishedChanged(sections)
-}
-
-func (s *Service) provimuxPublishedFailed(err error, held *modellists.Document, now time.Time) {
-	st := provimuxPublished
-	category, status := modellists.FailureNetwork, 0
-	var fetchErr *modellists.FetchError
-	switch {
-	case errors.As(err, &fetchErr):
-		category, status = fetchErr.Category, fetchErr.Status
-	case errors.Is(err, modellists.ErrOlder):
-		category = modellists.FailureResponse
-	}
-	st.mu.Lock()
-	st.failure = &management.ProvimuxLiveListFailure{At: now, Category: category, HTTPStatus: status}
-	wait := provimuxPublishedInterval
-	if st.failures < len(provimuxPublishedBackoff) {
-		wait = provimuxPublishedBackoff[st.failures]
-	}
-	st.failures++
-	st.next = now.Add(wait)
-	st.mu.Unlock()
-	kept := "no providers.dev list is held; the vendors' lists and the catalog stay in use"
-	if held != nil {
-		kept = "keeping dataset " + provimuxShortVersion(held.DatasetVersion) + " of " + held.GeneratedAt.UTC().Format(time.DateOnly)
-	}
-	text := provimuxLiveFailureText(category, status)
-	if errors.Is(err, modellists.ErrOlder) {
-		text += ", older than the held document"
-	}
-	log.Warnf("model lists from providers.dev: fetch failed (%s); %s", text, kept)
-}
-
 // provimuxPublishedChanged recomputes the learned models of the sections and registers the models of
-// their logins again, so a learned model's fields follow the new listing.
+// their logins again, so a learned model's fields follow the updated readings offers.
 func (s *Service) provimuxPublishedChanged(sections []string) {
 	if len(sections) == 0 {
 		return
@@ -364,69 +90,42 @@ func provimuxShortVersion(version string) string {
 	return version
 }
 
-// provimuxPublishedStateOf reports the held document for the status endpoint.
-func provimuxPublishedStateOf() management.ProvimuxPublishedState {
-	st := provimuxPublished
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	state := management.ProvimuxPublishedState{State: "none", FromCache: st.fromCache}
-	if st.failure != nil {
-		failure := *st.failure
-		state.Failure = &failure
-	}
-	if st.doc != nil {
-		state.State = "held"
-		state.DatasetVersion = st.doc.DatasetVersion
-		state.GeneratedAt = st.doc.GeneratedAt
-		state.FetchedAt = st.doc.FetchedAt
-	}
-	return state
-}
-
-func init() {
-	management.SetProvimuxPublishedStateSource(provimuxPublishedStateOf)
-	modellists.SetListingsHeld(provimuxPublished.held)
-}
-
-// held is the held document for modellists' readers (the entries' listings): nil with the switch off or nothing
-// held.
-func (st *provimuxPublishedStore) held() *modellists.Document {
-	if !st.on.Load() {
-		return nil
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return st.doc
-}
-
 // ---- the composition: providers.dev fills gaps only (model-lists.md 13.5)
 
-// provimuxRowWindow is a listing row's context window: max_input where it is stated and smaller than
-// context_window (or the only one stated), else context_window; 0 when the row states neither.
-func provimuxRowWindow(row *modellists.ListingModel) int {
-	window := 0
-	if provimuxPositive(row.ContextWindow) {
-		window = *row.ContextWindow
+func provimuxPositiveInt64(value *int64) (int, bool) {
+	if value == nil || *value <= 0 || *value > math.MaxInt {
+		return 0, false
 	}
-	if provimuxPositive(row.MaxInput) && (window == 0 || *row.MaxInput < window) {
-		window = *row.MaxInput
+	return int(*value), true
+}
+
+// provimuxRowWindow is an offer's context window: max_input where it is stated and smaller than
+// context_window (or the only one stated), else context_window; 0 when the offer states neither.
+func provimuxRowWindow(row *readings.Offer) int {
+	window := 0
+	if v, ok := provimuxPositiveInt64(row.ContextWindow); ok {
+		window = v
+	}
+	if v, ok := provimuxPositiveInt64(row.MaxInput); ok && (window == 0 || v < window) {
+		window = v
 	}
 	return window
 }
 
-// provimuxRowOutput is a listing row's output limit, or 0 when it states none or states one that is not
-// below the window (window: the model's, else the row's own): such a figure is the window, not a limit.
-func provimuxRowOutput(row *modellists.ListingModel, window int) int {
-	if !provimuxPositive(row.MaxOutput) {
+// provimuxRowOutput is an offer's output limit, or 0 when it states none or states one that is not
+// below the window (window: the model's, else the offer's own): such a figure is the window, not a limit.
+func provimuxRowOutput(row *readings.Offer, window int) int {
+	out, ok := provimuxPositiveInt64(row.MaxOutput)
+	if !ok {
 		return 0
 	}
 	if window <= 0 {
 		window = provimuxRowWindow(row)
 	}
-	if window > 0 && *row.MaxOutput >= window {
+	if window > 0 && out >= window {
 		return 0
 	}
-	return *row.MaxOutput
+	return out
 }
 
 // provimuxLiveStates reports whether the vendor's list stated a field of a learned model, as against
@@ -458,7 +157,7 @@ func provimuxLiveStates(section string, live *ModelInfo, field string) bool {
 // the fields the vendor's list does not state, and only these: name, window (a stated max_input smaller
 // than context_window is the window), output limit (refused when not below the window), input and output
 // modalities. The thinking block and web search are never providers.dev's: the vendor's list's, or none.
-// Without a listing row it is the vendor's model, unchanged.
+// Without a matching offer it is the vendor's model, unchanged.
 func provimuxComposeLearned(section string, live *ModelInfo) *ModelInfo {
 	if live == nil {
 		return nil
@@ -468,7 +167,7 @@ func provimuxComposeLearned(section string, live *ModelInfo) *ModelInfo {
 		capabilities := *live.NativeCapabilities
 		out.NativeCapabilities = &capabilities
 	}
-	row := provimuxPublished.lookup(section, live.ID)
+	row := provimuxActiveReadings.lookupOffer(section, live.ID)
 	if row == nil {
 		return out
 	}
@@ -498,8 +197,6 @@ func provimuxComposeLearned(section string, live *ModelInfo) *ModelInfo {
 	// what is sent).
 	return out
 }
-
-func provimuxPositive(value *int) bool { return value != nil && *value > 0 }
 
 // provimuxLearnedFieldSources names, for a learned model, the source of each field of the status
 // endpoint: "live" where the vendor's list stated it, "published" where providers.dev filled it, "live"
@@ -576,7 +273,7 @@ func provimuxCatalogOverlayOf(section string, raw *ModelInfo) *ModelInfo {
 	if raw == nil {
 		return nil
 	}
-	row := provimuxPublished.lookup(section, raw.ID)
+	row := provimuxActiveReadings.lookupOffer(section, raw.ID)
 	if row == nil {
 		return nil
 	}
@@ -616,21 +313,17 @@ func provimuxCatalogOverlayOf(section string, raw *ModelInfo) *ModelInfo {
 }
 
 // provimuxSetPublishedOn sets the option for this process and, when it changed, drops the registry's
-// overlaid catalog. Never called with provimuxPublished.mu held (the overlay takes it).
+// overlaid catalog.
 func provimuxSetPublishedOn(on bool) bool {
-	if provimuxPublished.on.Swap(on) == on {
-		return false
-	}
-	registry.ProvimuxCatalogOverlayChanged()
-	return true
+	return provimuxActiveReadings.setOn(on)
 }
 
 // provimuxPrepareModelLists runs before a login's models are read from the catalog: it opens the disk
-// cache (and with it providers.dev's last accepted document) and sets the option for this process, so
-// the first registration of a start already sees the document on disk.
+// cache for live lists and reads providers.dev's validated readings snapshot from disk, so the first
+// registration of a start already sees the held snapshot.
 func (s *Service) provimuxPrepareModelLists(cfg *config.Config) {
 	s.openLiveModelListCache()
-	provimuxSetPublishedOn(provimuxPublishedListsOn(cfg))
+	s.prepareProvimuxReadings(cfg)
 }
 
 func init() { registry.SetProvimuxCatalogOverlay(provimuxCatalogOverlayOf) }

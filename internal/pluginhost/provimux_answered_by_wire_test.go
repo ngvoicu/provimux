@@ -18,7 +18,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/onlymynames"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/virtualmodels"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
@@ -190,11 +190,11 @@ func TestProvimuxAnsweredByOnTheWire(t *testing.T) {
 	router.POST("/v1beta/models/*action", gemini.NewGeminiAPIHandler(handler).GeminiHandler)
 	router.GET("/v1/responses", openai.NewOpenAIResponsesAPIHandler(handler).ResponsesWebsocket)
 
-	// Home's only-my-names rule keeps another name: Home decides on acp/ names itself.
-	rule := onlymynames.NewRule(true, true)
+	// Home's only-virtual-models rule keeps another name: Home decides on acp/ names itself.
+	rule := virtualmodels.NewRule(true, true)
 	rule.AddKeep([]string{"another-name"})
-	registry.SetProvimuxNamesRule(rule)
-	t.Cleanup(registry.ResetProvimuxNames)
+	registry.SetProvimuxVirtualModelsRule(rule)
+	t.Cleanup(registry.ResetProvimuxVirtualModels)
 
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)

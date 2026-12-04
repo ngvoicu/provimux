@@ -152,7 +152,7 @@ func TestSampleDay(t *testing.T) {
 }
 
 // Nothing else of a record is read: markers in every other field never reach the store. Alias, the
-// model name the client sent, is kept since only-my-names round 2, apart from the rows (requested).
+// model name the client sent, is kept since only-virtual-models round 2, apart from the rows (requested).
 func TestNothingElseIsRead(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
