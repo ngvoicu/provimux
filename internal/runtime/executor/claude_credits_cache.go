@@ -73,20 +73,33 @@ func claudeCreditsAccountKey(bearer string) string {
 // (known). Only "rejected" with overage "allowed"/"allowed_warning" (credits) and "allowed"/"allowed_warning" (within
 // the plan) are known; anything else is not.
 func claudeCreditsStateFromHeaders(headers http.Header) (onCredits, known bool) {
-	if headers == nil {
-		return false, false
-	}
-	status := strings.ToLower(strings.TrimSpace(headers.Get("Anthropic-Ratelimit-Unified-Status")))
-	switch status {
+	return claudeCreditsState(headers.Get("Anthropic-Ratelimit-Unified-Status"), headers.Get("Anthropic-Ratelimit-Unified-Overage-Status"))
+}
+
+func claudeCreditsState(unified, overage string) (onCredits, known bool) {
+	switch strings.ToLower(strings.TrimSpace(unified)) {
 	case "allowed", "allowed_warning":
 		return false, true
 	case "rejected":
-		switch strings.ToLower(strings.TrimSpace(headers.Get("Anthropic-Ratelimit-Unified-Overage-Status"))) {
+		switch strings.ToLower(strings.TrimSpace(overage)) {
 		case "allowed", "allowed_warning":
 			return true, true
 		}
 	}
 	return false, false
+}
+
+// ClaudeAnswerBillingMode classifies this answer's affirmative billing evidence
+// for a route that signed with its own credential.
+func ClaudeAnswerBillingMode(auth *cliproxyauth.Auth, unified, overage string) (string, bool) {
+	onCredits, known := claudeCreditsState(unified, overage)
+	if !known || strings.TrimSpace(claudeCreditsBearer(auth)) == "" {
+		return "", false
+	}
+	if onCredits {
+		return "usage_credits", true
+	}
+	return "included", true
 }
 
 // recordClaudeAccountCredits takes the credits state from one answer to a request on auth's route, for the account its
@@ -131,13 +144,25 @@ func claudeAccountOnCredits(auth *cliproxyauth.Auth) bool {
 // ClaudeAdds1hCacheTTL reports the executor's cache default for an ordinary
 // request from a non-native caller. Request-specific cache markers may override it.
 func ClaudeAdds1hCacheTTL(cfg *config.Config, auth *cliproxyauth.Auth) bool {
+	return ClaudeCacheDefault(cfg, auth) == config.ClaudeCloakCacheTTL1h
+}
+
+// ClaudeCacheDefault reports the TTL of an executor-owned cache marker on an
+// ordinary non-native request, or an empty string when cloaking is ineligible.
+func ClaudeCacheDefault(cfg *config.Config, auth *cliproxyauth.Auth) string {
 	if auth == nil {
-		return false
+		return ""
 	}
 	apiKey, _ := claudeCreds(auth)
 	forward, settings := resolveClaudeWirePolicy(cfg, auth, apiKey, false)
+	if !forward.Cloak {
+		return ""
+	}
 	fp := resolveClaudeFingerprintPolicy(cfg, auth, apiKey)
-	return claudeAdds1hCacheTTL(fp, forward.Cloak, auth, settings.cacheTTL)
+	if claudeAdds1hCacheTTL(fp, forward.Cloak, auth, settings.cacheTTL) {
+		return config.ClaudeCloakCacheTTL1h
+	}
+	return config.ClaudeCloakCacheTTL5m
 }
 
 // claudeAdds1hCacheTTL selects the default for executor-owned cache markers.
