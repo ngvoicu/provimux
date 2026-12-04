@@ -92,6 +92,10 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 		return nil, fmt.Errorf("parse config payload: %w", err)
 	}
 
+	if errRetired := provimuxRetiredKeys(docs[0]); errRetired != nil { // Provimux: only-virtual-models
+		return nil, errRetired
+	}
+
 	if errValidate := validateTrustedProxies(cfg.TrustedProxies); errValidate != nil {
 		return nil, errValidate
 	}

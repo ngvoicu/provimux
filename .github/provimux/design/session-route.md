@@ -254,7 +254,7 @@ Lines added to files that exist:
 | `internal/api/server_provimux.go` | +2 | the two management routes. The layer's own file |
 | `sdk/cliproxy/auth/selector.go`, `session_cache.go`, `sdk/cliproxy/session/**`, `sdk/cliproxy/service_config.go` | **0** | |
 
-Possibly one more [infer, I4]: `models.only-my-names` needed one line in `internal/config/config_v8.go` for the console's `PUT /config/...` to reach it. The rule's build finds whether a key under `routing` needs the same.
+Possibly one more [infer, I4]: `models.only-virtual-models` needed one line in `internal/config/config_v8.go` for the console's `PUT /config/...` to reach it. The rule's build finds whether a key under `routing` needs the same.
 
 **The two settings side by side.** The persistence branch adds its field after `SessionAffinityRebindOn` (`config_types.go:620`) and its example lines after `session-affinity-rebind-on` (`config.example.yaml:278`). This design's lines sit at another anchor in both files on purpose, so whichever lands second rebases without a conflict.
 

@@ -3,7 +3,6 @@ package cliproxy
 import (
 	"bytes"
 	"fmt"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -278,7 +277,6 @@ func newSentHarness(t *testing.T, configBody string) *sentHarness {
 	// The harness stands for the gateway as shipped: the process mark, by a seam that does nothing outside a test
 	// binary. A test that stands for an embedding calls asEmbedding.
 	restoreShipped := origin.ShippedGatewayForTests(true)
-	provimuxHoldDevinListingForTest(t) // a Devin request id is the entry its listing row names (row 3)
 	t.Cleanup(func() {
 		restoreShipped()
 		logging.SetProvimuxAnsweredBy(was)
@@ -411,19 +409,6 @@ func asEmbedding(t *testing.T) {
 	t.Cleanup(origin.ShippedGatewayForTests(false))
 }
 
-// provimuxHoldDevinListingForTest holds providers.dev's Devin listing as the gateway would: the row of swe-2-1, its
-// entry, and the effort variants Devin is sent. The reader is put back after the test.
-func provimuxHoldDevinListingForTest(t *testing.T) {
-	t.Helper()
-	held := &modellists.Document{Schema: modellists.PublishedSchema, DatasetVersion: "ds-provimux-test",
-		Listings: map[string]modellists.Listing{"devin": {Provider: "devin", Models: []modellists.ListingModel{{
-			ID: "swe-2-1", Entry: &modellists.ListingEntry{Provider: "devin", Model: "swe-2-1"},
-			Variants: []string{"swe-2-1-low", "swe-2-1-medium", "swe-2-1-high", "swe-2-1-xhigh", "swe-2-1-max"},
-		}}}}}
-	modellists.SetListingsHeld(func() *modellists.Document { return held })
-	t.Cleanup(func() { modellists.SetListingsHeld(provimuxPublished.held) })
-}
-
 func provimuxInt64Ptr(v *int) *int64 {
 	if v == nil {
 		return nil
@@ -443,16 +428,22 @@ func provimuxTestReading(provider, model string, window, maxOutput *int) reading
 			InputWindow: provimuxInt64Ptr(window),
 			MaxOutput:   provimuxInt64Ptr(maxOutput),
 		},
+		PI:     []readings.Pair{},
+		Offers: []readings.Offer{},
+		APIs:   map[string]readings.API{},
 		Controls: map[string]readings.Control{
-			"cache.retention": {Support: "unsupported"},
-			"service_tier":    {Support: "unsupported"},
+			"cache.retention": {Support: "unsupported", Default: readings.Table[*string]{}},
+			"service_tier":    {Support: "unsupported", Default: readings.Table[*string]{}},
 		},
 		Cache: readings.Cache{
-			Support: "no",
-			Regimes: readings.CacheTable{{Value: nil}},
+			Support:  "no",
+			Profiles: map[string]readings.Profile{},
+			Regimes:  readings.CacheTable{{Value: nil}},
 		},
 		Pricing: readings.Pricing{
-			Billing: readings.Table[*string]{{Value: &perUse}},
+			Rates:      readings.Rates{Text: readings.RateTable{}, Other: []readings.Meter{}, Withheld: []readings.Withheld{}},
+			Billing:    readings.Table[*string]{{Value: &perUse}},
+			Conditions: []string{},
 		},
 	}
 }

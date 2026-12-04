@@ -48,7 +48,7 @@ type dayValue struct {
 	// each in its own field. Absent where the day has none.
 	PeriodPrices []storedPeriodPrice `json:"period_prices,omitempty"`
 	Rows         []storedRow         `json:"rows"`
-	// Requested counts requests by the model name the client sent (only-my-names round 2); absent on
+	// Requested counts requests by the model name the client sent (only-virtual-models round 2); absent on
 	// days written before it.
 	Requested []storedRequested `json:"requested,omitempty"`
 }
