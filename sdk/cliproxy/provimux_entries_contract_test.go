@@ -12,7 +12,9 @@ import (
 	claudemodels "github.com/router-for-me/CLIProxyAPI/v8/internal/client/claude/models"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -159,31 +161,39 @@ func TestProvimuxAddsOnTheWire(t *testing.T) {
 	}
 }
 
-// GET /v1/models?include=entries: contract 2. Every row with a marker has expected and adds; the answer says contract
-// 2 and carries no figures and no value; include=accounts is the plain account list, and include=figures is ignored.
+// Negotiated GET /v1/models (X-Provimux-Protocol: 3): returns gateway_protocol: 3, Cache-Control: private, no-store,
+// and closed nested AccountForecast DTOs. Legacy ?include=accounts, ?include=entries, and ?include=figures are ignored
+// as stock unknown query params (zero Provimux extension fields). Unsupported protocol revisions receive HTTP 406.
 func TestProvimuxEntriesInclude(t *testing.T) {
 	h := newSentHarness(t, sentMatrixConfig)
 	logins := sentLogins(t, h)
-	get := func(path string) []byte {
+	get := func(path, proto string) (int, http.Header, []byte) {
 		t.Helper()
 		request, _ := http.NewRequest(http.MethodGet, h.server.URL+path, nil)
 		request.Header.Set("Authorization", "Bearer "+sentClientKey)
+		if proto != "" {
+			request.Header.Set(handlers.ProvimuxProtocolHeader, proto)
+		}
 		response, err := h.server.Client().Do(request)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = response.Body.Close() }()
 		body, _ := io.ReadAll(response.Body)
-		if response.StatusCode != http.StatusOK {
-			t.Fatalf("GET %s: %d %s", path, response.StatusCode, body)
-		}
-		return body
+		return response.StatusCode, response.Header, body
 	}
-	body := get("/v1/models?include=entries")
+	status, hdr, body := get("/v1/models", "3")
+	if status != http.StatusOK {
+		t.Fatalf("GET /v1/models (protocol 3): %d %s", status, body)
+	}
+	if cc := hdr.Get("Cache-Control"); cc != "private, no-store" {
+		t.Fatalf("Cache-Control %q, want %q", cc, "private, no-store")
+	}
 	figuresValidate(t, figuresContractSchemas(t), "ModelList", body)
 	var list struct {
-		Contract *int `json:"contract"`
-		Data     []struct {
+		GatewayProtocol *int `json:"gateway_protocol"`
+		Contract        *int `json:"contract"`
+		Data            []struct {
 			ID       string           `json:"id"`
 			Accounts []map[string]any `json:"accounts"`
 		} `json:"data"`
@@ -192,55 +202,66 @@ func TestProvimuxEntriesInclude(t *testing.T) {
 	if err := moejson.Unmarshal(body, &list); err != nil {
 		t.Fatal(err)
 	}
-	if list.Contract == nil || *list.Contract != 2 || list.Figures != nil {
-		t.Fatalf("contract %v figures %v", list.Contract, list.Figures)
+	if list.GatewayProtocol == nil || *list.GatewayProtocol != 3 || list.Contract != nil || list.Figures != nil {
+		t.Fatalf("gateway_protocol %v contract %v figures %v", list.GatewayProtocol, list.Contract, list.Figures)
 	}
 	for _, word := range []string{"price", "rely_on_s", "input_window", "max_output", "cache_write"} {
 		if strings.Contains(string(body), `"`+word) {
-			t.Fatalf("contract 2 passes a value (%s): %s", word, body)
+			t.Fatalf("protocol 3 passes a value (%s): %s", word, body)
 		}
 	}
 	rows := map[string]map[string]any{}
 	for _, model := range list.Data {
 		for _, row := range model.Accounts {
-			if _, marked := row["account"]; !marked {
+			fc, _ := row["forecast"].(map[string]any)
+			if fc == nil {
 				continue
 			}
-			if _, ok := row["expected"]; !ok {
-				t.Fatalf("%s: a row with a marker has no expected: %v", model.ID, row)
+			account, _ := fc["account"].(string)
+			if account == "" {
+				continue
 			}
-			if _, ok := row["adds"].(map[string]any); !ok {
-				t.Fatalf("%s: a row with a marker has no adds: %v", model.ID, row)
+			if _, ok := fc["expected"]; !ok {
+				t.Fatalf("%s: a forecast has no expected: %v", model.ID, fc)
 			}
-			rows[model.ID+" "+row["account"].(string)] = row
+			if _, ok := fc["adds"].(map[string]any); !ok {
+				t.Fatalf("%s: a forecast has no adds: %v", model.ID, fc)
+			}
+			if _, ok := fc["billing_mode"]; !ok {
+				t.Fatalf("%s: a forecast has no billing_mode: %v", model.ID, fc)
+			}
+			rows[model.ID+" "+account] = fc
 		}
 	}
 	claudeLogin := rows["provimux-test-claude-login "+logins["claude"].ProvimuxAccountMarker()]
 	if claudeLogin == nil || claudeLogin["expected"] != "claude-subscription/provimux-test-claude-login" ||
 		len(claudeLogin["adds"].(map[string]any)) != 0 {
-		t.Fatalf("the Claude login's row: %v", claudeLogin)
+		t.Fatalf("the Claude login's forecast: %v", claudeLogin)
 	}
 	key := sentKeyFor(t, h, "provimux-test-claude-key")
 	if row := rows["provimux-test-claude-key "+key.ProvimuxAccountMarker()]; row == nil || row["expected"] != "anthropic/provimux-test-claude-sent" ||
 		len(row["adds"].(map[string]any)) != 0 {
-		t.Fatalf("the Claude key's row: %v", row)
+		t.Fatalf("the Claude key's forecast: %v", row)
 	}
 	if row := rows["swe-2-1 "+logins["devin"].ProvimuxAccountMarker()]; row == nil || row["expected"] != nil {
-		t.Fatalf("the Devin login's row: %v", row)
+		t.Fatalf("the Devin login's forecast: %v", row)
 	}
-	// include=accounts is the owner patches' plain account list: provider, kind, priority and host, nothing of contract 2.
-	accounts := get("/v1/models?include=accounts")
-	for _, key := range []string{`"account"`, `"answered"`, `"expected"`, `"adds"`, `"contract"`, `"figures"`} {
-		if strings.Contains(string(accounts), key) {
-			t.Fatalf("include=accounts carries %s: %s", key, accounts)
+	// Legacy include query values have only stock unknown-query behavior (no accounts, no gateway_protocol, no contract).
+	for _, query := range []string{"", "?include=accounts", "?include=entries", "?include=figures", "?include=ENTRIES", "?include=accounts,entries", "?include=entries&include=accounts"} {
+		st, _, plain := get("/v1/models"+query, "")
+		if st != http.StatusOK {
+			t.Fatalf("GET /v1/models%s: %d %s", query, st, plain)
+		}
+		for _, forbidden := range []string{`"accounts"`, `"gateway_protocol"`, `"contract"`, `"figures"`, `"forecast"`} {
+			if strings.Contains(string(plain), forbidden) {
+				t.Fatalf("unnegotiated /v1/models%s carries %s: %s", query, forbidden, plain)
+			}
 		}
 	}
-	if plain := get("/v1/models?include=figures"); strings.Contains(string(plain), `"accounts"`) || strings.Contains(string(plain), `"figures"`) {
-		t.Fatalf("include=figures is no longer served, and is ignored as an unknown value: %s", plain)
-	}
-	for _, query := range []string{"include=ENTRIES", "include=accounts,entries", "include=entries&include=accounts"} {
-		if other := get("/v1/models?" + query); string(other) != string(body) {
-			t.Fatalf("?%s differs from include=entries:\n%s\n%s", query, other, body)
+	// Unsupported protocol revisions receive HTTP 406.
+	for _, bad := range []string{"2", "4", "abc"} {
+		if st, _, b := get("/v1/models", bad); st != http.StatusNotAcceptable {
+			t.Fatalf("X-Provimux-Protocol: %s got %d (%s), want 406", bad, st, b)
 		}
 	}
 }
@@ -267,7 +288,7 @@ func TestProvimuxClaudeListTellsTheEntrysLimits(t *testing.T) {
 	if err = moejson.Unmarshal(body, &list); err != nil {
 		t.Fatalf("%v: %s", err, body)
 	}
-	want := modellists.ValuesOf([]string{"anthropic/provimux-test-claude-sent"})
+	want := g.service.coreManager.ProvimuxCatalog().ValuesOf([]string{"anthropic/provimux-test-claude-sent"})
 	if want.Window == nil {
 		t.Fatal("fixture: the summary states a window")
 	}
@@ -376,8 +397,9 @@ func TestProvimuxListReadMovesNoPool(t *testing.T) {
 			var got []string
 			for range 4 {
 				if read {
-					request, _ := http.NewRequest(http.MethodGet, h.server.URL+"/v1/models?include=entries", nil)
+					request, _ := http.NewRequest(http.MethodGet, h.server.URL+"/v1/models", nil)
 					request.Header.Set("Authorization", "Bearer "+sentClientKey)
+					request.Header.Set(handlers.ProvimuxProtocolHeader, "3")
 					response, err := h.server.Client().Do(request)
 					if err != nil {
 						t.Fatal(err)
@@ -406,7 +428,7 @@ func TestProvimuxUnnamedAccountMakesLimitsUnknown(t *testing.T) {
 	g := newFiguresGatewayWith(t, strings.Replace(cfg, "payload:", "unused-payload:", 1))
 	g.hold()
 	const name = "provimux-test-claude-key"
-	window := modellists.ValuesOf([]string{"anthropic/provimux-test-claude-sent"}).Window
+	window := g.service.coreManager.ProvimuxCatalog().ValuesOf([]string{"anthropic/provimux-test-claude-sent"}).Window
 	if window == nil {
 		t.Fatal("fixture: the Claude key's entry states a window")
 	}
@@ -526,32 +548,44 @@ func TestProvimuxLearnedModelShapesWhatIsSent(t *testing.T) {
 	}
 }
 
-// A Devin answer's identity: X-Provimux-Entry and include=entries's answered follow the row of providers.dev's Devin
-// listing (R3) and never Devin's catalog. The review's two fixtures: a listing row whose variant is the id sent and that
-// names no entry gives none; one that names another entry gives that one. With no listing held, none. The plain
-// account list (include=accounts) names nothing.
+// A Devin answer's identity: X-Provimux-Entry and protocol-3 forecast.answered follow the row of providers.dev's Devin
+// readings offers and never Devin's catalog. An offer naming no entry gives none; one naming another entry gives that
+// one. With no catalog held, none. Legacy ?include=accounts carries no accounts or answered.
 func TestProvimuxDevinEntryByContract(t *testing.T) {
 	for _, c := range []struct {
-		name    string
-		listing *modellists.ListingEntry
-		held    bool
-		want    string // contract 2's entry, "" none
+		name  string
+		entry *readings.EntryLink
+		held  bool
+		want  string // expected entry ref, "" none
 	}{
-		{"no listing held", nil, false, ""},
-		{"a listing row naming no entry", nil, true, ""},
-		{"a listing row naming another entry", &modellists.ListingEntry{Provider: "devin", Model: "explicit-declaration"}, true, "devin/explicit-declaration"},
+		{"no catalog held", nil, false, ""},
+		{"an offer row naming no entry", nil, true, ""},
+		{"an offer row naming another entry", &readings.EntryLink{Provider: "devin", Model: "explicit-declaration"}, true, "devin/explicit-declaration"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newSentHarness(t, sentMatrixConfig)
 			useAnsweredBook(t, newSentClock()) // a record of this case's own
 			_ = sentLogins(t, h)
-			modellists.SetListingsHeld(nil)
-			if c.held {
-				doc := &modellists.Document{Listings: map[string]modellists.Listing{"devin": {Provider: "devin",
-					Models: []modellists.ListingModel{{ID: "swe-2-1", Variants: []string{"swe-2-1-high"}, Entry: c.listing}}}}}
-				modellists.SetListingsHeld(func() *modellists.Document { return doc })
+			if !c.held {
+				provimuxSetTestCatalog(t, h, nil)
+			} else {
+				targetModel := "swe-2-1"
+				if c.entry != nil {
+					targetModel = c.entry.Model
+				}
+				r := provimuxTestReading("devin", targetModel, nil, nil)
+				r.Offers = []readings.Offer{{
+					ID:       "swe-2-1",
+					Position: 0,
+					Entry:    c.entry,
+					Variants: []string{"swe-2-1-high"},
+				}}
+				provimuxSetTestCatalog(t, h, provimuxBuildTestCatalog(t, readings.ProviderReadings{
+					Provider: "devin",
+					Listing:  &readings.Listing{Basis: "api"},
+					Readings: []readings.Reading{r},
+				}))
 			}
-			t.Cleanup(func() { modellists.SetListingsHeld(nil) })
 			var model string
 			for _, tc := range sentMatrix() {
 				if tc.login != "devin" {
@@ -565,53 +599,43 @@ func TestProvimuxDevinEntryByContract(t *testing.T) {
 				}
 				break
 			}
-			answered := func(include string) []any {
-				t.Helper()
-				request, _ := http.NewRequest(http.MethodGet, h.server.URL+"/v1/models?include="+include, nil)
-				request.Header.Set("Authorization", "Bearer "+sentClientKey)
-				response, err := h.server.Client().Do(request)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() { _ = response.Body.Close() }()
-				body, _ := io.ReadAll(response.Body)
-				var list struct {
-					Data []struct {
-						ID       string `json:"id"`
-						Accounts []struct {
-							Provider string `json:"provider"`
-							Answered []any  `json:"answered"`
-						} `json:"accounts"`
-					} `json:"data"`
-				}
-				if response.StatusCode != http.StatusOK || moejson.Unmarshal(body, &list) != nil {
-					t.Fatalf("include=%s: %d %s", include, response.StatusCode, body)
-				}
-				for _, listed := range list.Data {
-					for _, row := range listed.Accounts {
-						if listed.ID == model && row.Provider == "devin" {
-							return row.Answered
-						}
+			body := reviewGetV3(t, h, "/v1/models", sentClientKey)
+			var list struct {
+				Data []struct {
+					ID       string `json:"id"`
+					Accounts []struct {
+						Provider string `json:"provider"`
+						Forecast *struct {
+							Answered []string `json:"answered"`
+						} `json:"forecast"`
+					} `json:"accounts"`
+				} `json:"data"`
+			}
+			if err := moejson.Unmarshal(body, &list); err != nil {
+				t.Fatalf("protocol 3: %v %s", err, body)
+			}
+			var got []string
+			found := false
+			for _, listed := range list.Data {
+				for _, row := range listed.Accounts {
+					if listed.ID == model && row.Provider == "devin" && row.Forecast != nil {
+						got, found = row.Forecast.Answered, true
 					}
 				}
-				t.Fatalf("include=%s: no Devin row for %s: %s", include, model, body)
-				return nil
 			}
-			entryOf := func(items []any) any { // this answer's, the one item of this case's record
-				if len(items) != 1 {
-					t.Fatalf("answered: %v", items)
+			if !found {
+				t.Fatalf("protocol 3: no Devin row for %s: %s", model, body)
+			}
+			if c.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("answered names %v, want []", got)
 				}
-				return items[0].(map[string]any)["entry"]
+			} else if len(got) != 1 || got[0] != c.want {
+				t.Fatalf("answered names %v, want [%s]", got, c.want)
 			}
-			var want2 any
-			if c.want != "" {
-				want2 = c.want
-			}
-			if got := entryOf(answered("entries")); got != want2 {
-				t.Fatalf("answered names %v, want %v", got, want2)
-			}
-			if got := answered("accounts"); got != nil {
-				t.Fatalf("include=accounts, the plain account list, has answered: %v", got)
+			legacy := reviewGet(t, h, "/v1/models?include=accounts", sentClientKey)
+			if strings.Contains(string(legacy), `"accounts"`) || strings.Contains(string(legacy), `"answered"`) {
+				t.Fatalf("legacy ?include=accounts leaked extension fields: %s", legacy)
 			}
 		})
 	}

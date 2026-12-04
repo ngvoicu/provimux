@@ -1,43 +1,52 @@
 package openai
 
 import (
-	codexmodels "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/models"
-	"strings"
-
 	"github.com/gin-gonic/gin"
+	codexmodels "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/models"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-// Provimux: GET /v1/models?include=entries, contract 2 (.github/provimux/design/prices-and-cache/openapi.yaml;
-// prices-and-cache.md 5.2). Each model gains `accounts`: the rows of include=accounts, and on each row that carries an
-// account marker that marker, `answered` (the entries the caller's answers from it named), `expected` (the entry the
-// gateway expects for the model on that account, where its routing leaves no doubt; null otherwise) and `adds` (what
-// the gateway adds to a request for the model on that account that selects a value providers.dev publishes, by the
-// control it selects; null where a payload rule that can reach the request's cache fields can apply to it). The answer gains `"contract": 2`. It passes no price, lifetime or limit: a tool reads
-// those from providers.dev by the entries the rows name. Without the value the list is what it was, byte for byte.
+// ProvimuxModelsV3 serves the negotiated protocol-3 GET /v1/models response
+// carrying gateway_protocol: 3 and per-model accounts[] with closed
+// AccountForecast DTOs.
+func (h *OpenAIAPIHandler) ProvimuxModelsV3(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 
-// includeEntriesParam is the /v1/models query value of contract 2.
-const includeEntriesParam = "entries"
+	allModels := h.Models()
+	accounts := h.provimuxForecastAccounts(c)
 
-// wantsEntries reports whether the request asked for contract 2 (`?include=entries`), as wantsAccounts reads include.
-func wantsEntries(c *gin.Context) bool {
-	if c == nil || c.Request == nil {
-		return false
-	}
-	for _, value := range c.QueryArray("include") {
-		for _, part := range strings.Split(value, ",") {
-			if strings.EqualFold(strings.TrimSpace(part), includeEntriesParam) {
-				return true
-			}
+	data := make([]map[string]any, len(allModels))
+	for i, model := range allModels {
+		entry := map[string]any{
+			"id":     model["id"],
+			"object": model["object"],
 		}
+		if created, exists := model["created"]; exists {
+			entry["created"] = created
+		}
+		if ownedBy, exists := model["owned_by"]; exists {
+			entry["owned_by"] = ownedBy
+		}
+		id, _ := model["id"].(string)
+		rows := accounts[id]
+		if rows == nil {
+			rows = []modelAccount{}
+		}
+		entry["accounts"] = rows
+		data[i] = entry
 	}
-	return false
+
+	h.WriteModelListResponse(c, h.HandlerType(), gin.H{
+		"object":           "list",
+		"gateway_protocol": handlers.ProvimuxGatewayProtocol,
+		"data":             data,
+	})
 }
 
-// provimuxEntriesAccounts is the accounts the list writes for include=entries: the rows of include=accounts, each
-// with a marker gaining it, its answered for the caller of c, expected and adds.
-func (h *OpenAIAPIHandler) provimuxEntriesAccounts(c *gin.Context) map[string][]modelAccount {
+func (h *OpenAIAPIHandler) provimuxForecastAccounts(c *gin.Context) map[string][]modelAccount {
 	accounts := h.modelAccounts()
 	var manager *coreauth.Manager
 	if h != nil && h.BaseAPIHandler != nil {
@@ -50,18 +59,42 @@ func (h *OpenAIAPIHandler) provimuxEntriesAccounts(c *gin.Context) map[string][]
 			if auth == nil {
 				continue
 			}
-			marker := auth.ProvimuxAccountMarker() // answered-by.md 2
+			marker := auth.ProvimuxAccountMarker()
 			if marker == "" {
-				continue // no marker: the gateway names nothing (models.answered-by off)
+				// Identity cannot be disclosed: keep the candidate row with forecast: null
+				// so an ambiguous model is never made to look unambiguous.
+				rows[i].Forecast = nil
+				continue
 			}
-			rows[i].Account = marker
-			rows[i].Answered = provimuxAnsweredDays(client, auth.ID, marker, model)
-			rows[i].Expected = &modellists.ExpectedEntry{Ref: manager.ProvimuxExpectedEntry(auth, model)}
-			adds := manager.ProvimuxAdds(auth, model) // nil: unknown, written as null
-			rows[i].Adds = &adds
+			var expected *readings.Ref
+			if ref := manager.ProvimuxExpectedEntry(auth, model); ref != "" {
+				r := readings.Ref(ref)
+				expected = &r
+			}
+			rows[i].Forecast = &readings.AccountForecast{
+				GatewayProtocol: handlers.ProvimuxGatewayProtocol,
+				Account:         marker,
+				Model:           model,
+				Answered:        provimuxAnsweredRefs(client, auth.ID, marker, model),
+				Expected:        expected,
+				Adds:            provimuxAdditionsFromMap(manager.ProvimuxAdds(auth, model)),
+				BillingMode:     manager.ProvimuxBillingMode(auth, model),
+			}
 		}
 	}
 	return accounts
+}
+
+func provimuxAdditionsFromMap(adds map[string]string) *readings.Additions {
+	if adds == nil {
+		return nil
+	}
+	out := &readings.Additions{}
+	if retention := adds["cache.retention"]; retention == string(readings.FiveMinutes) || retention == string(readings.OneHour) {
+		ttl := readings.TTL(retention)
+		out.Retention = &ttl
+	}
+	return out
 }
 
 // provimuxCodexLimits writes, on each model of a Codex client catalog, the window, output limit, reasoning levels and

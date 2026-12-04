@@ -38,6 +38,7 @@ type ProvimuxSentRequest struct {
 	facts                        readings.Facts
 	blockTTLs                    []*readings.TTL
 	unifiedStatus, overageStatus string
+	observed                     bool
 
 	method, path, mediaType string // for the closed housekeeping list
 	empty                   bool   // the request has no body

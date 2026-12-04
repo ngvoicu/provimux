@@ -383,7 +383,7 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 			!keeperQuoteMatches(row, quote, wire.Terms) || !checkOwners() {
 			return false
 		}
-		entry := provimuxAnswerEntry.Load().entry(prepared, executor.ProvimuxSentRequest{
+		entry := provimuxAnswerEntry.Load().entry(m.ProvimuxCatalog(), prepared, executor.ProvimuxSentRequest{
 			Scheme: "https", Host: "api.anthropic.com", Signer: wire.Signer, Model: wire.Model,
 		})
 		if entry != quote.Entry {

@@ -10,6 +10,7 @@ import (
 
 	moejson "github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 )
 
 // The listing and the wire share the Claude executor's cache policy.
@@ -46,13 +47,16 @@ func TestProvimuxAddsFollowTheExecutor(t *testing.T) {
 				Data []struct {
 					ID       string `json:"id"`
 					Accounts []struct {
-						Provider string            `json:"provider"`
-						Adds     map[string]string `json:"adds"`
+						Provider string `json:"provider"`
+						Forecast *struct {
+							Adds map[string]string `json:"adds"`
+						} `json:"forecast"`
 					} `json:"accounts"`
 				} `json:"data"`
 			}
-			request, _ := http.NewRequest(http.MethodGet, h.server.URL+"/v1/models?include=entries", nil)
+			request, _ := http.NewRequest(http.MethodGet, h.server.URL+"/v1/models", nil)
 			request.Header.Set("Authorization", "Bearer "+sentClientKey)
+			request.Header.Set(handlers.ProvimuxProtocolHeader, "3")
 			response, err := h.server.Client().Do(request)
 			if err != nil {
 				t.Fatal(err)
@@ -60,7 +64,7 @@ func TestProvimuxAddsFollowTheExecutor(t *testing.T) {
 			body, _ := io.ReadAll(response.Body)
 			_ = response.Body.Close()
 			if response.StatusCode != http.StatusOK || moejson.Unmarshal(body, &listed) != nil {
-				t.Fatalf("include=entries: %d %s", response.StatusCode, body)
+				t.Fatalf("protocol-3 models: %d %s", response.StatusCode, body)
 			}
 			var adds map[string]string
 			found := false
@@ -69,8 +73,8 @@ func TestProvimuxAddsFollowTheExecutor(t *testing.T) {
 					continue
 				}
 				for _, row := range model.Accounts {
-					if row.Provider == c.login {
-						adds, found = row.Adds, true
+					if row.Provider == c.login && row.Forecast != nil {
+						adds, found = row.Forecast.Adds, true
 					}
 				}
 			}
@@ -133,13 +137,16 @@ func provimuxAddsFollowCredits(t *testing.T) {
 			Data []struct {
 				ID       string `json:"id"`
 				Accounts []struct {
-					Provider string            `json:"provider"`
-					Adds     map[string]string `json:"adds"`
+					Provider string `json:"provider"`
+					Forecast *struct {
+						Adds map[string]string `json:"adds"`
+					} `json:"forecast"`
 				} `json:"accounts"`
 			} `json:"data"`
 		}
-		request, _ := http.NewRequest(http.MethodGet, h.server.URL+"/v1/models?include=entries", nil)
+		request, _ := http.NewRequest(http.MethodGet, h.server.URL+"/v1/models", nil)
 		request.Header.Set("Authorization", "Bearer "+sentClientKey)
+		request.Header.Set(handlers.ProvimuxProtocolHeader, "3")
 		response, err := h.server.Client().Do(request)
 		if err != nil {
 			t.Fatal(err)
@@ -147,15 +154,15 @@ func provimuxAddsFollowCredits(t *testing.T) {
 		body, _ := io.ReadAll(response.Body)
 		_ = response.Body.Close()
 		if response.StatusCode != http.StatusOK || moejson.Unmarshal(body, &listed) != nil {
-			t.Fatalf("include=entries: %d %s", response.StatusCode, body)
+			t.Fatalf("protocol-3 models: %d %s", response.StatusCode, body)
 		}
 		for _, m := range listed.Data {
 			if m.ID != model {
 				continue
 			}
 			for _, row := range m.Accounts {
-				if row.Provider == "claude" && row.Adds != nil {
-					return row.Adds
+				if row.Provider == "claude" && row.Forecast != nil && row.Forecast.Adds != nil {
+					return row.Forecast.Adds
 				}
 			}
 		}
@@ -195,13 +202,13 @@ func provimuxAddsFollowCredits(t *testing.T) {
 	if !turn(false) {
 		t.Fatal("before any answer: the turn went out without the 1-hour ttl")
 	}
-	// On credits: {} and no hour on the wire, streamed or not.
-	if adds := listedAdds(); len(adds) != 0 {
-		t.Fatalf("on credits: adds %v, want {}", adds)
+	// On credits: {"cache.retention":"5m"} and no 1-hour ttl on the wire, streamed or not.
+	if adds := listedAdds(); adds["cache.retention"] != "5m" || len(adds) != 1 {
+		t.Fatalf("on credits: adds %v, want {\"cache.retention\":\"5m\"}", adds)
 	}
 	for _, stream := range []bool{false, true} {
 		if turn(stream) {
-			t.Fatalf("on credits, stream %v: the wire carries the 1-hour ttl while adds states {}", stream)
+			t.Fatalf("on credits, stream %v: the wire carries the 1-hour ttl while adds states 5m", stream)
 		}
 	}
 	// One answer within the plan (the last turn's answer is still on credits; this turn's is within it).
@@ -284,7 +291,7 @@ func TestProvimuxAddsWithPayloadRules(t *testing.T) {
 	}
 }
 
-// provimuxListedClaudeAdds reads the adds of the Claude rows under model in contract 2 (include=entries) and in
+// provimuxListedClaudeAdds reads the adds of the Claude rows under model in protocol-3 GET /v1/models and in
 // model-routes, and fails unless every one states the same.
 func provimuxListedClaudeAdds(t *testing.T, h *sentHarness, model string) map[string]string {
 	t.Helper()
@@ -292,12 +299,14 @@ func provimuxListedClaudeAdds(t *testing.T, h *sentHarness, model string) map[st
 		Data []struct {
 			ID       string `json:"id"`
 			Accounts []struct {
-				Provider string             `json:"provider"`
-				Adds     *map[string]string `json:"adds"`
+				Provider string `json:"provider"`
+				Forecast *struct {
+					Adds *map[string]string `json:"adds"`
+				} `json:"forecast"`
 			} `json:"accounts"`
 		} `json:"data"`
 	}
-	if err := moejson.Unmarshal(reviewGet(t, h, "/v1/models?include=entries", sentClientKey), &entries); err != nil {
+	if err := moejson.Unmarshal(reviewGetV3(t, h, "/v1/models", sentClientKey), &entries); err != nil {
 		t.Fatal(err)
 	}
 	var routes struct {
@@ -315,8 +324,8 @@ func provimuxListedClaudeAdds(t *testing.T, h *sentHarness, model string) map[st
 	var adds map[string]string
 	for _, m := range entries.Data {
 		for _, row := range m.Accounts {
-			if m.ID == model && row.Provider == "claude" && row.Adds != nil {
-				seen, adds = append(seen, "include=entries "+creditsAddsString(*row.Adds)), *row.Adds
+			if m.ID == model && row.Provider == "claude" && row.Forecast != nil && row.Forecast.Adds != nil {
+				seen, adds = append(seen, "protocol-3 "+creditsAddsString(*row.Forecast.Adds)), *row.Forecast.Adds
 			}
 		}
 	}
@@ -359,13 +368,15 @@ func provimuxListedAddsText(t *testing.T, h *sentHarness, model, provider string
 		Data []struct {
 			ID       string `json:"id"`
 			Accounts []struct {
-				Provider string             `json:"provider"`
-				Account  string             `json:"account"`
-				Adds     moejson.RawMessage `json:"adds"`
+				Provider string `json:"provider"`
+				Forecast *struct {
+					Account string             `json:"account"`
+					Adds    moejson.RawMessage `json:"adds"`
+				} `json:"forecast"`
 			} `json:"accounts"`
 		} `json:"data"`
 	}
-	if err := moejson.Unmarshal(reviewGet(t, h, "/v1/models?include=entries", sentClientKey), &entries); err != nil {
+	if err := moejson.Unmarshal(reviewGetV3(t, h, "/v1/models", sentClientKey), &entries); err != nil {
 		t.Fatal(err)
 	}
 	var routes struct {
@@ -385,8 +396,8 @@ func provimuxListedAddsText(t *testing.T, h *sentHarness, model, provider string
 	listed := 0
 	for _, m := range entries.Data {
 		for _, row := range m.Accounts {
-			if m.ID == model && row.Provider == provider && row.Account != "" {
-				seen = append(seen, "include=entries "+text(row.Adds))
+			if m.ID == model && row.Provider == provider && row.Forecast != nil && row.Forecast.Account != "" {
+				seen = append(seen, "protocol-3 "+text(row.Forecast.Adds))
 				listed++
 			}
 		}
@@ -451,7 +462,7 @@ func TestProvimuxAddsCodexWithPayloadRules(t *testing.T) {
 				if got := provimuxListedAddsText(t, h, model, "codex"); got != c.adds {
 					t.Fatalf("stream %v: adds %s, want %s", stream, got, c.adds)
 				}
-				figuresValidate(t, figuresContractSchemas(t), "ModelList", reviewGet(t, h, "/v1/models?include=entries", sentClientKey))
+				figuresValidate(t, figuresContractSchemas(t), "ModelList", reviewGetV3(t, h, "/v1/models", sentClientKey))
 				wire = ""
 				answer := h.post("/v1/responses", fmt.Sprintf(`{"model":%q,"stream":%t,"input":"provimux-test question","prompt_cache_options":{"ttl":"12h"}}`, model, stream), nil)
 				if answer.status != http.StatusOK || wire == "" {
@@ -554,17 +565,18 @@ func TestProvimuxAddsCloakCacheDefault(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, mode, cacheTTL string
-		onCredits, wantHour  bool
+		onCredits            bool
+		wantAdds, wantTTL    string
 	}{
-		{name: "unset within the plan", wantHour: true},
-		{name: "unset on credits", onCredits: true},
-		{name: "cloak disabled", mode: "never"},
-		{name: "uncloak", mode: "uncloak"},
-		{name: "5m cache default", cacheTTL: "5m"},
-		{name: "5m cache default on credits", cacheTTL: "5m", onCredits: true},
-		{name: "1h cache default", cacheTTL: "1h", wantHour: true},
-		{name: "1h cache default on credits", cacheTTL: "1h", onCredits: true, wantHour: true},
-		{name: "cache TTL applies only to cloaked requests", mode: "never", cacheTTL: "1h"},
+		{name: "unset within the plan", wantAdds: `{"cache.retention":"1h"}`, wantTTL: "1h"},
+		{name: "unset on credits", onCredits: true, wantAdds: `{"cache.retention":"5m"}`, wantTTL: ""},
+		{name: "cloak disabled", mode: "never", wantAdds: `{}`, wantTTL: ""},
+		{name: "uncloak", mode: "uncloak", wantAdds: `{}`, wantTTL: ""},
+		{name: "5m cache default", cacheTTL: "5m", wantAdds: `{"cache.retention":"5m"}`, wantTTL: ""},
+		{name: "5m cache default on credits", cacheTTL: "5m", onCredits: true, wantAdds: `{"cache.retention":"5m"}`, wantTTL: ""},
+		{name: "1h cache default", cacheTTL: "1h", wantAdds: `{"cache.retention":"1h"}`, wantTTL: "1h"},
+		{name: "1h cache default on credits", cacheTTL: "1h", onCredits: true, wantAdds: `{"cache.retention":"1h"}`, wantTTL: "1h"},
+		{name: "cache TTL applies only to cloaked requests", mode: "never", cacheTTL: "1h", wantAdds: `{}`, wantTTL: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// A fresh bearer keeps this case's credits state out of the other fixture accounts.
@@ -607,10 +619,7 @@ func TestProvimuxAddsCloakCacheDefault(t *testing.T) {
 			}
 			turn(false, requests["no client marker"])
 
-			wantAdds, wantTTL := `{}`, ""
-			if tc.wantHour {
-				wantAdds, wantTTL = `{"cache.retention":"1h"}`, "1h"
-			}
+			wantAdds, wantTTL := tc.wantAdds, tc.wantTTL
 			for _, stream := range []bool{false, true} {
 				for what, fields := range requests {
 					adds := provimuxListedClaudeAdds(t, h, model)

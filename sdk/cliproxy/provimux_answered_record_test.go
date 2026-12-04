@@ -16,6 +16,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/origin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -76,7 +77,7 @@ func answeredKeyOn(t *testing.T) {
 	})
 }
 
-// listedAnswered is an account row of either list, as a client reads it.
+// listedAnswered is an account row of either list, as a client or management reads it.
 type listedAnswered struct {
 	Account  string `json:"account"`
 	Answered *[]struct {
@@ -84,9 +85,13 @@ type listedAnswered struct {
 		On    string  `json:"on"`
 		At    string  `json:"at"`
 	} `json:"answered"`
+	Refs []string `json:"-"`
 }
 
 func (r listedAnswered) items() []string {
+	if r.Refs != nil {
+		return append([]string(nil), r.Refs...)
+	}
 	if r.Answered == nil {
 		return nil
 	}
@@ -101,12 +106,15 @@ func (r listedAnswered) items() []string {
 	return out
 }
 
-// listsRow reads the row of marker under model in /v1/models?include=entries (with clientKey) and in model-routes.
+// listsRow reads the row of marker under model in protocol-3 GET /v1/models (with clientKey) and in model-routes.
 func (h *sentHarness) listsRow(clientKey, model, marker string) (client, management *listedAnswered, raw string) {
 	h.t.Helper()
-	get := func(path, key string) []byte {
+	get := func(path, key string, proto3 bool) []byte {
 		request, _ := http.NewRequest(http.MethodGet, h.server.URL+path, nil)
 		request.Header.Set("Authorization", "Bearer "+key)
+		if proto3 {
+			request.Header.Set(handlers.ProvimuxProtocolHeader, "3")
+		}
 		response, err := h.server.Client().Do(request)
 		if err != nil {
 			h.t.Fatal(err)
@@ -120,18 +128,27 @@ func (h *sentHarness) listsRow(clientKey, model, marker string) (client, managem
 	}
 	var models struct {
 		Data []struct {
-			ID       string           `json:"id"`
-			Accounts []listedAnswered `json:"accounts"`
+			ID       string `json:"id"`
+			Accounts []struct {
+				Forecast *struct {
+					Account  string   `json:"account"`
+					Answered []string `json:"answered"`
+				} `json:"forecast"`
+			} `json:"accounts"`
 		} `json:"data"`
 	}
-	body := get("/v1/models?include=entries", clientKey)
+	body := get("/v1/models", clientKey, true)
 	if err := json.Unmarshal(body, &models); err != nil {
 		h.t.Fatal(err)
 	}
 	for _, m := range models.Data {
-		for i := range m.Accounts {
-			if m.ID == model && m.Accounts[i].Account == marker {
-				client = &m.Accounts[i]
+		for _, acc := range m.Accounts {
+			if m.ID == model && acc.Forecast != nil && acc.Forecast.Account == marker {
+				refs := acc.Forecast.Answered
+				if refs == nil {
+					refs = []string{}
+				}
+				client = &listedAnswered{Account: acc.Forecast.Account, Refs: refs}
 			}
 		}
 	}
@@ -141,7 +158,7 @@ func (h *sentHarness) listsRow(clientKey, model, marker string) (client, managem
 			Routes []listedAnswered `json:"routes"`
 		} `json:"models"`
 	}
-	if err := json.Unmarshal(get("/v8/management/provimux/model-routes", namesManagementKey), &routes); err != nil {
+	if err := json.Unmarshal(get("/v8/management/provimux/model-routes", namesManagementKey, false), &routes); err != nil {
 		h.t.Fatal(err)
 	}
 	for _, m := range routes.Models {
@@ -154,41 +171,37 @@ func (h *sentHarness) listsRow(clientKey, model, marker string) (client, managem
 	return client, management, string(body)
 }
 
-// wantAnswered checks both lists' row of marker under model: the client list of clientKey with days, the management
-// list (every key's record together) with times, the same entries in the same order: for a test in which only
-// clientKey's answers made the row. Items are "entry@" (null for none); the day and time are the clock's.
+// wantAnswered checks both lists' row of marker under model: the protocol-3 client list of clientKey (deduplicated
+// non-null refs newest first) and the management list (every key's record together) with times.
 func (h *sentHarness) wantAnswered(clientKey, model, marker string, at []time.Time, entries ...string) {
 	h.t.Helper()
 	h.wantAnsweredLists(clientKey, model, marker, at, entries, at, entries)
 }
 
-// wantAnsweredLists checks the client list of clientKey against clientAt/clientEntries and the management list
+// wantAnsweredLists checks the client list of clientKey against clientEntries (non-null refs) and the management list
 // against managementAt/managementEntries.
 func (h *sentHarness) wantAnsweredLists(clientKey, model, marker string, clientAt []time.Time, clientEntries []string, managementAt []time.Time, managementEntries []string) {
 	h.t.Helper()
+	_ = clientAt
 	client, management, raw := h.listsRow(clientKey, model, marker)
 	if client == nil || management == nil {
 		h.t.Fatalf("no row of %s under %s (client %v, management %v): %s", marker, model, client, management, raw)
 	}
 	var wantClient, wantManagement []string
-	for i, entry := range clientEntries {
-		// date-safe: Go's layout, not a date; the times are the test's clock's.
-		wantClient = append(wantClient, entry+"@"+clientAt[i].UTC().Format("2006-01-02"))
+	for _, entry := range clientEntries {
+		if entry != "" && entry != "null" {
+			wantClient = append(wantClient, entry)
+		}
 	}
 	for i, entry := range managementEntries {
 		// date-safe: Go's layout, not a date; the times are the test's clock's.
 		wantManagement = append(wantManagement, entry+"@"+managementAt[i].UTC().Format("2006-01-02T15:04:05.000Z07:00"))
 	}
-	if got := client.items(); strings.Join(got, ",") != strings.Join(wantClient, ",") || client.Answered == nil {
+	if got := client.items(); strings.Join(got, ",") != strings.Join(wantClient, ",") || client.Refs == nil {
 		h.t.Fatalf("/v1/models row %s %s: answered %v, want %v", model, marker, got, wantClient)
 	}
 	if got := management.items(); strings.Join(got, ",") != strings.Join(wantManagement, ",") || management.Answered == nil {
 		h.t.Fatalf("model-routes row %s %s: answered %v, want %v", model, marker, got, wantManagement)
-	}
-	for _, item := range *client.Answered {
-		if item.At != "" {
-			h.t.Fatalf("the client list gives a time: %+v", item)
-		}
 	}
 }
 

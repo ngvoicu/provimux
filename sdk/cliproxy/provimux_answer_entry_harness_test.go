@@ -17,7 +17,9 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/origin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -287,7 +289,9 @@ func newSentHarness(t *testing.T, configBody string) *sentHarness {
 	// Answers are served by the gateway's own handler, on a test listener.
 	server := httptest.NewServer(names.service.server.Handler())
 	t.Cleanup(server.Close)
-	return &sentHarness{namesHarness: names, stand: stand, server: server}
+	h := &sentHarness{namesHarness: names, stand: stand, server: server}
+	provimuxSetTestCatalog(t, h, provimuxDefaultDevinCatalog(t))
+	return h
 }
 
 // register registers auth with the service's manager, binds its executor and puts models on it.
@@ -418,4 +422,72 @@ func provimuxHoldDevinListingForTest(t *testing.T) {
 		}}}}}
 	modellists.SetListingsHeld(func() *modellists.Document { return held })
 	t.Cleanup(func() { modellists.SetListingsHeld(provimuxPublished.held) })
+}
+
+func provimuxInt64Ptr(v *int) *int64 {
+	if v == nil {
+		return nil
+	}
+	n := int64(*v)
+	return &n
+}
+
+func provimuxTestReading(provider, model string, window, maxOutput *int) readings.Reading {
+	perUse := "per_use"
+	return readings.Reading{
+		Provider: provider,
+		Model:    model,
+		Name:     model,
+		Entry:    true,
+		Limits: readings.Limits{
+			InputWindow: provimuxInt64Ptr(window),
+			MaxOutput:   provimuxInt64Ptr(maxOutput),
+		},
+		Controls: map[string]readings.Control{
+			"cache.retention": {Support: "unsupported"},
+			"service_tier":    {Support: "unsupported"},
+		},
+		Cache: readings.Cache{
+			Support: "no",
+			Regimes: readings.CacheTable{{Value: nil}},
+		},
+		Pricing: readings.Pricing{
+			Billing: readings.Table[*string]{{Value: &perUse}},
+		},
+	}
+}
+
+func provimuxDefaultDevinCatalog(t *testing.T) *readings.Catalog {
+	t.Helper()
+	r := provimuxTestReading("devin", "swe-2-1", nil, nil)
+	r.Offers = []readings.Offer{{
+		ID:       "swe-2-1",
+		Position: 0,
+		Entry:    &readings.EntryLink{Provider: "devin", Model: "swe-2-1"},
+		Variants: []string{"swe-2-1-low", "swe-2-1-medium", "swe-2-1-high", "swe-2-1-xhigh", "swe-2-1-max"},
+	}}
+	return provimuxBuildTestCatalog(t, readings.ProviderReadings{
+		Provider: "devin",
+		Listing:  &readings.Listing{Basis: "api"},
+		Readings: []readings.Reading{r},
+	})
+}
+
+func provimuxBuildTestCatalog(t *testing.T, providers ...readings.ProviderReadings) *readings.Catalog {
+	t.Helper()
+	// date-safe: fixed synthetic catalog snapshot timestamp for unit tests.
+	snap := readings.Snapshot{ContractVersion: 2, DatasetVersion: "ds-provimux-test", GeneratedAt: readings.Instant("2026-01-02T00:00:00Z")}
+	cat, err := readings.BuildCatalog(snap, providers...)
+	if err != nil {
+		t.Fatalf("build test catalog: %v", err)
+	}
+	return cat
+}
+
+func provimuxSetTestCatalog(t *testing.T, h *sentHarness, cat *readings.Catalog) {
+	t.Helper()
+	h.service.coreManager.SetProvimuxUsageHooks(&coreauth.ProvimuxUsageHooks{
+		Catalog:     func() *readings.Catalog { return cat },
+		BillingMode: executor.ClaudeAnswerBillingMode,
+	})
 }

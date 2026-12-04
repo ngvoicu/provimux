@@ -192,7 +192,7 @@ func provimuxBuildModelRoutes(manager *coreauth.Manager, only map[string]struct{
 				route.Adds = &adds
 			}
 			// Provimux: the route's limits and levels are those of the entries it names, never the registry's.
-			route.Limits, route.Reasoning = provimuxRouteValues(provimuxRouteRefs(route))
+			route.Limits, route.Reasoning = provimuxRouteValues(manager.ProvimuxCatalog(), provimuxRouteRefs(route))
 			routesByModel[model.ID] = append(routesByModel[model.ID], route)
 		}
 	}
@@ -217,7 +217,7 @@ func provimuxBuildModelRoutes(manager *coreauth.Manager, only map[string]struct{
 			entry.DisplayName = provimuxString(info.DisplayName)
 			entry.OwnedBy = provimuxString(info.OwnedBy)
 		}
-		entry.Limits = provimuxModelLimits(routes) // Provimux: R8 over the routes' entries
+		entry.Limits = provimuxModelLimits(manager.ProvimuxCatalog(), routes) // Provimux: R8 over the routes' entries
 		out = append(out, entry)
 	}
 	return out

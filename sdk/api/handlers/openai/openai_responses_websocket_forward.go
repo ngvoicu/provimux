@@ -13,6 +13,7 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
@@ -41,7 +42,10 @@ type responsesWebsocketForwardOptions struct {
 	clientDisconnected func() bool
 	// authStatement returns the statement (kind, provider, host) of the credential whose upstream answered this turn,
 	// named on response.created: a websocket has no per-turn response headers.
-	authStatement func() logging.AuthStatement
+	authStatement      func() logging.AuthStatement
+	provimuxNegotiated bool
+	provimuxCtx        context.Context
+	provimuxRequestID  string
 }
 
 // responsesWebsocketAuthKindField names, on a websocket turn's response.created event, the kind of credential serving
@@ -118,6 +122,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 	outputItemsByIndex := make(map[int64][]byte)
 	var outputItemsFallback [][]byte
 	pendingToolCallIDs := make(map[string]struct{})
+	currentTurnRequestID := opts.provimuxRequestID
+	provimuxTurnCount := 0
+	var heldCompletion []byte
 	downstreamSessionKey := ""
 	if c != nil && c.Request != nil {
 		downstreamSessionKey = websocketDownstreamSessionKey(c.Request)
@@ -268,6 +275,27 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					}
 					return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), errMsg, websocket.ErrCloseSent
 				}
+				if len(heldCompletion) > 0 {
+					if pendingErrMsg, hasPending := handlers.PendingStreamError(errs); hasPending {
+						return handleErr(pendingErrMsg)
+					}
+					if opts.provimuxNegotiated {
+						if settled, okSettled := cliproxyexecutor.ProvimuxAnswerUsage(opts.provimuxCtx); okSettled {
+							if receiptFrame := handlers.ProvimuxAnsweredAttemptWSFrame(opts.provimuxCtx, opts.authStatement(), settled); len(receiptFrame) > 0 {
+								if errWrite := writeResponsesWebsocketPayload(writer, wsTimelineLog, receiptFrame, time.Now()); errWrite != nil {
+									cancel(errWrite)
+									return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
+								}
+								provimuxNoteNegotiatedWebsocketTurn(opts.authStatement)
+							}
+						}
+					}
+					if errWrite := writeResponsesWebsocketPayload(writer, wsTimelineLog, heldCompletion, time.Now()); errWrite != nil {
+						cancel(errWrite)
+						return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
+					}
+					heldCompletion = nil
+				}
 				cancel(nil)
 				return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, nil
 			}
@@ -298,6 +326,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 			sawCompletionEvent := false
 			for i := range payloads {
 				eventType := ojson.GetBytesNoCopy(payloads[i], "type").String()
+				if opts.provimuxNegotiated && eventType == handlers.ProvimuxAnsweredAttemptEvent {
+					continue
+				}
 				if eventType == "response.subscription_usage" ||
 					(eventType == "response.metadata" && !isCodexResponsesClientRequest(c)) {
 					continue
@@ -305,8 +336,17 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 				if eventType == "response.created" {
 					payloads[i] = removeResponsesWebsocketAuthOrigin(payloads[i])
 					payloads[i] = setResponsesWebsocketAuthStatement(payloads[i], opts.authStatement)
-					payloads[i] = removeResponsesWebsocketProvimux(payloads[i])                  // Provimux: an upstream's own
-					payloads[i] = setResponsesWebsocketProvimux(payloads[i], opts.authStatement) // Provimux: this turn's
+					payloads[i] = removeResponsesWebsocketProvimux(payloads[i]) // Provimux: an upstream's own
+					if opts.provimuxNegotiated {
+						provimuxTurnCount++
+						if provimuxTurnCount > 1 && opts.duplexStream != nil && opts.duplexStream() {
+							currentTurnRequestID = uuid.NewString()
+							cliproxyexecutor.ProvimuxBeginDuplexTurn(opts.provimuxCtx)
+						}
+						payloads[i] = setResponsesWebsocketProvimuxRequestID(payloads[i], currentTurnRequestID)
+					} else {
+						payloads[i] = setResponsesWebsocketProvimux(payloads[i], opts.authStatement) // Provimux: this turn's
+					}
 					responseStarted = true
 					markDownstreamCommitted()
 					completed = false
@@ -408,6 +448,35 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					opts.localInterrupt.deactivate()
 				}
 				markDownstreamCommitted()
+				if opts.provimuxNegotiated && isResponsesWebsocketCompletionEvent(eventType) {
+					if opts.duplexStream != nil && opts.duplexStream() {
+						if settled, okSettled := cliproxyexecutor.ProvimuxSettleDuplexTurn(opts.provimuxCtx, currentTurnRequestID); okSettled {
+							if receiptFrame := handlers.ProvimuxAnsweredAttemptWSFrame(opts.provimuxCtx, opts.authStatement(), settled); len(receiptFrame) > 0 {
+								if errWrite := writeResponsesWebsocketPayload(writer, wsTimelineLog, receiptFrame, time.Now()); errWrite != nil {
+									cancel(errWrite)
+									return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
+								}
+								provimuxNoteNegotiatedWebsocketTurn(opts.authStatement)
+							}
+						}
+					} else {
+						if len(heldCompletion) > 0 {
+							if errWrite := writeResponsesWebsocketPayload(writer, wsTimelineLog, heldCompletion, time.Now()); errWrite != nil {
+								cancel(errWrite)
+								return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
+							}
+							heldCompletion = nil
+						}
+						heldCompletion = append([]byte(nil), payloads[i]...)
+						continue
+					}
+				} else if len(heldCompletion) > 0 {
+					if errWrite := writeResponsesWebsocketPayload(writer, wsTimelineLog, heldCompletion, time.Now()); errWrite != nil {
+						cancel(errWrite)
+						return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
+					}
+					heldCompletion = nil
+				}
 				if errWrite := writeResponsesWebsocketPayload(writer, wsTimelineLog, payloads[i], time.Now()); errWrite != nil {
 					log.Warnf(
 						"responses websocket: downstream_out write failed id=%s event=%s error=%v",
@@ -418,9 +487,11 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					cancel(errWrite)
 					return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
 				}
-				provimuxNoteResponsesWebsocketTurn(c, eventType, payloads[i], opts.authStatement) // Provimux: written; the record
+				if !opts.provimuxNegotiated {
+					provimuxNoteResponsesWebsocketTurn(c, eventType, payloads[i], opts.authStatement) // Provimux: written; the record
+				}
 			}
-			if sawCompletionEvent && (opts.duplexStream == nil || !opts.duplexStream()) && opts.canComplete != nil && opts.canComplete() {
+			if sawCompletionEvent && !opts.provimuxNegotiated && (opts.duplexStream == nil || !opts.duplexStream()) && opts.canComplete != nil && opts.canComplete() {
 				if pendingErrMsg, hasPending := handlers.PendingStreamError(errs); hasPending {
 					return handleErr(pendingErrMsg)
 				}

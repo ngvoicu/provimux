@@ -238,6 +238,7 @@ func (h *ClaudeCodeAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSO
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
 	handlers.ConfirmAnswer(c)
+	resp = handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
 	n, writeErr := c.Writer.Write(resp)
 	if completed {
 		requestCtx := c.Request.Context()
@@ -290,6 +291,9 @@ func (h *ClaudeCodeAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON [
 		c.Header("Access-Control-Allow-Origin", "*")
 	}
 	streamState := claudeSSEStreamState{trailingNewlines: 2}
+	if handlers.ProvimuxProtocolNegotiated(c) {
+		streamState.provimuxSSE = newClaudeProvimuxSSE(cliCtx)
+	}
 	var upstreamHeaders http.Header
 	committed := false
 	commitSSE := func() {
@@ -380,16 +384,35 @@ func (h *ClaudeCodeAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON [
 			commitSSE()
 
 			// Write the first chunk
-			streamState.observeKeeper(c, chunk)
-			streamState.ObserveChunk(chunk)
-			if streamState.policyRefusalErr != nil && !streamState.loggedTerminalError {
-				h.LoggingAPIResponseError(c, streamState.policyRefusalErr)
-				streamState.loggedTerminalError = true
-			}
 			if len(chunk) > 0 {
 				handlers.ConfirmAnswer(c)
-				streamState.writeObserved(c.Writer, chunk)
-				streamState.flushObserved(c, flusher)
+				if streamState.provimuxSSE != nil {
+					wrote := false
+					streamState.provimuxSSE.feed(chunk, func(ev []byte, hold bool) {
+						streamState.observeKeeper(c, ev)
+						streamState.ObserveChunk(ev)
+						if streamState.policyRefusalErr != nil && !streamState.loggedTerminalError {
+							h.LoggingAPIResponseError(c, streamState.policyRefusalErr)
+							streamState.loggedTerminalError = true
+						}
+						if !hold {
+							streamState.writeObserved(c.Writer, ev)
+							wrote = true
+						}
+					})
+					if wrote {
+						streamState.flushObserved(c, flusher)
+					}
+				} else {
+					streamState.observeKeeper(c, chunk)
+					streamState.ObserveChunk(chunk)
+					if streamState.policyRefusalErr != nil && !streamState.loggedTerminalError {
+						h.LoggingAPIResponseError(c, streamState.policyRefusalErr)
+						streamState.loggedTerminalError = true
+					}
+					streamState.writeObserved(c.Writer, chunk)
+					streamState.flushObserved(c, flusher)
+				}
 			}
 
 			// Continue streaming the rest
@@ -410,6 +433,7 @@ func (h *ClaudeCodeAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON [
 type claudeSSEStreamState struct {
 	keeper              *keeperpin.SSE
 	keeperWriteFailed   bool
+	provimuxSSE         *claudeProvimuxSSE
 	sawErrorEvent       bool
 	sawMessageStop      bool
 	sawBareMessageJSON  bool
@@ -559,6 +583,20 @@ func (h *ClaudeCodeAPIHandler) forwardClaudeStreamWithState(c *gin.Context, flus
 			if len(chunk) == 0 {
 				return
 			}
+			if state.provimuxSSE != nil {
+				state.provimuxSSE.feed(chunk, func(ev []byte, hold bool) {
+					state.observeKeeper(c, ev)
+					state.ObserveChunk(ev)
+					if state.policyRefusalErr != nil && !state.loggedTerminalError {
+						h.LoggingAPIResponseError(c, state.policyRefusalErr)
+						state.loggedTerminalError = true
+					}
+					if !hold {
+						state.writeObserved(c.Writer, ev)
+					}
+				})
+				return
+			}
 			state.observeKeeper(c, chunk)
 			state.ObserveChunk(chunk)
 			if state.policyRefusalErr != nil && !state.loggedTerminalError {
@@ -568,6 +606,16 @@ func (h *ClaudeCodeAPIHandler) forwardClaudeStreamWithState(c *gin.Context, flus
 			state.writeObserved(c.Writer, chunk)
 		},
 		WriteTerminalError: func(errMsg *interfaces.ErrorMessage) {
+			if state.provimuxSSE != nil {
+				state.provimuxSSE.flushBuffered(func(ev []byte, hold bool) {
+					state.observeKeeper(c, ev)
+					state.ObserveChunk(ev)
+					if !hold {
+						state.writeObserved(c.Writer, ev)
+					}
+				})
+				state.provimuxSSE.flushHeld(c.Writer, state, nil)
+			}
 			state.FlushPendingLine()
 			if errMsg == nil {
 				return
@@ -586,6 +634,15 @@ func (h *ClaudeCodeAPIHandler) forwardClaudeStreamWithState(c *gin.Context, flus
 			_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", errorBytes)
 		},
 		CloseError: func() *interfaces.ErrorMessage {
+			if state.provimuxSSE != nil {
+				state.provimuxSSE.flushBuffered(func(ev []byte, hold bool) {
+					state.observeKeeper(c, ev)
+					state.ObserveChunk(ev)
+					if !hold {
+						state.writeObserved(c.Writer, ev)
+					}
+				})
+			}
 			state.FlushPendingLine()
 			if state.sawMessageStop || state.sawErrorEvent {
 				return nil
@@ -598,6 +655,13 @@ func (h *ClaudeCodeAPIHandler) forwardClaudeStreamWithState(c *gin.Context, flus
 		WriteDone: func() {
 			completed = state.keeper != nil && state.keeper.Complete(true)
 			state.FlushPendingLine()
+			if state.provimuxSSE != nil {
+				var receipt []byte
+				if !state.sawErrorEvent && state.policyRefusalErr == nil {
+					receipt = handlers.ProvimuxAnsweredAttemptSSE(c, state.provimuxSSE.cliCtx)
+				}
+				state.provimuxSSE.flushHeld(c.Writer, state, receipt)
+			}
 			if state.sawMessageStop || state.sawErrorEvent {
 				state.ensureSSEEventBoundary(c.Writer)
 			}
@@ -687,6 +751,9 @@ func (h *ClaudeCodeAPIHandler) WriteErrorResponse(c *gin.Context, msg *interface
 			}
 		}
 		body := bytes.Clone(msg.Body)
+		if handlers.ProvimuxProtocolNegotiated(c) {
+			body = handlers.StripProvimuxAnsweredAttemptJSON(body)
+		}
 		if clienterror.IsClaudeThreadNotFound(status, errors.New(string(body))) {
 			if markedBody, errMarshal := json.Marshal(h.toClaudeError(&interfaces.ErrorMessage{
 				StatusCode: status,

@@ -14,7 +14,9 @@ import (
 
 	moejson "github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/regexp"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists/pdentries"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	"gopkg.in/yaml.v3"
@@ -197,7 +199,7 @@ func figuresTypeMatches(types []string, value any) bool {
 	return false
 }
 
-// The validator itself: the contract's own example passes, and each kind of fault it is relied on for fails.
+// The validator itself: the contract's own examples pass, and each kind of fault it is relied on for fails.
 func TestProvimuxContractValidator(t *testing.T) {
 	schemas := figuresContractSchemas(t)
 	data, err := os.ReadFile(filepath.Join(figuresContractDir(), "examples", "models-entries.json"))
@@ -205,10 +207,38 @@ func TestProvimuxContractValidator(t *testing.T) {
 		t.Fatal(err)
 	}
 	figuresValidate(t, schemas, "ModelList", data)
-	// date-safe: an invented day and no time; the validator compares neither with a clock.
-	good := `{"object":"list","contract":2,"data":[{"id":"m","object":"model","accounts":[` +
-		`{"provider":"claude","kind":"apikey","priority":0,"account":"a.aaaaaaaaaaaaaaaaaaaa","answered":[{"entry":null,"on":"2026-01-02"}],"expected":"anthropic/m","adds":{}},` +
-		`{"provider":"codex","kind":"oauth","priority":0,"account":"a.bbbbbbbbbbbbbbbbbbbb","answered":[],"expected":null,"adds":null}]}]}`
+
+	// Validate every receipt and WS frame in examples/answers.json as well.
+	answersRaw, err := os.ReadFile(filepath.Join(figuresContractDir(), "examples", "answers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answersDoc struct {
+		Answers []struct {
+			What    string             `json:"what"`
+			Receipt moejson.RawMessage `json:"receipt"`
+			WSFrame moejson.RawMessage `json:"ws_frame"`
+		} `json:"answers"`
+	}
+	if err := moejson.Unmarshal(answersRaw, &answersDoc); err != nil {
+		t.Fatalf("answers.json: %v", err)
+	}
+	if len(answersDoc.Answers) == 0 {
+		t.Fatal("answers.json has no examples")
+	}
+	for _, ex := range answersDoc.Answers {
+		if raw := strings.TrimSpace(string(ex.Receipt)); raw != "" && raw != "null" {
+			figuresValidate(t, schemas, "AnsweredAttempt", ex.Receipt)
+		}
+		if raw := strings.TrimSpace(string(ex.WSFrame)); raw != "" && raw != "null" {
+			figuresValidate(t, schemas, "AnsweredAttemptWebSocketFrame", ex.WSFrame)
+		}
+	}
+
+	good := `{"object":"list","gateway_protocol":3,"data":[{"id":"m","object":"model","accounts":[` +
+		`{"provider":"claude","kind":"apikey","priority":0,"host":null,"forecast":{"gateway_protocol":3,"account":"a.aaaaaaaaaaaaaaaaaaaa","model":"m","answered":["anthropic/m"],"expected":"anthropic/m","adds":{},"billing_mode":"included"}},` +
+		`{"provider":"codex","kind":"oauth","priority":0,"host":"api.openai.com","forecast":{"gateway_protocol":3,"account":"a.bbbbbbbbbbbbbbbbbbbb","model":"m","answered":[],"expected":null,"adds":null,"billing_mode":null}},` +
+		`{"provider":"claude","kind":"unknown","priority":0,"host":null,"forecast":null}]}]}`
 	var value any
 	if err = moejson.Unmarshal([]byte(good), &value); err != nil {
 		t.Fatal(err)
@@ -216,21 +246,23 @@ func TestProvimuxContractValidator(t *testing.T) {
 	if errs := figuresCheck(schemas, schemas["ModelList"], value, "$"); len(errs) != 0 {
 		t.Fatalf("a good document fails: %v", errs)
 	}
-	// date-safe: the faults below edit the invented day of the document above; nothing compares them with a clock.
-	item := `{"entry":null,"on":"2026-01-02"}`
 	for name, bad := range map[string]string{
-		"an unknown property":      strings.Replace(good, `"object":"list"`, `"object":"list","extra":1`, 1),
-		"contract 1's figures":     strings.Replace(good, `"contract":2`, `"contract":2,"figures":{}`, 1),
-		"an unknown row property":  strings.Replace(good, `"priority":0`, `"priority":0,"entry":"anthropic/x"`, 1),
-		"a wrong contract":         strings.Replace(good, `"contract":2`, `"contract":1`, 1),
-		"a marker out of pattern":  strings.Replace(good, `a.aaaaaaaaaaaaaaaaaaaa`, `x.1`, 1),
-		"a day out of pattern":     strings.Replace(good, `"on":"2026-01-02"`, `"on":"2026-01-02T00:00:00Z"`, 1),
-		"an item without its day":  strings.Replace(good, `,"on":"2026-01-02"`, ``, 1),
-		"five answered items":      strings.Replace(good, "["+item+"]", "["+strings.Repeat(item+",", 4)+item+"]", 1),
-		"an entry ref out of form": strings.Replace(good, `"entry":null`, `"entry":"no-slash"`, 1),
-		"adds not a string map":    strings.Replace(good, `"adds":{}`, `"adds":{"cache.retention":3600}`, 1),
-		"adds left out":            strings.Replace(good, `,"adds":null`, ``, 1),
-		"expected left out":        strings.Replace(good, `"expected":null,`, ``, 1),
+		"an unknown property":        strings.Replace(good, `"object":"list"`, `"object":"list","extra":1`, 1),
+		"legacy contract 2 field":    strings.Replace(good, `"gateway_protocol":3`, `"contract":2`, 1),
+		"an unknown row property":    strings.Replace(good, `"priority":0`, `"priority":0,"entry":"anthropic/x"`, 1),
+		"wrong gateway_protocol":     strings.Replace(good, `"gateway_protocol":3`, `"gateway_protocol":2`, 1),
+		"wrong forecast protocol":    strings.Replace(good, `"forecast":{"gateway_protocol":3`, `"forecast":{"gateway_protocol":2`, 1),
+		"a marker out of pattern":    strings.Replace(good, `a.aaaaaaaaaaaaaaaaaaaa`, `x.1`, 1),
+		"invalid kind":               strings.Replace(good, `"kind":"apikey"`, `"kind":"login"`, 1),
+		"invalid billing_mode":       strings.Replace(good, `"billing_mode":"included"`, `"billing_mode":"plan"`, 1),
+		"five answered items":        strings.Replace(good, `["anthropic/m"]`, `["a/1","a/2","a/3","a/4","a/5"]`, 1),
+		"an entry ref out of form":   strings.Replace(good, `"anthropic/m"`, `"no-slash"`, 1),
+		"adds invalid ttl":           strings.Replace(good, `"adds":{}`, `"adds":{"cache.retention":"24h"}`, 1),
+		"adds unknown key":           strings.Replace(good, `"adds":{}`, `"adds":{"other":"5m"}`, 1),
+		"adds left out":              strings.Replace(good, `,"adds":null`, ``, 1),
+		"expected left out":          strings.Replace(good, `"expected":null,`, ``, 1),
+		"billing_mode left out":      strings.Replace(good, `,"billing_mode":null`, ``, 1),
+		"host left out":              strings.Replace(good, `"host":null,`, ``, 1),
 	} {
 		if bad == good {
 			t.Fatalf("%s: the fixture did not change", name)
@@ -335,13 +367,35 @@ func (g *figuresGateway) apply(edit func(*config.ModelCatalogs)) {
 	g.service.applyWatcherConfigUpdate(next)
 }
 
-// hold runs the summaries' part of the round once: the stand-in's dataset becomes the held document.
+// hold runs the summaries' part of the round once and loads the matching readings catalog into the manager.
 func (g *figuresGateway) hold() {
 	g.t.Helper()
 	g.service.provimuxFiguresRound(g.t.Context(), g.service.currentConfig())
-	if doc := provimuxFiguresHeld(); doc == nil || len(doc.Summaries) != 12+len(figuresContractMade) {
+	doc := provimuxFiguresHeld()
+	if doc == nil || len(doc.Summaries) != 12+len(figuresContractMade) {
 		g.t.Fatalf("fixture: held %+v, requests %d", doc, len(g.pd.Requests()))
 	}
+	byProvider := map[string][]readings.Reading{}
+	for ref := range doc.Summaries {
+		provider, model, ok := strings.Cut(ref, "/")
+		if !ok {
+			continue
+		}
+		v := modellists.ValuesOf([]string{ref})
+		r := provimuxTestReading(provider, model, v.Window, v.MaxOutput)
+		if v.LevelsKnown {
+			r.APIs = map[string]readings.API{"responses": {EffortLevels: append([]string(nil), v.Levels...)}}
+		}
+		if v.InputKindsKnown {
+			r.Modalities.Input = append([]string(nil), v.InputKinds...)
+		}
+		byProvider[provider] = append(byProvider[provider], r)
+	}
+	providers := make([]readings.ProviderReadings, 0, len(byProvider))
+	for provider, list := range byProvider {
+		providers = append(providers, readings.ProviderReadings{Provider: provider, Readings: list})
+	}
+	provimuxSetTestCatalog(g.t, g.sentHarness, provimuxBuildTestCatalog(g.t, providers...))
 }
 
 func (g *figuresGateway) get(path, key string) []byte {
