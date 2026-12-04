@@ -72,9 +72,10 @@ var provimuxMarkerOnTheWire = regexp.MustCompile(`^[as]\.[a-z2-7]{20}$`)
 // gateway sent, and the providers.dev entry worked out from that request. (The model the vendor named and the effort
 // are not read by this build.)
 type ProvimuxAnswer struct {
-	Account   string // "a." or "s." and 20 characters; "" names nobody and sends nothing
-	ModelSent string // the model id read from the request the gateway sent to the vendor; "" = not read
-	Entry     string // the providers.dev entry of this answer; "" = the gateway has none
+	KeeperWinner any    `json:"-"` // private execution evidence; never a response field
+	Account      string // "a." or "s." and 20 characters; "" names nobody and sends nothing
+	ModelSent    string // the model id read from the request the gateway sent to the vendor; "" = not read
+	Entry        string // the providers.dev entry of this answer; "" = the gateway has none
 
 	// For the record of what answers said (answered-by.md 4.4 as amended on 2026-11-27), never sent: the credential
 	// that answered, the row the answer stands on (the name called, exactly, where the credential registers it), and
