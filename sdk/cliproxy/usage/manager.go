@@ -112,9 +112,11 @@ type Detail struct {
 	CachedTokens        int64
 	CacheReadTokens     int64
 	CacheCreationTokens int64
-	TotalTokens         int64
-	TokenBreakdown      TokenBreakdown
-	ResponseServiceTier string
+	// ReportedCacheCreationTokens preserves presence of the upstream creation total, including zero.
+	ReportedCacheCreationTokens *int64 `json:"-"`
+	TotalTokens                 int64
+	TokenBreakdown              TokenBreakdown
+	ResponseServiceTier         string
 
 	CacheCreation5mTokens    *int64
 	CacheCreation30mTokens   *int64
