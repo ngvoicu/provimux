@@ -111,9 +111,9 @@ func recordClaudeAccountCredits(auth *cliproxyauth.Auth, headers http.Header) {
 		authID = auth.ID
 	}
 	if onCredits {
-		log.Infof("claude executor: account of auth %s draws on usage credits; normal turns no longer get the 1-hour cache", authID)
+		log.Infof("claude executor: account of auth %s draws on usage credits", authID)
 	} else {
-		log.Infof("claude executor: account of auth %s is back within its plan; normal turns get the 1-hour cache again", authID)
+		log.Infof("claude executor: account of auth %s is back within its plan", authID)
 	}
 }
 
@@ -141,9 +141,10 @@ func ClaudeAdds1hCacheTTL(cfg *config.Config, auth *cliproxyauth.Auth) bool {
 }
 
 // claudeAdds1hCacheTTL selects the default for executor-owned cache markers.
-// On usage credits the default is 5m. Explicit request markers are handled by
-// applyClaudeCacheControlTTLPolicyDoc.
+// Cloaked requests honor a configured TTL. With the TTL unset, the Claude Code
+// profile uses 1h until the account draws on credits. Request-supplied markers
+// follow applyClaudeCacheControlTTLPolicyDoc.
 func claudeAdds1hCacheTTL(fp claudeFingerprintPolicy, cloaked bool, auth *cliproxyauth.Auth, cacheTTL string) bool {
-	return cloaked && !claudeAccountOnCredits(auth) &&
-		(cacheTTL == config.ClaudeCloakCacheTTL1h || (cacheTTL == "" && fp.ProfileClaudeCodeCLI))
+	return cloaked &&
+		(cacheTTL == config.ClaudeCloakCacheTTL1h || (cacheTTL == "" && fp.ProfileClaudeCodeCLI && !claudeAccountOnCredits(auth)))
 }
