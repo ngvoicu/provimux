@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -740,6 +741,7 @@ func hasNonZeroTokenUsage(detail usage.Detail) bool {
 		detail.CachedTokens != 0 ||
 		detail.CacheReadTokens != 0 ||
 		detail.CacheCreationTokens != 0 ||
+		detail.ReportedCacheCreationTokens != nil ||
 		detail.TotalTokens != 0 ||
 		detail.TokenBreakdown.TotalTokens != 0
 }
@@ -768,6 +770,7 @@ func (r *UsageReporter) publishRecord(ctx context.Context, record usage.Record) 
 	record.ResponseHeaders = internallogging.GetResponseHeaders(ctx)
 	if r != nil {
 		ctx = usage.WithCapturedIdentity(ctx, r.apiKey, r.accessProvider, r.isNativeKey)
+		ctx = usage.WithExecutionRequestID(ctx, r.requestID)
 	}
 	usage.PublishRecord(ctx, record)
 }
@@ -3044,7 +3047,7 @@ func ParseClaudeStreamUsage(line []byte) (usage.Detail, bool) {
 
 func parseClaudeUsageNode(usageNode ojson.Result) usage.Detail {
 	cacheReadTokens := usageNode.Get("cache_read_input_tokens").Int()
-	cacheCreationTokens := usageNode.Get("cache_creation_input_tokens").Int()
+	cacheCreation := usageNode.Get("cache_creation_input_tokens")
 	rawOutputTokens := usageNode.Get("output_tokens").Int()
 	// Anthropic reports thinking as a subset of output_tokens. Prefer the official
 	// nested field, then fall back to legacy aliases used by some gateways.
@@ -3073,7 +3076,12 @@ func parseClaudeUsageNode(usageNode ojson.Result) usage.Detail {
 		ReasoningTokens:     reasoningTokens,
 		CachedTokens:        cacheReadTokens,
 		CacheReadTokens:     cacheReadTokens,
-		CacheCreationTokens: cacheCreationTokens,
+		CacheCreationTokens: cacheCreation.Int(),
+	}
+	if cacheCreation.Type == ojson.Number {
+		if tokens, err := strconv.ParseInt(cacheCreation.Raw, 10, 64); err == nil && tokens >= 0 {
+			detail.ReportedCacheCreationTokens = usage.Int64Ptr(tokens)
+		}
 	}
 	// Anthropic reports the speed a response was served and billed at in
 	// usage.speed ("fast" or "standard"): fast mode costs more, and a
@@ -3096,11 +3104,11 @@ func parseClaudeUsageNode(usageNode ojson.Result) usage.Detail {
 		detail.ReasoningTokens,
 		detail.TotalTokens,
 	)
-	populateClaudeUsageStructuredFields(&detail, usageNode)
+	populateClaudeUsageStructuredFields(&detail, usageNode, cacheCreation.Type == ojson.Number)
 	return detail
 }
 
-func populateClaudeUsageStructuredFields(detail *usage.Detail, usageNode ojson.Result) {
+func populateClaudeUsageStructuredFields(detail *usage.Detail, usageNode ojson.Result, numericCacheCreation bool) {
 	if detail == nil || !usageNode.Exists() || !usageNode.IsObject() {
 		return
 	}
@@ -3117,7 +3125,7 @@ func populateClaudeUsageStructuredFields(detail *usage.Detail, usageNode ojson.R
 	detail.Iterations = usage.IterationsPtr(iterations)
 	cacheDetails := parseClaudeCacheCreationNode(usageNode.Get("cache_creation"))
 	if cacheDetails == nil && len(iterations) > 0 &&
-		(usageNode.Get("cache_creation_input_tokens").Type == ojson.Number || detail.CacheCreationTokens > 0) {
+		(numericCacheCreation || detail.CacheCreationTokens > 0) {
 		cacheDetails = deriveClaudeCacheCreationFromIterations(iterations, detail.CacheCreationTokens)
 	}
 	applyCacheDetailsToUsageDetail(detail, cacheDetails)
