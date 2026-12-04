@@ -52,6 +52,7 @@ func (h *BaseAPIHandler) executeWithAuthManager(ctx context.Context, handlerType
 }
 
 func (h *BaseAPIHandler) executeWithAuthManagerFormats(ctx context.Context, entryProtocol, exitProtocol, modelName string, rawJSON []byte, alt string, allowImageModel bool, execOptions modelExecutionOptions) ([]byte, http.Header, *interfaces.ErrorMessage) {
+	ctx = coreexecutor.WithProvimuxRequest(ctx)
 	// Every return offers the statement of what it returns: the answered credential's on success, none otherwise.
 	offerCtx := ctx
 	var offer logging.AuthStatement

@@ -53,7 +53,8 @@ type Service struct {
 	proxyPoolPublisher uint64
 
 	// configPath is the path to the configuration file.
-	configPath string
+	configPath      string
+	readingsRefresh readingsRefresh
 
 	// tokenProvider handles loading token-based clients.
 	tokenProvider TokenClientProvider
