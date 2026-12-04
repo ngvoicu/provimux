@@ -1386,17 +1386,14 @@ Reference: [Logins](https://github.com/ngvoicu/provimux/blob/main/.github/provim
 
 ## Known issues
 
-**A changed thinking level on a continued Codex WebSocket conversation.** On a Codex login with `websockets: true`
-that also has a Sign in with ChatGPT credential (`use_siwc: true`, both in the login's file), Provimux sends every
-client's requests but Codex's own to OpenAI's API endpoint, which takes no change of thinking level in the middle of
-a conversation. When such a conversation is continued over the upstream WebSocket, a turn that doesn't restate the
-level can go out at the conversation's first level after you changed it. The same can happen on a Codex login with
-`websockets: true` and no Sign in with ChatGPT, for a model whose record says it takes no such change. It comes from
-CLIProxyAPI, which Provimux is built on, and a fix is being worked on.
+**Thinking levels on Codex WebSockets.** When Sign in with ChatGPT or a model that cannot accept
+`configuration_update` items requires Provimux to send the thinking level as a request parameter, Provimux
+carries that level to later creates and appends that continue the answer.
 
-Today's workaround: set `websockets: false` in that login's file. The level is then right on every turn. The cost:
-Codex's own client loses the upstream WebSocket on that login too, and the gateway sends the whole conversation
-upstream on every turn.
+- Provimux keeps the records for the lifetime of the upstream socket.
+- A parent outside the latest 16 answers, or answered on a different socket, uses the request as before.
+- A steering update takes effect on the next explicit continuation. It cannot change the level of a response
+  the provider starts on its own.
 
 ## Requests to providers
 

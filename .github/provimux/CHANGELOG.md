@@ -5,6 +5,14 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## Unreleased
+
+- **A changed thinking level carries forward on Codex WebSocket continuations.** This fixes later turns
+  reverting to the request-level setting when Sign in with ChatGPT or the model requires Provimux to remove
+  `configuration_update` items. The records last for the upstream socket's lifetime. A parent outside the
+  latest 16 answers, or answered on another socket, uses the request as before. Steering carries the update
+  to the next explicit continuation. A response the provider starts on its own keeps the provider's level.
+
 ## v8.1.13-pmx.1 (2026-12-04)
 
 - **Existing conversations pick an account again once after upgrading from v8.1.8-pmx.5 or earlier.** The first
