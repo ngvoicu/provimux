@@ -1,6 +1,7 @@
 package cliproxy
 
 import (
+	"crypto/rand"
 	"fmt"
 	"io"
 	"net/http"
@@ -544,7 +545,7 @@ func TestProvimuxPathMayReachCacheFields(t *testing.T) {
 	}
 }
 
-// The listing and ordinary turns agree when cloaking is off or its cache TTL is configured.
+// Both listings and ordinary turns agree on the cache default for cloaked accounts, including on credits.
 func TestProvimuxAddsCloakCacheDefault(t *testing.T) {
 	const model = "provimux-test-claude-login"
 	requests := map[string]string{
@@ -553,26 +554,33 @@ func TestProvimuxAddsCloakCacheDefault(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, mode, cacheTTL string
-		wantHour             bool
+		onCredits, wantHour  bool
 	}{
-		{name: "default cloaking", wantHour: true},
+		{name: "unset within the plan", wantHour: true},
+		{name: "unset on credits", onCredits: true},
 		{name: "cloak disabled", mode: "never"},
 		{name: "uncloak", mode: "uncloak"},
 		{name: "5m cache default", cacheTTL: "5m"},
+		{name: "5m cache default on credits", cacheTTL: "5m", onCredits: true},
 		{name: "1h cache default", cacheTTL: "1h", wantHour: true},
+		{name: "1h cache default on credits", cacheTTL: "1h", onCredits: true, wantHour: true},
 		{name: "cache TTL applies only to cloaked requests", mode: "never", cacheTTL: "1h"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := strings.Replace(sentMatrixConfig, "api-key: sk-provimux-test-claude-key", "api-key: provimux-test-claude-token\n          fingerprint-profile: claude-code-cli", 1)
+			// A fresh bearer keeps this case's credits state out of the other fixture accounts.
+			token := "provimux-test-claude-token-" + rand.Text()
+			cfg := strings.Replace(sentMatrixConfig, "api-key: sk-provimux-test-claude-key", "api-key: "+token+"\n          fingerprint-profile: claude-code-cli", 1)
 			h := newSentHarness(t, cfg)
-			login := sentLogins(t, h)["claude"]
-			if tc.mode != "" || tc.cacheTTL != "" {
-				updated := login.Clone()
-				updated.Attributes["cloak_mode"] = tc.mode
-				updated.Attributes["cloak_cache_ttl"] = tc.cacheTTL
-				if _, err := h.service.coreManager.Update(t.Context(), updated); err != nil {
-					t.Fatal(err)
-				}
+			login := sentLogins(t, h)["claude"].Clone()
+			login.Metadata["access_token"] = token
+			login.Attributes["cloak_mode"] = tc.mode
+			login.Attributes["cloak_cache_ttl"] = tc.cacheTTL
+			if _, err := h.service.coreManager.Update(t.Context(), login); err != nil {
+				t.Fatal(err)
+			}
+			headers := provimuxWithinPlanHeaders
+			if tc.onCredits {
+				headers = provimuxOnCreditsHeaders
 			}
 			var wire string
 			reviewSet(h, reviewRT(func(r *http.Request) (*http.Response, error) {
@@ -580,26 +588,42 @@ func TestProvimuxAddsCloakCacheDefault(t *testing.T) {
 				_ = r.Body.Close()
 				r.Body = io.NopCloser(strings.NewReader(string(body)))
 				wire = string(body)
-				return h.stand.RoundTrip(r)
+				response, err := h.stand.RoundTrip(r)
+				if err == nil {
+					for key, value := range headers {
+						response.Header.Set(key, value)
+					}
+				}
+				return response, err
 			}))
-			wantHour := tc.wantHour
+			turn := func(stream bool, fields string) string {
+				t.Helper()
+				wire = ""
+				answer := h.post("/v1/messages", fmt.Sprintf(`{"model":%q,"stream":%t,"max_tokens":20,%s}`, model, stream, fields), nil)
+				if answer.status != http.StatusOK || wire == "" {
+					t.Fatalf("stream %v: HTTP %d, sent %q", stream, answer.status, wire)
+				}
+				return wire
+			}
+			turn(false, requests["no client marker"])
+
+			wantAdds, wantTTL := `{}`, ""
+			if tc.wantHour {
+				wantAdds, wantTTL = `{"cache.retention":"1h"}`, "1h"
+			}
 			for _, stream := range []bool{false, true} {
 				for what, fields := range requests {
 					adds := provimuxListedClaudeAdds(t, h, model)
-					if got, want := creditsAddsString(adds), map[bool]string{true: `{"cache.retention":"1h"}`, false: `{}`}[wantHour]; got != want {
-						t.Fatalf("stream %v, %s: adds %s, want %s", stream, what, got, want)
+					if got := creditsAddsString(adds); got != wantAdds {
+						t.Fatalf("stream %v, %s: adds %s, want %s", stream, what, got, wantAdds)
 					}
-					wire = ""
-					answer := h.post("/v1/messages", fmt.Sprintf(`{"model":%q,"stream":%t,"max_tokens":20,%s}`, model, stream, fields), nil)
-					if answer.status != http.StatusOK || wire == "" {
-						t.Fatalf("stream %v, %s: HTTP %d, sent %q", stream, what, answer.status, wire)
-					}
+					wire := turn(stream, fields)
 					points := creditsBreakpoints(t, wire)
 					if len(points) == 0 {
 						t.Fatalf("stream %v, %s: no breakpoint: %s", stream, what, wire)
 					}
 					for i, point := range points {
-						if wantHour && point != "1h" || !wantHour && point == "1h" {
+						if point != wantTTL {
 							t.Fatalf("stream %v, %s: adds %v, breakpoint %d of %d carries %q: %s", stream, what, adds, i, len(points), point, wire)
 						}
 					}
