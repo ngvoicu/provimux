@@ -2222,13 +2222,8 @@ func TestModelsWithClientVersionReturnsCodexCatalog(t *testing.T) {
 	if got, _ := gpt55["minimal_client_version"].(string); got != "0.124.0" {
 		t.Fatalf("gpt-5.5 minimal_client_version = %#v, want 0.124.0", gpt55["minimal_client_version"])
 	}
-	// Provimux: the window and the output limit are the entries' its routes name; none is named here, so neither is
-	// given (Codex then uses its own default), whatever the registry states.
-	if got, present := gpt55["max_tokens"]; present {
-		t.Fatalf("gpt-5.5 max_tokens = %v, want none", got)
-	}
-	if got, present := gpt55["context_window"]; !present || got != nil {
-		t.Fatalf("gpt-5.5 context_window = %v (present %v), want null", got, present)
+	if got, _ := gpt55["max_tokens"].(float64); got != 64000 {
+		t.Fatalf("gpt-5.5 max_tokens = %v, want 64000", gpt55["max_tokens"])
 	}
 	serviceTiers, ok := gpt55["service_tiers"].([]any)
 	if !ok || !hasCodexServiceTier(serviceTiers, "priority") {
@@ -2250,12 +2245,10 @@ func TestModelsWithClientVersionReturnsCodexCatalog(t *testing.T) {
 	if got, _ := custom["description"].(string); got != "Custom model from registry" {
 		t.Fatalf("custom description = %q, want Custom model from registry", got)
 	}
-	// Provimux: no entry is named for the model, so no window is told (the registry's 123456 is not the model's).
-	if got, present := custom["context_window"]; !present || got != nil {
-		t.Fatalf("custom context_window = %v (present %v), want null", got, present)
+	if got, _ := custom["context_window"].(float64); got != 123456 {
+		t.Fatalf("custom context_window = %v, want 123456", custom["context_window"])
 	}
-	// Provimux: no entry is named, so no level is told.
-	assertCodexSupportedReasoningLevels(t, custom, []string{})
+	assertCodexSupportedReasoningLevels(t, custom, []string{"none", "minimal", "low", "medium", "high", "xhigh"})
 	if custom["base_instructions"] == gpt55["base_instructions"] {
 		t.Fatal("expected custom model to use compact instructions instead of the full gpt-5.5 template")
 	}
@@ -2548,10 +2541,8 @@ func TestCodexClientModelsEndpoint_FiltersMaxAndUltraForOlderClientVersion(t *te
 			}
 		}
 	}
-	// Provimux: the levels told are those of the entries a model's routes name; none is named here, so none is told
-	// (the client-version filter of the told levels is TestProvimuxApplyPublishedFiltersLevelsByClientVersion).
-	if foundNewUltra {
-		t.Fatal("a level was told without an entry for newer client 0.149.1")
+	if !foundNewUltra {
+		t.Fatal("expected ultra reasoning effort for newer client 0.149.1")
 	}
 
 	// Unparseable / empty client versions (e.g. client_version=, client_version=pi) should also preserve max and ultra (unfiltered)
@@ -2585,8 +2576,8 @@ func TestCodexClientModelsEndpoint_FiltersMaxAndUltraForOlderClientVersion(t *te
 				}
 			}
 		}
-		if foundUltra {
-			t.Fatalf("path %q: a level was told without an entry", path)
+		if !foundUltra {
+			t.Fatalf("path %q expected ultra reasoning effort to be preserved for unparsed client_version", path)
 		}
 	}
 }
@@ -2781,12 +2772,11 @@ func TestFormatHomeClaudeModelIncludesAnthropicSchemaFields(t *testing.T) {
 	if got := withMetadata["display_name"]; got != "Claude 4.6 Sonnet" {
 		t.Fatalf("display_name = %v, want Claude 4.6 Sonnet", got)
 	}
-	// Provimux: Home holds no providers.dev entry, so Home's limits are not told: null.
-	if got, present := withMetadata["max_input_tokens"]; !present || got != nil {
-		t.Fatalf("max_input_tokens = %v (present %v), want null", got, present)
+	if got := withMetadata["max_input_tokens"]; got != 200000 {
+		t.Fatalf("max_input_tokens = %v, want 200000", got)
 	}
-	if got, present := withMetadata["max_tokens"]; !present || got != nil {
-		t.Fatalf("max_tokens = %v (present %v), want null", got, present)
+	if got := withMetadata["max_tokens"]; got != 64000 {
+		t.Fatalf("max_tokens = %v, want 64000", got)
 	}
 
 	withDefaults := formatHomeClaudeModel(homeModelEntry{id: "claude-no-limits"})
@@ -2801,12 +2791,11 @@ func TestFormatHomeClaudeModelIncludesAnthropicSchemaFields(t *testing.T) {
 	if got := customModel["display_name"]; got != "GPT-4o" {
 		t.Fatalf("display_name = %v, want GPT-4o", got)
 	}
-	// Provimux: a limit Home does not state is null, never a default.
-	if got, present := withDefaults["max_input_tokens"]; !present || got != nil {
-		t.Fatalf("max_input_tokens = %v (present %v), want null", got, present)
+	if got := withDefaults["max_input_tokens"]; got != registry.DefaultClaudeMaxInputTokens {
+		t.Fatalf("max_input_tokens fallback = %v, want %d", got, registry.DefaultClaudeMaxInputTokens)
 	}
-	if got, present := withDefaults["max_tokens"]; !present || got != nil {
-		t.Fatalf("max_tokens = %v (present %v), want null", got, present)
+	if got := withDefaults["max_tokens"]; got != registry.DefaultClaudeMaxOutputTokens {
+		t.Fatalf("max_tokens fallback = %v, want %d", got, registry.DefaultClaudeMaxOutputTokens)
 	}
 	if _, ok := withDefaults["created_at"]; ok {
 		t.Fatalf("created_at should be omitted when source created is missing, got %v", withDefaults)
@@ -2864,12 +2853,12 @@ func TestDecodeHomeModelsKeepsTokenMetadata(t *testing.T) {
 		t.Fatalf("gemini thinking metadata = %#v, want low/medium/high", geminiEntry.thinking)
 	}
 
-	// Provimux: the decoded metadata is kept, and not told: Home holds no providers.dev entry.
 	formatted := formatHomeCodexModel(geminiEntry)
-	for _, key := range []string{"context_length", "max_context_length", "max_completion_tokens", "thinking"} {
-		if got, present := formatted[key]; present {
-			t.Fatalf("formatted Gemini %s = %v, want none told", key, got)
-		}
+	if got := homeModelInt64Value(formatted, "context_length"); got != 1048576 {
+		t.Fatalf("formatted Gemini context_length = %d, want 1048576", got)
+	}
+	if got, ok := formatted["thinking"].(*registry.ThinkingSupport); !ok || !reflect.DeepEqual(got.Levels, []string{"low", "medium", "high"}) {
+		t.Fatalf("formatted Gemini thinking metadata = %#v, want low/medium/high", formatted["thinking"])
 	}
 }
 
@@ -2886,12 +2875,11 @@ func TestHomeGeminiModelsIncludeTokenLimits(t *testing.T) {
 	if got := withLimits["displayName"]; got != "Gemini 3.8 Flash" {
 		t.Fatalf("displayName = %v, want Gemini 3.8 Flash", got)
 	}
-	// Provimux: Home's limits are not told (Home holds no providers.dev entry); the format has no null.
-	if got, present := withLimits["inputTokenLimit"]; present {
-		t.Fatalf("inputTokenLimit = %v, want none told", got)
+	if got := withLimits["inputTokenLimit"]; got != 1048576 {
+		t.Fatalf("inputTokenLimit = %v, want 1048576", got)
 	}
-	if got, present := withLimits["outputTokenLimit"]; present {
-		t.Fatalf("outputTokenLimit = %v, want none told", got)
+	if got := withLimits["outputTokenLimit"]; got != 65536 {
+		t.Fatalf("outputTokenLimit = %v, want 65536", got)
 	}
 
 	withoutLimits := formatHomeGeminiModel(homeModelEntry{
@@ -2943,12 +2931,11 @@ func TestHomeGeminiModelsIncludeTokenLimits(t *testing.T) {
 	if len(listPayload.Models) != 1 {
 		t.Fatalf("models len = %d, want 1; body=%s", len(listPayload.Models), listRecorder.Body.String())
 	}
-	// Provimux: Home holds no providers.dev entry, so no token limit is told.
-	if got := homeModelInt64Value(listPayload.Models[0], "inputTokenLimit"); got != 0 {
-		t.Fatalf("list inputTokenLimit = %d, want none told; model=%v", got, listPayload.Models[0])
+	if got := homeModelInt64Value(listPayload.Models[0], "inputTokenLimit"); got != 1048576 {
+		t.Fatalf("list inputTokenLimit = %d, want 1048576; model=%v", got, listPayload.Models[0])
 	}
-	if got := homeModelInt64Value(listPayload.Models[0], "outputTokenLimit"); got != 0 {
-		t.Fatalf("list outputTokenLimit = %d, want none told; model=%v", got, listPayload.Models[0])
+	if got := homeModelInt64Value(listPayload.Models[0], "outputTokenLimit"); got != 65536 {
+		t.Fatalf("list outputTokenLimit = %d, want 65536; model=%v", got, listPayload.Models[0])
 	}
 
 	getRecorder := httptest.NewRecorder()
@@ -2960,11 +2947,11 @@ func TestHomeGeminiModelsIncludeTokenLimits(t *testing.T) {
 	if errUnmarshal := json.Unmarshal(getRecorder.Body.Bytes(), &getPayload); errUnmarshal != nil {
 		t.Fatalf("unmarshal /v1beta/models/gemini-3.8-flash response: %v", errUnmarshal)
 	}
-	if got := homeModelInt64Value(getPayload, "inputTokenLimit"); got != 0 {
-		t.Fatalf("get inputTokenLimit = %d, want none told; model=%v", got, getPayload)
+	if got := homeModelInt64Value(getPayload, "inputTokenLimit"); got != 1048576 {
+		t.Fatalf("get inputTokenLimit = %d, want 1048576; model=%v", got, getPayload)
 	}
-	if got := homeModelInt64Value(getPayload, "outputTokenLimit"); got != 0 {
-		t.Fatalf("get outputTokenLimit = %d, want none told; model=%v", got, getPayload)
+	if got := homeModelInt64Value(getPayload, "outputTokenLimit"); got != 65536 {
+		t.Fatalf("get outputTokenLimit = %d, want 65536; model=%v", got, getPayload)
 	}
 }
 
@@ -2981,10 +2968,9 @@ func TestHomeCodexModels_MaxContextLength(t *testing.T) {
 		t.Fatalf("unexpected decoded entry: %+v", entries)
 	}
 
-	// Provimux: decoded, and not told to the client (Home holds no providers.dev entry).
 	formatted := formatHomeCodexModel(entries[0])
-	if got, present := formatted["max_context_length"]; present {
-		t.Fatalf("formatHomeCodexModel max_context_length = %v, want none told", got)
+	if got := formatted["max_context_length"]; got != 524288 {
+		t.Fatalf("formatHomeCodexModel max_context_length = %v, want 524288", got)
 	}
 }
 
@@ -3006,8 +2992,8 @@ func TestHomeCodexModels_OAuthSettingsChannelIsolation(t *testing.T) {
 		providers: []string{"codex"},
 	}
 	mCodex := formatHomeCodexModelWithSettings(codexEntry, cfg)
-	if got := mCodex["max_context_length"]; got != nil { // Provimux: no window from Home or its settings is told
-		t.Errorf("mCodex max_context_length = %v, want none told", got)
+	if got := mCodex["max_context_length"]; got != 524288 {
+		t.Errorf("mCodex max_context_length = %v, want 524288", got)
 	}
 
 	// 2. Entry from claude only -> receives claude setting (200000), NOT codex setting
@@ -3016,8 +3002,8 @@ func TestHomeCodexModels_OAuthSettingsChannelIsolation(t *testing.T) {
 		providers: []string{"claude"},
 	}
 	mClaude := formatHomeCodexModelWithSettings(claudeEntry, cfg)
-	if got := mClaude["max_context_length"]; got != nil { // Provimux: no window from Home or its settings is told
-		t.Errorf("mClaude max_context_length = %v, want none told", got)
+	if got := mClaude["max_context_length"]; got != 200000 {
+		t.Errorf("mClaude max_context_length = %v, want 200000", got)
 	}
 
 	// 3. Entry from other provider -> does not receive either setting
@@ -3036,8 +3022,8 @@ func TestHomeCodexModels_OAuthSettingsChannelIsolation(t *testing.T) {
 		providers: []string{"claude", "codex"},
 	}
 	mMulti := formatHomeCodexModelWithSettings(multiEntry, cfg)
-	if got := mMulti["max_context_length"]; got != nil { // Provimux: no window from Home or its settings is told
-		t.Errorf("mMulti max_context_length = %v, want none told", got)
+	if got := mMulti["max_context_length"]; got != 524288 {
+		t.Errorf("mMulti max_context_length = %v, want 524288", got)
 	}
 }
 
