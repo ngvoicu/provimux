@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"io"
 	"net/http"
 	"sort"
@@ -65,7 +65,7 @@ func (s *Server) setupRoutes() {
 	s.codexLiveHandler = codexlive.NewHandler(s.handlers.AuthManager, s.cfg)
 	s.museCodeHandler = musecode.NewHandler(s.handlers.AuthManager, s.cfg)
 	s.museCodeHandler.SetModelListHooks(s.loadMuseCodeHomeModels, s.writeModelListResponse)
-	s.museCodeHandler.SetProvimuxValues(func(c *gin.Context) func(string) modellists.ModelValues { // Provimux: prices-and-cache.md 4.0
+	s.museCodeHandler.SetProvimuxValues(func(c *gin.Context) func(string) readings.ModelValues { // Provimux: prices-and-cache.md 4.0
 		if s.handlers == nil {
 			return nil
 		}
@@ -418,7 +418,7 @@ func (s *Server) codexAlphaSearch(c *gin.Context) {
 		c.JSON(clienterror.HTTPStatusFromErrorOr(errRoute, http.StatusServiceUnavailable), gin.H{"error": errRoute.Error()})
 		return
 	}
-	if s.provimuxRefused(c, routing.Model, selectionModel) { // Provimux: only-my-names
+	if s.provimuxRefused(c, routing.Model, selectionModel) { // Provimux: only-virtual-models
 		return
 	}
 	selectionOpts := coreexecutor.Options{Headers: selectionHeaders, OriginalRequest: body}
@@ -730,7 +730,7 @@ func grokModelsFromHomeEntries(entries []homeModelEntry) []grokbuild.ModelInfo {
 
 // grokModelsFromRegistryInfos lists the registry's models with the window and reasoning levels of the entries each
 // model's routes name (values), never the registry's: left out where unknown.
-func grokModelsFromRegistryInfos(infos []*registry.ModelInfo, values func(string) modellists.ModelValues) []grokbuild.ModelInfo {
+func grokModelsFromRegistryInfos(infos []*registry.ModelInfo, values func(string) readings.ModelValues) []grokbuild.ModelInfo {
 	models := make([]grokbuild.ModelInfo, 0, len(infos))
 	for _, info := range infos {
 		if info == nil {
@@ -763,7 +763,7 @@ func (s *Server) handleGrokModels(c *gin.Context) {
 		}
 		models = grokModelsFromHomeEntries(entries)
 	} else {
-		var values func(string) modellists.ModelValues
+		var values func(string) readings.ModelValues
 		if s.handlers != nil {
 			values = s.handlers.ProvimuxModelValues(c)
 		}

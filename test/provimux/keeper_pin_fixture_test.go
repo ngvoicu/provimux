@@ -21,7 +21,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/onlymynames"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/virtualmodels"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/origin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	native "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
@@ -491,11 +491,11 @@ func (f *keeperFixture) show(headers http.Header) ojson.Result {
 	return ojson.Parse(out.Body.String())
 }
 
-func TestKeeperPinGatewayRespectsOnlyMyNames(t *testing.T) {
+func TestKeeperPinGatewayRespectsOnlyVirtualModels(t *testing.T) {
 	f := newKeeperFixture(t, nil, "a")
-	previous, _, _ := registry.ProvimuxNamesView()
-	t.Cleanup(func() { registry.SetProvimuxNamesRule(previous) })
-	registry.SetProvimuxNamesRule(onlymynames.NewRule(false, false))
+	previous, _, _ := registry.ProvimuxVirtualModelsView()
+	t.Cleanup(func() { registry.SetProvimuxVirtualModelsRule(previous) })
+	registry.SetProvimuxVirtualModelsRule(virtualmodels.NewRule(false, false))
 
 	headers := keeperHeaders()
 	ordinary, quote := f.baseline(headers, "")
@@ -503,12 +503,12 @@ func TestKeeperPinGatewayRespectsOnlyMyNames(t *testing.T) {
 	keeperReceipt(t, f.guarded(headers, quote, ""), marker)
 
 	// Change the routing rule without invalidating the keeper's observed answer.
-	registry.SetProvimuxNamesRule(onlymynames.NewRule(true, false))
+	registry.SetProvimuxVirtualModelsRule(virtualmodels.NewRule(true, false))
 	f.refuse(headers, quote, "")
 
-	rule := onlymynames.NewRule(true, false)
+	rule := virtualmodels.NewRule(true, false)
 	rule.AddKeep([]string{keeperModel})
-	registry.SetProvimuxNamesRule(rule)
+	registry.SetProvimuxVirtualModelsRule(rule)
 	keeperReceipt(t, f.guarded(headers, quote, ""), marker)
 }
 

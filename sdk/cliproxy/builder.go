@@ -318,7 +318,7 @@ func (b *Builder) Build() (*Service, error) {
 	coreManager.SetRoundTripperProvider(newDefaultRoundTripperProvider())
 	coreManager.SetConfig(b.cfg)
 	coreManager.SetOAuthModelAlias(b.cfg.OAuthModelAlias)
-	provimuxSetNamesRule(b.cfg) // Provimux: only-my-names (the first config of a start is not committed)
+	provimuxSetVirtualModelsRule(b.cfg) // Provimux: only-virtual-models (the first config of a start is not committed)
 	provimuxSetAnsweredBy(b.cfg)
 	provimuxFollowSessionRoute(coreManager, b.cfg) // Provimux: session-route
 	if pluginHost != nil {

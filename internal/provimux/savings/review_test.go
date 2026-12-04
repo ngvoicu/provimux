@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
@@ -123,11 +122,11 @@ func TestReviewStoreOffPricesStay(t *testing.T) {
 	env := newTestEnv(t, nil)
 	cr := 0.1
 	id := "anthropic/claude-opus-5-5"
-	env.prices.set(map[string]modellists.PublishedPrice{id: pp(2, 10, &cr)}, testNow)
+	env.prices.set(map[string]publishedPrice{id: pp(2, 10, &cr)}, testNow)
 	env.record(claudeRecord("claude-opus-5-5", "client-key-off-0000001", 1000, 100000, 0, 200))
 	env.round()
 	before := env.query(t, "period=today")
-	env.prices.set(map[string]modellists.PublishedPrice{id: pp(4, 10, &cr)}, testNow.Add(time.Hour))
+	env.prices.set(map[string]publishedPrice{id: pp(4, 10, &cr)}, testNow.Add(time.Hour))
 	env.round()
 	after := env.query(t, "period=today")
 	for name, a := range map[string]*Response{"before": before, "after": after} {
@@ -149,7 +148,7 @@ func TestReviewFirstListAfterIdlePricesNothingEarlier(t *testing.T) {
 	cr := 0.1
 	env.record(claudeRecord("claude-opus-5-5", "client-key-idle-0000001", 1000, 100000, 0, 200))
 	env.round() // no summary held yet: unpriced
-	list := map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(2, 10, &cr)}
+	list := map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(2, 10, &cr)}
 	env.prices.set(list, testNow)
 	before := env.query(t, "period=today")
 	restarted := newTestEnv(t, store)
@@ -165,7 +164,7 @@ func TestReviewFirstListAfterIdlePricesNothingEarlier(t *testing.T) {
 func TestReviewRowLimitCountsDistinctCombinations(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
-	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(2, 10, nil)}, testNow)
+	env.prices.set(map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(2, 10, nil)}, testNow)
 	for i := 0; i < 1999; i++ {
 		env.record(claudeRecord("claude-opus-5-5", fmt.Sprintf("key-%04d", i), 10, 0, 0, 2))
 	}
@@ -193,7 +192,7 @@ func TestReviewRowLimitCountsDistinctCombinations(t *testing.T) {
 func TestReviewDatedModelIDs(t *testing.T) {
 	env := newTestEnv(t, nil)
 	// date-safe: a model id that holds a date; nothing compares it with a clock.
-	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/gpt-4o-2024-05-13": pp(5, 15, nil), "anthropic/claude-opus-4.5": pp(5, 25, nil)}, testNow)
+	env.prices.set(map[string]publishedPrice{"anthropic/gpt-4o-2024-05-13": pp(5, 15, nil), "anthropic/claude-opus-4.5": pp(5, 25, nil)}, testNow)
 	// date-safe: a model id that holds a date; nothing compares it with a clock.
 	env.record(claudeRecord("gpt-4o-2024-05-13", "", 100_000, 0, 0, 20_000))
 	// date-safe: a model id that holds a date; nothing compares it with a clock.

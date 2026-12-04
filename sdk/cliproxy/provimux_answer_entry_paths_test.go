@@ -474,7 +474,7 @@ func TestProvimuxAnswerEntryDevinRequestIDsOverTheCatalog(t *testing.T) {
 		for _, level := range levels {
 			uid := helps.ResolveDevinChatModelUID(model.ID, level, 0)
 			checked++
-			switch got := modellists.EntryModel("devin", uid); {
+			switch got := modellists.EntryModel(provimuxActiveReadings.heldCatalog(), "devin", uid); {
 			case got == "":
 				unresolved = append(unresolved, model.ID+"@"+level+"="+uid)
 			case !strings.EqualFold(got, id):

@@ -17,7 +17,45 @@ const (
 	assetTimeout  = 30 * time.Second
 	maxAssetBytes = 8 << 20 // Largest shard at the site pin is under 2 MiB.
 	maxClockSkew  = 24 * time.Hour
+
+	// Failure categories matching the closed set reported by management status endpoints.
+	FailureHTTP     = "http_status"
+	FailureResponse = "invalid_response"
+	FailureNetwork  = "network"
 )
+
+// FetchError classifies a failed catalog refresh without leaking response bodies.
+type FetchError struct {
+	Category string
+	Status   int
+	Err      error
+}
+
+func (e *FetchError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	if e.Category == FailureHTTP {
+		return fmt.Sprintf("HTTP %d", e.Status)
+	}
+	return e.Category
+}
+
+func (e *FetchError) Unwrap() error { return e.Err }
+
+func responseError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var fe *FetchError
+	if errors.As(err, &fe) {
+		return err
+	}
+	return &FetchError{Category: FailureResponse, Err: err}
+}
 
 var errSkew = errors.New("readings snapshot mismatch")
 
@@ -40,6 +78,10 @@ type Options struct {
 	Now func() time.Time
 	// Commit optionally fences publication and durable writes against a service generation.
 	Commit func(func()) bool
+	// UserAgent optionally sets the User-Agent header sent on catalog requests.
+	UserAgent string
+	// AssetTimeout optionally overrides the per-asset request deadline (defaults to 30s).
+	AssetTimeout time.Duration
 }
 
 type refresh struct {
@@ -50,13 +92,19 @@ type refresh struct {
 // Client owns a single in-memory snapshot and serializes refreshes. Use a
 // service-owned context to control the shared work.
 type Client struct {
-	http     *http.Client
-	now      func() time.Time
-	wanted   map[string]bool
-	path     string
-	cacheErr error
-	commit   func(func()) bool
-	held     atomic.Pointer[Catalog]
+	http         *http.Client
+	now          func() time.Time
+	wanted       map[string]bool
+	path         string
+	cacheErr     error
+	commit       func(func()) bool
+	userAgent    string
+	assetTimeout time.Duration
+	held         atomic.Pointer[Catalog]
+
+	stateMu   sync.Mutex
+	fromCache bool
+	fetchedAt time.Time
 
 	mu      sync.Mutex
 	running *refresh
@@ -72,7 +120,18 @@ func NewClient(options Options) (*Client, error) {
 		// and path even if a response includes a Location header.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	c := &Client{http: httpClient, now: options.Now, wanted: map[string]bool{}, commit: options.Commit}
+	timeout := options.AssetTimeout
+	if timeout <= 0 {
+		timeout = assetTimeout
+	}
+	c := &Client{
+		http:         httpClient,
+		now:          options.Now,
+		wanted:       map[string]bool{},
+		commit:       options.Commit,
+		userAgent:    strings.TrimSpace(options.UserAgent),
+		assetTimeout: timeout,
+	}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -94,6 +153,10 @@ func NewClient(options Options) (*Client, error) {
 		if err == nil {
 			c.file = file
 			c.held.Store(catalog)
+			c.fromCache = true
+			if t, errParse := time.Parse(time.RFC3339Nano, string(file.CheckedAt)); errParse == nil {
+				c.fetchedAt = t.UTC()
+			}
 		}
 	}
 	c.cacheErr = err
@@ -104,6 +167,17 @@ func NewClient(options Options) (*Client, error) {
 func (c *Client) CacheLoadError() error { return c.cacheErr }
 
 func (c *Client) Held() *Catalog { return c.held.Load() }
+
+// State reports whether the currently held catalog was loaded from the disk
+// cache without a live confirmation yet, and when it arrived.
+func (c *Client) State() (fromCache bool, fetchedAt time.Time) {
+	if c == nil {
+		return false, time.Time{}
+	}
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return c.fromCache, c.fetchedAt
+}
 
 // Refresh conditionally loads the full provider set. It retries the whole
 // round once without validators if meta and a provider disagree.
@@ -122,17 +196,27 @@ func (c *Client) Refresh(ctx context.Context) error {
 	c.running = current
 	c.mu.Unlock()
 
-	file, catalog, err := c.round(ctx, c.file)
+	file, catalog, allReused, err := c.round(ctx, c.file)
 	if errors.Is(err, errSkew) {
-		file, catalog, err = c.round(ctx, cacheFile{})
+		file, catalog, allReused, err = c.round(ctx, cacheFile{})
 	}
 	if err == nil {
 		err = ctx.Err()
 	}
 	if err == nil {
+		checkedAt, errParse := time.Parse(time.RFC3339Nano, string(file.CheckedAt))
+		if errParse != nil {
+			checkedAt = c.now().UTC()
+		}
 		publish := func() {
 			c.file = file
 			c.held.Store(catalog)
+			c.stateMu.Lock()
+			c.fromCache = false
+			if !allReused || c.fetchedAt.IsZero() {
+				c.fetchedAt = checkedAt.UTC()
+			}
+			c.stateMu.Unlock()
 			if c.path != "" {
 				if writeErr := file.write(c.path); writeErr != nil {
 					err = fmt.Errorf("persist readings: %w", writeErr)
@@ -155,27 +239,27 @@ func (c *Client) Refresh(ctx context.Context) error {
 	return err
 }
 
-func (c *Client) round(ctx context.Context, prior cacheFile) (cacheFile, *Catalog, error) {
+func (c *Client) round(ctx context.Context, prior cacheFile) (cacheFile, *Catalog, bool, error) {
 	now := c.now().UTC()
 	file := cacheFile{
 		Format: 1, CheckedAt: Instant(now.Format(time.RFC3339Nano)), Providers: map[string]asset{},
 	}
 	metaAsset, reused, err := c.fetch(ctx, "/meta", prior.Meta)
 	if err != nil {
-		return cacheFile{}, nil, err
+		return cacheFile{}, nil, false, err
 	}
 	file.Meta = metaAsset
 	meta, err := decodeMeta(metaAsset.Body, now)
 	if err != nil {
-		return cacheFile{}, nil, err
+		return cacheFile{}, nil, false, responseError(err)
 	}
 	if held := c.Held(); held != nil {
 		switch strings.Compare(meta.GeneratedAt.key(), held.snapshot.GeneratedAt.key()) {
 		case -1:
-			return cacheFile{}, nil, fmt.Errorf("older readings snapshot")
+			return cacheFile{}, nil, false, responseError(fmt.Errorf("older readings snapshot"))
 		case 0:
 			if meta.DatasetVersion != held.snapshot.DatasetVersion {
-				return cacheFile{}, nil, fmt.Errorf("conflicting readings datasets at the same instant")
+				return cacheFile{}, nil, false, responseError(fmt.Errorf("conflicting readings datasets at the same instant"))
 			}
 		}
 	}
@@ -186,18 +270,18 @@ func (c *Client) round(ctx context.Context, prior cacheFile) (cacheFile, *Catalo
 	for _, id := range providers {
 		providerAsset, reused, err := c.fetch(ctx, "/readings/"+id, prior.Providers[id])
 		if err != nil {
-			return cacheFile{}, nil, err
+			return cacheFile{}, nil, false, err
 		}
 		file.Providers[id] = providerAsset
 		allReused = allReused && reused
 		if err := addAsset(candidate, id, providerAsset.Body); err != nil {
-			return cacheFile{}, nil, err
+			return cacheFile{}, nil, false, responseError(err)
 		}
 	}
 	if allReused {
-		return file, c.Held(), nil
+		return file, c.Held(), true, nil
 	}
-	return file, candidate, nil
+	return file, candidate, false, nil
 }
 
 func decodeMeta(body []byte, now time.Time) (Meta, error) {
@@ -276,25 +360,28 @@ func (c *Client) fetch(ctx context.Context, path string, prior asset) (asset, bo
 	}
 	fetched, unchanged, err = c.request(ctx, path, "")
 	if err == nil && unchanged {
-		err = fmt.Errorf("%s: HTTP 304 without a validated body", path)
+		err = responseError(fmt.Errorf("%s: HTTP 304 without a validated body", path))
 	}
 	return fetched, false, err
 }
 
 func (c *Client) request(ctx context.Context, path, etag string) (asset, bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, assetTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.assetTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, siteURL+path, nil)
 	if err != nil {
-		return asset{}, false, err
+		return asset{}, false, &FetchError{Category: FailureNetwork, Err: err}
 	}
 	req.Header.Set("Accept", "application/json")
+	if c.userAgent != "" {
+		req.Header.Set("User-Agent", c.userAgent)
+	}
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return asset{}, false, fmt.Errorf("%s: %w", path, err)
+		return asset{}, false, &FetchError{Category: FailureNetwork, Err: fmt.Errorf("%s: %w", path, err)}
 	}
 	defer res.Body.Close()
 	switch res.StatusCode {
@@ -303,7 +390,11 @@ func (c *Client) request(ctx context.Context, path, etag string) (asset, bool, e
 	case http.StatusOK:
 		body, err := readBounded(res.Body, maxAssetBytes)
 		if err != nil {
-			return asset{}, false, fmt.Errorf("%s: %w", path, err)
+			category := FailureNetwork
+			if errors.Is(err, errOversized) {
+				category = FailureResponse
+			}
+			return asset{}, false, &FetchError{Category: category, Err: fmt.Errorf("%s: %w", path, err)}
 		}
 		tag := res.Header.Get("ETag")
 		var value *string
@@ -312,7 +403,7 @@ func (c *Client) request(ctx context.Context, path, etag string) (asset, bool, e
 		}
 		return asset{ETag: value, Body: body}, false, nil
 	default:
-		return asset{}, false, fmt.Errorf("%s: HTTP %d", path, res.StatusCode)
+		return asset{}, false, &FetchError{Category: FailureHTTP, Status: res.StatusCode, Err: fmt.Errorf("%s: HTTP %d", path, res.StatusCode)}
 	}
 }
 

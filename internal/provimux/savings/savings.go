@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	log "github.com/sirupsen/logrus"
 )
@@ -54,10 +53,10 @@ type options struct {
 	now         func() time.Time
 	location    *time.Location
 	store       func() (localStore, error) // currentLocalStore
-	// priceOf is modellists.PriceOf: an entry's price in effect at an instant, from the summaries Provimux holds.
-	priceOf func(ref string, at time.Time) (modellists.PublishedPrice, bool)
-	// priceChanges is modellists.PriceChanges: the instants an entry's price in effect changes at, and whether its
-	// schedule is held, for the period an answer is priced in. nil: no entry's price states a change, and the schedule
+	// priceOf returns an entry's price in effect at an instant (used by legacy v1 storage tests).
+	priceOf func(ref string, at time.Time) (publishedPrice, bool)
+	// priceChanges returns the instants an entry's price in effect changes at, and whether its
+	// schedule is held, for legacy v1 storage tests. nil: no entry's price states a change, and the schedule
 	// is taken as held while a dataset is.
 	priceChanges func(ref string) ([]time.Time, bool)
 	// dataset is the providers.dev dataset the summaries are of, for the answer; "" when none is held.
@@ -134,7 +133,7 @@ func newRecorder(opts options) *recorder {
 		opts.store = func() (localStore, error) { return nil, nil }
 	}
 	if opts.priceOf == nil {
-		opts.priceOf = func(string, time.Time) (modellists.PublishedPrice, bool) { return modellists.PublishedPrice{}, false }
+		opts.priceOf = func(string, time.Time) (publishedPrice, bool) { return publishedPrice{}, false }
 	}
 	if opts.dataset == nil {
 		opts.dataset = func() (string, time.Time) { return "", time.Time{} }
