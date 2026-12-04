@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/origin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	log "github.com/sirupsen/logrus"
 	logtest "github.com/sirupsen/logrus/hooks/test"
 
@@ -43,7 +44,7 @@ func provimuxForeignHooks(t *testing.T) {
 	}, func(exec ProviderExecutor) bool {
 		_, ok := exec.(*provimuxOwnTestExecutor)
 		return ok
-	}, func(*Auth) bool { return true }, func(*Auth, cliproxyexecutor.ProvimuxSentRequest) string { return "" })
+	}, func(*Auth) bool { return true }, func(*readings.Catalog, *Auth, cliproxyexecutor.ProvimuxSentRequest) string { return "" })
 	t.Cleanup(origin.ShippedGatewayForTests(true))
 }
 

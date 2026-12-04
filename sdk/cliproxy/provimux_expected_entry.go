@@ -66,7 +66,7 @@ func provimuxExpectedEntry(m *coreauth.Manager, auth *coreauth.Auth, model strin
 	if provider == "" || provider == "xai" && !provimuxPaidXAI(auth) {
 		return ""
 	}
-	return modellists.EntryRef(provider, modellists.EntryModel(provider, upstream))
+	return modellists.EntryRef(provider, m.ProvimuxCatalog().ResolveEntryModel(provider, upstream))
 }
 
 // provimuxExpectedHost is the host the executor of kind sends auth's requests to, where it is fixed: the account's

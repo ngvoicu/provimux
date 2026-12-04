@@ -75,6 +75,7 @@ func (s *Server) setupRoutes() {
 	// OpenAI compatible API routes
 	v1 := s.engine.Group("/v1")
 	v1.Use(AuthMiddleware(s.accessManager))
+	v1.Use(handlers.ProvimuxRejectUnsupportedProtocolMiddleware())
 	{
 		v1.GET("/models", s.unifiedModelsHandler(openaiHandlers, claudeCodeHandlers))
 		v1.GET("/models/*model", func(c *gin.Context) {
@@ -137,6 +138,7 @@ func (s *Server) setupRoutes() {
 	// Codex CLI direct route aliases (chatgpt_base_url compatible)
 	codexDirect := s.engine.Group("/backend-api/codex")
 	codexDirect.Use(AuthMiddleware(s.accessManager))
+	codexDirect.Use(handlers.ProvimuxRejectUnsupportedProtocolMiddleware())
 	{
 		codexDirect.GET("/responses", openaiResponsesHandlers.ResponsesWebsocket)
 		codexDirect.POST("/responses", openaiResponsesHandlers.Responses)
@@ -157,6 +159,7 @@ func (s *Server) setupRoutes() {
 	// Gemini compatible API routes
 	v1beta := s.engine.Group("/v1beta")
 	v1beta.Use(AuthMiddleware(s.accessManager))
+	v1beta.Use(handlers.ProvimuxRejectUnsupportedProtocolMiddleware())
 	{
 		v1beta.GET("/models", s.geminiModelsHandler(geminiHandlers))
 		v1beta.POST("/interactions", geminiHandlers.Interactions)
@@ -690,6 +693,24 @@ func isAnthropicModelsRequest(c *gin.Context) bool {
 // route to the Claude handler, otherwise they route to the OpenAI handler.
 func (s *Server) unifiedModelsHandler(openaiHandler *openai.OpenAIAPIHandler, claudeHandler *claude.ClaudeCodeAPIHandler) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if handlers.ProvimuxProtocolUnsupported(c) {
+			handlers.WriteProvimuxProtocolNotAcceptable(c)
+			return
+		}
+		if handlers.ProvimuxProtocolNegotiated(c) {
+			cfg := s.getConfig()
+			if (cfg != nil && cfg.Home.Enabled) || openaiHandler == nil || openaiHandler.AuthManager == nil || openaiHandler.AuthManager.HomeEnabled() {
+				handlers.WriteProvimuxProtocolNotAcceptable(c)
+				return
+			}
+			if _, isDetail := c.Get(handlers.ModelDetailIDContextKey); isDetail {
+				handlers.WriteProvimuxProtocolNotAcceptable(c)
+				return
+			}
+			openaiHandler.ProvimuxModelsV3(c)
+			return
+		}
+
 		if grokbuild.IsGrokShellUserAgent(c.GetHeader("User-Agent")) {
 			s.handleGrokModels(c)
 			return

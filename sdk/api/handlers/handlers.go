@@ -758,6 +758,10 @@ func (h *BaseAPIHandler) GetContextWithCancel(handler interfaces.APIHandler, c *
 			parentCtx = logging.WithRequestID(parentCtx, requestID)
 		}
 	}
+	parentCtx = coreexecutor.WithProvimuxRequest(parentCtx)
+	if ProvimuxProtocolNegotiated(c) {
+		logging.SetGinProvimuxNegotiated(c, coreexecutor.ProvimuxRequestID(parentCtx))
+	}
 	newCtx, cancel := context.WithCancel(parentCtx)
 
 	endpoint := ""
