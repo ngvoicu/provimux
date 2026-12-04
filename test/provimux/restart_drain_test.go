@@ -547,33 +547,37 @@ func (g *drainGateway) openTurn(t *testing.T) *wsTurn {
 		t.Fatal(err)
 	}
 	w := &wsTurn{conn: conn, done: make(chan struct{})}
-	first := make(chan struct{})
-	var once sync.Once
-	go func() {
+	first := make(chan error, 1)
+	go func(first chan error) {
 		defer close(w.done)
-		defer once.Do(func() { close(first) })
+		defer func() {
+			if first != nil {
+				first <- w.closeErr
+			}
+		}()
 		for {
 			_, msg, errRead := conn.ReadMessage()
 			if errRead != nil {
 				w.closeErr, w.endAt = errRead, time.Now()
 				return
 			}
-			if strings.Contains(string(msg), "first half") {
-				once.Do(func() { close(first) })
+			if first != nil && strings.Contains(string(msg), "first half") {
+				first <- nil
+				first = nil
 			}
 			if strings.Contains(string(msg), `"response.completed"`) {
 				w.completed, w.endAt = true, time.Now()
 				return
 			}
 		}
-	}()
+	}(first)
 	select {
-	case <-first:
+	case errFirst := <-first:
+		if errFirst != nil {
+			t.Fatalf("socket closed before the answer: %v", errFirst)
+		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("no answer text on the socket")
-	}
-	if w.closeErr != nil {
-		t.Fatalf("socket closed before the answer: %v", w.closeErr)
 	}
 	return w
 }
