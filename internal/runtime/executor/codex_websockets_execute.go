@@ -71,7 +71,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 
 	unmodifiedReq, unmodifiedOpts, requestCtx := req, opts, ctx
 	var handshake *http.Response
-	var rebuiltRetry bool
+	var rebuiltRetry, skipRestore bool
 prepare:
 	req, opts, ctx = unmodifiedReq, unmodifiedOpts, requestCtx
 	from := opts.SourceFormat
@@ -83,7 +83,12 @@ prepare:
 		originalPayloadSource = opts.OriginalRequest
 	}
 	originalPayload := originalPayloadSource
-	effort := e.prepareWebsocketEffort(ctx, sess, auth, baseURL, useSIWC, &req, &opts)
+	var effort helps.CodexEffortTurn
+	if skipRestore {
+		effort = (*helps.CodexEffortHistory)(nil).Prepare(nil, &req, &opts, helps.CodexEffortUpdate{})
+	} else {
+		effort = e.prepareWebsocketEffort(ctx, sess, auth, baseURL, useSIWC, &req, &opts, helps.CodexEffortUpdate{})
+	}
 	if len(opts.OriginalRequest) > 0 {
 		originalPayload = opts.OriginalRequest
 	} else {
@@ -122,6 +127,11 @@ prepare:
 
 	persistent, inputItems, err := helps.ApplyCodexRequestThinkingDocWithItems(doc, inputItems, req, opts, to, codexTargetsChatGPTBackend(ctx, auth, baseURL, opts.Headers), updatesChanged)
 	if err != nil {
+		if effort.Restored() {
+			// Rebuild from both original bodies before applying payload rules.
+			skipRestore = true
+			goto prepare
+		}
 		return resp, err
 	}
 
@@ -455,6 +465,7 @@ prepare:
 		}
 		observeCodexTokenEvent(reporter, payload)
 		helps.AppendCodexAPIWebsocketResponse(ctx, e.cfg, payload)
+		sess.effortHistory.Observe(conn, effort, payload)
 		helps.EmitWebSocketResponseEvent(ctx, opts, auth, e.Identifier(), req.Model, payload)
 		payload = helps.RestoreCodexMultiAgentV2Response(payload, restoreMultiAgentV2)
 
@@ -479,7 +490,6 @@ prepare:
 			return resp, streamErr
 		}
 
-		sess.effortHistory.Observe(conn, effort, payload)
 		sessionReceipt.Observe(payload)
 		payload = normalizeCodexWebsocketCompletion(payload)
 		eventType := ojson.GetBytesNoCopy(payload, "type").String()
