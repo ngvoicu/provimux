@@ -245,6 +245,17 @@ func provimuxSigner(header http.Header) string {
 	return ""
 }
 
+// ProvimuxPreparedModel uses the same model reader as the answering attempt's
+// sent statement, while the prepared request can still be inspected locally.
+func ProvimuxPreparedModel(req *http.Request) (string, bool) {
+	observed := provimuxObserveRequest(req)
+	if observed.unread || observed.untrusted || observed.empty {
+		return "", false
+	}
+	model, unread := provimuxModelOf(req, observed.mediaType)
+	return model, model != "" && !unread
+}
+
 // provimuxModelOf reads the model of req, sent with mediaType: the <id> of a URL path .../models/<id>:<method>; from
 // its body as GetBody gives it again (zstd decoded where Content-Encoding says so): the top-level "model" of a JSON
 // body (or of a form), field 21 of a Connect message to Devin's chat method. unread is true where the body cannot be

@@ -169,6 +169,11 @@ func (w *unconsumedBodyHTTPResponseWriter) Flush() {
 	}
 }
 
+// FlushError preserves transport errors for delivery-aware stream handlers.
+func (w *unconsumedBodyHTTPResponseWriter) FlushError() error {
+	return httpwire.FlushResponse(w.ResponseWriter)
+}
+
 func (w *unconsumedBodyHTTPResponseWriter) CloseNotify() <-chan bool {
 	if notifier, ok := w.ResponseWriter.(http.CloseNotifier); ok {
 		return notifier.CloseNotify()

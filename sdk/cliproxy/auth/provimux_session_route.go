@@ -15,6 +15,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -362,7 +363,10 @@ func (b *ProvimuxSessionBook) ReleasedByClient() int64 {
 // binding's life: the book learns it from the binding it finds next, which is of another incarnation
 // (provimux_session_born.go), so it never predicts what upstream's OnResult does. Where session affinity does not run,
 // the book stops observing and forgets what it held.
-func (b *ProvimuxSessionBook) OnResult(_ context.Context, res Result) {
+func (b *ProvimuxSessionBook) OnResult(ctx context.Context, res Result) {
+	if keeperpin.Guarded(ctx) {
+		return
+	}
 	if b == nil {
 		return
 	}

@@ -249,6 +249,7 @@ func publishProvimuxAnswer(attemptCtx context.Context, meta map[string]any, auth
 			statement.Provimux.Name = hooks.name(auth.ID, called)
 		}
 	}
+	statement.Provimux.KeeperWinner = keeperWinner(attemptCtx, auth, statement)
 	callback(statement)
 }
 
