@@ -223,7 +223,8 @@ type effortGatewayOptions struct {
 	endings map[int]string
 	steerOn map[int]bool
 	// secondThinkingOff gives the second model a record with thinking off.
-	secondThinkingOff bool
+	secondThinkingOff    bool
+	secondThinkingLevels []string
 	// otherAccount serves the second model from a second login on the same route, with its own upstream, whose
 	// answers have the same ids as the first's where sameIDs is set.
 	otherAccount, sameIDs bool
@@ -295,6 +296,9 @@ func newEffortGateway(t *testing.T, opts effortGatewayOptions) *effortGateway {
 	second.ID = g.secondModel
 	if opts.secondThinkingOff {
 		second.Thinking, second.SupportConfigurationUpdate = nil, false
+	}
+	if len(opts.secondThinkingLevels) > 0 {
+		second.Thinking = &registry.ThinkingSupport{Levels: opts.secondThinkingLevels}
 	}
 	if opts.mixedModels {
 		second.SupportConfigurationUpdate = !opts.updates
