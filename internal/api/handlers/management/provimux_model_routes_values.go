@@ -1,6 +1,6 @@
 package management
 
-import "github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+import "github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 
 // Provimux: what model-routes tells of a route's and a model's window, output limit and levels (prices-and-cache.md
 // 4.0): the values of the entries named, read as providers.dev publishes them, else null. The registry's values shape
@@ -24,11 +24,11 @@ func provimuxRouteRefs(route provimuxRoute) []string {
 }
 
 // provimuxRouteValues are a route's limits and levels from its entries; null where none is named or none states one.
-func provimuxRouteValues(refs []string) (provimuxLimits, *provimuxReasoning) {
+func provimuxRouteValues(catalog *readings.Catalog, refs []string) (provimuxLimits, *provimuxReasoning) {
 	if len(refs) == 0 {
 		return provimuxLimits{}, nil
 	}
-	values := modellists.ValuesOf(refs)
+	values := catalog.ValuesOf(refs)
 	limits := provimuxLimits{Context: values.Window, Output: values.MaxOutput}
 	if !values.LevelsKnown {
 		return limits, nil
@@ -37,7 +37,7 @@ func provimuxRouteValues(refs []string) (provimuxLimits, *provimuxReasoning) {
 }
 
 // provimuxModelLimits is a model's limits over its routes by R8: unknown where one route names no entry.
-func provimuxModelLimits(routes []provimuxRoute) provimuxLimits {
+func provimuxModelLimits(catalog *readings.Catalog, routes []provimuxRoute) provimuxLimits {
 	var refs []string
 	for _, route := range routes {
 		named := provimuxRouteRefs(route)
@@ -49,6 +49,6 @@ func provimuxModelLimits(routes []provimuxRoute) provimuxLimits {
 	if len(refs) == 0 {
 		return provimuxLimits{}
 	}
-	values := modellists.ValuesOf(refs)
+	values := catalog.ValuesOf(refs)
 	return provimuxLimits{Context: values.Window, Output: values.MaxOutput}
 }

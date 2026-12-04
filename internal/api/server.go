@@ -200,6 +200,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	}
 
 	// Add middleware
+	engine.Use(handlers.ProvimuxConsumeProtocolMiddleware())
 	engine.Use(logging.GinLogrusLogger())
 	engine.Use(logging.CPATraceIDMiddleware())
 	engine.Use(s.maxRequestBodyBytesMiddleware())
@@ -299,7 +300,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	// Create HTTP server
 	s.server = &http.Server{
 		Addr:              provimuxListenAddress(cfg.Host, cfg.Port), // Provimux: IPv6 hosts (upstream "%s:%d")
-		Handler:           wrapUnconsumedRequestBodyHandler(provimuxKeeperIngress(engine)),
+		Handler:           wrapUnconsumedRequestBodyHandler(provimuxProtocolIngress(provimuxKeeperIngress(engine))),
 		ReadHeaderTimeout: muxSniffDeadline,
 	}
 

@@ -99,7 +99,7 @@ func TestProvimuxReregistrationAtPublication(t *testing.T) {
 					if got.get(logging.ProvimuxEntryHeader) != tc.entry {
 						t.Errorf("the gateway's own registration cost the answer its entry")
 					}
-					if c, mg := provimuxItemsOf(client), provimuxItemsOf(management); len(c) != 1 || !strings.HasPrefix(c[0], tc.entry+"@") ||
+					if c, mg := provimuxItemsOf(client), provimuxItemsOf(management); len(c) != 1 || c[0] != tc.entry ||
 						len(mg) != 1 || !strings.HasPrefix(mg[0], tc.entry+"@") {
 						t.Errorf("the lists did not record the entry")
 					}
@@ -307,13 +307,19 @@ func provimuxForeignAtMoment(t *testing.T, foreign, moment string, stream bool) 
 			}
 		}
 	}
-	recorded := "null@"
 	if want != "" {
-		recorded = want + "@"
-	}
-	for _, list := range []*listedAnswered{client, management} {
-		if items := provimuxItemsOf(list); len(items) == 0 || !strings.HasPrefix(items[0], recorded) {
-			t.Errorf("the lists recorded %v, want %s", items, recorded)
+		if items := provimuxItemsOf(client); len(items) == 0 || items[0] != want {
+			t.Errorf("the client list recorded %v, want %s", items, want)
+		}
+		if items := provimuxItemsOf(management); len(items) == 0 || !strings.HasPrefix(items[0], want+"@") {
+			t.Errorf("the management list recorded %v, want %s@", items, want)
+		}
+	} else {
+		if items := provimuxItemsOf(client); len(items) != 0 {
+			t.Errorf("the client list recorded %v, want []", items)
+		}
+		if items := provimuxItemsOf(management); len(items) == 0 || !strings.HasPrefix(items[0], "null@") {
+			t.Errorf("the management list recorded %v, want null@", items)
 		}
 	}
 }

@@ -15,10 +15,12 @@ import (
 )
 
 type modelsAccountsResponse struct {
-	Data []map[string]json.RawMessage `json:"data"`
+	Object          string                       `json:"object"`
+	GatewayProtocol *int                         `json:"gateway_protocol"`
+	Data            []map[string]json.RawMessage `json:"data"`
 }
 
-func TestOpenAIModelsListsAccountKindsOnRequest(t *testing.T) {
+func TestOpenAIModelsProtocol3AndLegacyIncludeIgnored(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	manager := coreauth.NewManager(nil, nil, nil)
 	model := "accounts-test-model"
@@ -28,7 +30,6 @@ func TestOpenAIModelsListsAccountKindsOnRequest(t *testing.T) {
 		{ID: "accounts-test-key", Provider: "claude", Attributes: map[string]string{coreauth.AttributeAPIKey: "secret-key", "priority": "-25"}},
 		{ID: "accounts-test-login", Provider: "claude", Label: "someone@example.com", Attributes: map[string]string{coreauth.AttributeAuthKind: "oauth", "priority": "-15"}},
 		{ID: "accounts-test-off", Provider: "claude", Disabled: true, Attributes: map[string]string{coreauth.AttributeAuthKind: "oauth", "priority": "-10"}},
-		// An OpenAI-compatible entry: its name is the operator's choice, so the upstream host tells what it is.
 		{ID: "accounts-test-compat", Provider: "openai-compatible-mine", Attributes: map[string]string{
 			coreauth.AttributeAPIKey: "secret-compat-key",
 			"base_url":               "https://user:secret-pass@OpenRouter.ai:443/api/v1?token=secret-token",
@@ -51,7 +52,7 @@ func TestOpenAIModelsListsAccountKindsOnRequest(t *testing.T) {
 	}
 	handler := NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(nil, manager))
 
-	get := func(target string) (map[string]map[string]json.RawMessage, string) {
+	getStock := func(target string) (map[string]map[string]json.RawMessage, modelsAccountsResponse, string) {
 		recorder := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(recorder)
 		ctx.Request = httptest.NewRequest(http.MethodGet, target, nil)
@@ -69,23 +70,57 @@ func TestOpenAIModelsListsAccountKindsOnRequest(t *testing.T) {
 			_ = json.Unmarshal(entry["id"], &id)
 			byID[id] = entry
 		}
-		return byID, recorder.Body.String()
+		return byID, body, recorder.Body.String()
 	}
 
-	plain, _ := get("/v1/models")
-	if _, exists := plain[model]["accounts"]; exists {
-		t.Fatal("accounts listed without include=accounts")
+	// Unnegotiated requests (including legacy ?include=accounts and ?include=entries)
+	// emit stock OpenAI shape with zero Provimux extension fields.
+	for _, path := range []string{"/v1/models", "/v1/models?include=accounts", "/v1/models?include=entries"} {
+		byID, body, raw := getStock(path)
+		if body.GatewayProtocol != nil {
+			t.Fatalf("GET %s carried gateway_protocol: %s", path, raw)
+		}
+		if strings.Contains(raw, `"contract"`) {
+			t.Fatalf("GET %s carried legacy contract field: %s", path, raw)
+		}
+		if _, exists := byID[model]["accounts"]; exists {
+			t.Fatalf("GET %s leaked accounts extension field: %s", path, raw)
+		}
 	}
 
-	withAccounts, raw := get("/v1/models?include=accounts")
+	// Negotiated protocol-3 view carries Cache-Control: private, no-store,
+	// gateway_protocol: 3, and sanitized accounts[] rows with host/forecast fields.
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	handler.ProvimuxModelsV3(ctx)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("ProvimuxModelsV3 = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("Cache-Control = %q, want private, no-store", got)
+	}
+	raw := recorder.Body.String()
+	var body modelsAccountsResponse
+	if errDecode := json.Unmarshal(recorder.Body.Bytes(), &body); errDecode != nil {
+		t.Fatalf("decode v3: %v", errDecode)
+	}
+	if body.Object != "list" || body.GatewayProtocol == nil || *body.GatewayProtocol != 3 {
+		t.Fatalf("v3 header = %+v (%s)", body, raw)
+	}
+	byID := map[string]map[string]json.RawMessage{}
+	for _, entry := range body.Data {
+		var id string
+		_ = json.Unmarshal(entry["id"], &id)
+		byID[id] = entry
+	}
 	var accounts []map[string]any
-	if errDecode := json.Unmarshal(withAccounts[model]["accounts"], &accounts); errDecode != nil {
+	if errDecode := json.Unmarshal(byID[model]["accounts"], &accounts); errDecode != nil {
 		t.Fatalf("decode accounts of %s: %v (%s)", model, errDecode, raw)
 	}
-	// Highest priority first, the order CPA tries them in; a disabled credential is not listed.
 	want := []map[string]any{
-		{"provider": "claude", "kind": "oauth", "priority": float64(-15)},
-		{"provider": "claude", "kind": "apikey", "priority": float64(-25)},
+		{"provider": "claude", "kind": "oauth", "priority": float64(-15), "host": nil, "forecast": nil},
+		{"provider": "claude", "kind": "apikey", "priority": float64(-25), "host": nil, "forecast": nil},
 	}
 	if len(accounts) != len(want) {
 		t.Fatalf("accounts of %s = %v, want %v", model, accounts, want)
@@ -101,13 +136,12 @@ func TestOpenAIModelsListsAccountKindsOnRequest(t *testing.T) {
 		}
 	}
 	var keyOnly []map[string]any
-	_ = json.Unmarshal(withAccounts[only]["accounts"], &keyOnly)
+	_ = json.Unmarshal(byID[only]["accounts"], &keyOnly)
 	if len(keyOnly) != 1 || keyOnly[0]["kind"] != "apikey" {
 		t.Fatalf("accounts of %s = %v, want one api key", only, keyOnly)
 	}
-	// Only the host of an API key's base URL: no credentials, port, path or query.
 	var compatAccounts []map[string]any
-	_ = json.Unmarshal(withAccounts[compat]["accounts"], &compatAccounts)
+	_ = json.Unmarshal(byID[compat]["accounts"], &compatAccounts)
 	if len(compatAccounts) != 1 || compatAccounts[0]["host"] != "openrouter.ai" || compatAccounts[0]["kind"] != "apikey" {
 		t.Fatalf("accounts of %s = %v, want one api key on host openrouter.ai", compat, compatAccounts)
 	}

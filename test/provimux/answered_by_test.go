@@ -23,13 +23,19 @@ type answeredListRow struct {
 	Host      *string `json:"host"`
 	Priority  int     `json:"priority"`
 	Account   *string `json:"account"`
+	Forecast  *struct {
+		Account string `json:"account"`
+	} `json:"forecast"`
 }
 
 func (r answeredListRow) account() string {
-	if r.Account == nil {
-		return ""
+	if r.Account != nil {
+		return *r.Account
 	}
-	return *r.Account
+	if r.Forecast != nil {
+		return r.Forecast.Account
+	}
+	return ""
 }
 
 func decodeAnsweredModels(t *testing.T, body []byte) map[string][]answeredListRow {
@@ -89,7 +95,7 @@ func TestProvimuxAnsweredByLists(t *testing.T) {
 		byIndex[auth.EnsureIndex()] = auth
 	}
 
-	accounts := decodeAnsweredModels(t, answeredByModelsRaw(t, manager, "?include=entries"))
+	accounts := decodeAnsweredModels(t, answeredByModelsV3Raw(t, manager))
 	routes := decodeAnsweredRoutes(t, answeredByRoutes(t, manager))
 	for _, model := range []string{answeredSharedModel, answeredKeyModel} {
 		if len(routes[model]) == 0 || len(routes[model]) != len(accounts[model]) {
@@ -129,11 +135,13 @@ func TestProvimuxAnsweredByLists(t *testing.T) {
 		t.Fatalf("the login held twice is on %d rows of the shared model, want 2", count)
 	}
 
-	if body := answeredByModels(t, manager, ""); strings.Contains(string(body), `"account"`) {
-		t.Fatalf("/v1/models without include carries an account: %s", body)
+	for _, query := range []string{"", "?include=accounts", "?include=entries"} {
+		if body := answeredByModels(t, manager, query); strings.Contains(string(body), `"account"`) || strings.Contains(string(body), `"accounts"`) {
+			t.Fatalf("/v1/models%s carries account metadata: %s", query, body)
+		}
 	}
 	answeredBySwitch(t, false)
-	for name, body := range map[string][]byte{"include=entries": answeredByModels(t, manager, "?include=entries"), "model-routes": answeredByRoutes(t, manager)} {
+	for name, body := range map[string][]byte{"protocol-3": answeredByModelsV3Raw(t, manager), "model-routes": answeredByRoutes(t, manager)} {
 		if strings.Contains(string(body), `"account"`) {
 			t.Fatalf("%s with the switch off carries an account: %s", name, body)
 		}

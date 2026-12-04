@@ -53,6 +53,18 @@ func newCatalog(snapshot Snapshot) *Catalog {
 	return &Catalog{snapshot, map[Ref]*Reading{}, map[string][]Offer{}, map[offerKey]Ref{}}
 }
 
+// BuildCatalog validates and constructs an immutable Catalog from provider
+// reading sets.
+func BuildCatalog(snapshot Snapshot, providers ...ProviderReadings) (*Catalog, error) {
+	c := newCatalog(snapshot)
+	for _, p := range providers {
+		if err := c.addProvider(p.Provider, p); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
 func (c *Catalog) addProvider(provider string, data ProviderReadings) error {
 	if provider != data.Provider {
 		return fmt.Errorf("provider identity differs from asset path")

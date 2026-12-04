@@ -22,7 +22,7 @@ func TestProvimuxAnsweredHomeGolden(t *testing.T) {
 	}
 	m, _ := registerAnsweredByLists(t)
 	checkAnsweredGolden(t, "models.json", answeredByModels(t, m, ""))
-	checkAnsweredGolden(t, "models-accounts.json", answeredByModels(t, m, "?include=accounts"))
+	checkAnsweredGolden(t, "models.json", answeredByModels(t, m, "?include=accounts"))
 	checkAnsweredGolden(t, "model-routes.json", answeredByRoutes(t, m))
 	checkAnsweredGolden(t, "answers.txt", answeredByAnswers(t, false))
 }

@@ -111,6 +111,19 @@ func answeredByModelsRaw(t *testing.T, manager *coreauth.Manager, query string) 
 	return recorder.Body.Bytes()
 }
 
+// answeredByModelsV3Raw answers negotiated protocol-3 GET /v1/models, as sent.
+func answeredByModelsV3Raw(t *testing.T, manager *coreauth.Manager) []byte {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	openai.NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(nil, manager)).ProvimuxModelsV3(ctx)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("/v1/models (protocol 3): %d %s", recorder.Code, recorder.Body.String())
+	}
+	return recorder.Body.Bytes()
+}
+
 var answeredObservedAt = regexp.MustCompile(`"observed_at":"[^"]*"`)
 
 // answeredByRoutes answers GET /v8/management/provimux/model-routes, its clock written as a constant.

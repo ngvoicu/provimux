@@ -89,6 +89,19 @@ func ProvimuxSent(ctx context.Context, executor string) (sent ProvimuxSentReques
 	return sent, true
 }
 
+// provimuxOpaqueWebsocketClean reports whether an attempt made no HTTP requests
+// or untracked HTTP connections, as expected for an opaque upstream WebSocket.
+func provimuxOpaqueWebsocketClean(ctx context.Context) bool {
+	log := provimuxSentLogOf(ctx)
+	if log == nil || log.conns.Load() != 0 {
+		return false
+	}
+	log.mu.Lock()
+	clean := !log.overflow && len(log.requests) == 0
+	log.mu.Unlock()
+	return clean
+}
+
 // provimuxObserveSent returns ctx with the attempt's log, its connection trace and Provimux's decorator on it. Only
 // WithUpstreamAttemptTracker calls it. With models.answered-by off it adds nothing.
 func provimuxObserveSent(ctx context.Context) context.Context {

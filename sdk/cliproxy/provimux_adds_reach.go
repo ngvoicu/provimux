@@ -77,8 +77,8 @@ func provimuxAddsUnder(cfg *config.Config, auth *coreauth.Auth, kind string) map
 	default:
 		return map[string]string{}
 	}
-	if executor.ClaudeAdds1hCacheTTL(cfg, auth) {
-		return map[string]string{"cache.retention": "1h"}
+	if ttl := executor.ClaudeCacheDefault(cfg, auth); ttl != "" {
+		return map[string]string{"cache.retention": ttl}
 	}
 	return map[string]string{}
 }

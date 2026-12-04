@@ -1,9 +1,17 @@
 package handlers
 
 import (
+	"bytes"
+	"fmt"
+
+	"github.com/MoeForge/moego/json"
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/origin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"golang.org/x/net/context"
 )
 
@@ -57,4 +65,162 @@ func provimuxStampClient(ctx context.Context, s logging.AuthStatement) logging.A
 		}
 	}
 	return s
+}
+
+// BuildProvimuxAnsweredAttempt builds the closed protocol-3 AnsweredAttempt DTO
+// from a confirmed, attributed primary usage handoff. Returns false when
+// ownership or an installation account marker is absent.
+func BuildProvimuxAnsweredAttempt(settled coreexecutor.ProvimuxSettledUsage) (readings.AnsweredAttempt, bool) {
+	if !settled.Primary || !settled.Confirmed || settled.RequestID == "" || settled.AttemptID == "" || settled.Account == "" {
+		return readings.AnsweredAttempt{}, false
+	}
+	var entry *readings.Ref
+	if settled.Entry != "" {
+		ref := settled.Entry
+		entry = &ref
+	}
+	var writeTokens *readings.WriteTokens
+	isClaude := settled.Provider == "claude" || (settled.Facts.API != nil && *settled.Facts.API == "messages")
+	if isClaude {
+		detail := settled.Record.Detail
+		var reported *readings.WriteTokens
+		if detail.CacheCreation5mTokens != nil || detail.CacheCreation1hTokens != nil {
+			reported = &readings.WriteTokens{
+				Five: detail.CacheCreation5mTokens,
+				Hour: detail.CacheCreation1hTokens,
+			}
+		}
+		writeTokens = readings.ResolveClaudeWriteTokens(settled.BlockTTLs, reported, detail.ReportedCacheCreationTokens)
+	}
+	var blockTTLs []*readings.TTL
+	if settled.BlockTTLs != nil {
+		blockTTLs = append([]*readings.TTL{}, settled.BlockTTLs...)
+	}
+	return readings.AnsweredAttempt{
+		GatewayProtocol: ProvimuxGatewayProtocol,
+		AttemptKey: readings.AttemptKey{
+			RequestID: settled.RequestID,
+			AttemptID: settled.AttemptID,
+			Account:   settled.Account,
+			Entry:     entry,
+		},
+		API:         settled.Facts.API,
+		BillingMode: settled.Facts.BillingMode,
+		BlockTTLs:   blockTTLs,
+		WriteTokens: writeTokens,
+	}, true
+}
+
+// ProvimuxAnsweredAttempt returns the protocol-3 receipt for a confirmed
+// negotiated HTTP response, or false when the request is unnegotiated,
+// canceled, intercepted, unattributed, or missing an account marker.
+func ProvimuxAnsweredAttempt(c *gin.Context, ctx context.Context) (readings.AnsweredAttempt, bool) {
+	if !ProvimuxProtocolNegotiated(c) || !logging.ProvimuxAnsweredBy() || !origin.ShippedGateway() {
+		return readings.AnsweredAttempt{}, false
+	}
+	if ctx == nil || ctx.Err() != nil {
+		return readings.AnsweredAttempt{}, false
+	}
+	if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
+		return readings.AnsweredAttempt{}, false
+	}
+	settled, ok := coreexecutor.ProvimuxAnswerUsage(ctx)
+	if !ok || settled.Account == "" {
+		return readings.AnsweredAttempt{}, false
+	}
+	stmt := logging.GetGinCPAAuthStatement(c).OnTheWire()
+	if stmt.Provimux.Account == "" || stmt.Provimux.Account != settled.Account {
+		return readings.AnsweredAttempt{}, false
+	}
+	return BuildProvimuxAnsweredAttempt(settled)
+}
+
+// ProvimuxAnsweredAttemptFromStatement builds a protocol-3 receipt for a
+// negotiated WebSocket turn, verifying the turn's confirmed AuthStatement
+// matches the settled attempt's account marker.
+func ProvimuxAnsweredAttemptFromStatement(ctx context.Context, stmt logging.AuthStatement, settled coreexecutor.ProvimuxSettledUsage) (readings.AnsweredAttempt, bool) {
+	if !logging.ProvimuxAnsweredBy() || !origin.ShippedGateway() || ctx == nil || ctx.Err() != nil {
+		return readings.AnsweredAttempt{}, false
+	}
+	wire := stmt.OnTheWire()
+	if wire.Provimux.Account == "" || wire.Provimux.Account != settled.Account {
+		return readings.AnsweredAttempt{}, false
+	}
+	return BuildProvimuxAnsweredAttempt(settled)
+}
+
+// ProvimuxAnsweredAttemptSSE formats the protocol-3 named SSE event, or nil
+// when no valid receipt can be emitted.
+func ProvimuxAnsweredAttemptSSE(c *gin.Context, ctx context.Context) []byte {
+	attempt, ok := ProvimuxAnsweredAttempt(c, ctx)
+	if !ok {
+		return nil
+	}
+	raw, err := json.Marshal(attempt)
+	if err != nil {
+		return nil
+	}
+	return fmt.Appendf(nil, "event: %s\ndata: %s\n\n", ProvimuxAnsweredAttemptEvent, raw)
+}
+
+type provimuxAnsweredAttemptWSEnvelope struct {
+	Type string                   `json:"type"`
+	Data readings.AnsweredAttempt `json:"data"`
+}
+
+// ProvimuxAnsweredAttemptWSFrame encodes the protocol-3 WebSocket sideband
+// frame, or nil when no valid receipt can be emitted.
+func ProvimuxAnsweredAttemptWSFrame(ctx context.Context, stmt logging.AuthStatement, settled coreexecutor.ProvimuxSettledUsage) []byte {
+	attempt, ok := ProvimuxAnsweredAttemptFromStatement(ctx, stmt, settled)
+	if !ok {
+		return nil
+	}
+	raw, err := json.Marshal(provimuxAnsweredAttemptWSEnvelope{
+		Type: ProvimuxAnsweredAttemptEvent,
+		Data: attempt,
+	})
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// StripProvimuxAnsweredAttemptJSON removes any upstream-supplied
+// provimux_answered_attempt field from a JSON object payload.
+func StripProvimuxAnsweredAttemptJSON(body []byte) []byte {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' || !ojson.GetBytesNoCopy(body, ProvimuxAnsweredAttemptField).Exists() {
+		return body
+	}
+	if cleaned, err := ojson.DeleteBytes(body, ProvimuxAnsweredAttemptField); err == nil {
+		return cleaned
+	}
+	return body
+}
+
+// ProvimuxAttachAnsweredAttemptJSON strips any upstream-supplied receipt field
+// on negotiated JSON responses and attaches this gateway's confirmed
+// provimux_answered_attempt member when available. Unnegotiated responses are
+// returned byte-for-byte unchanged.
+func ProvimuxAttachAnsweredAttemptJSON(c *gin.Context, ctx context.Context, body []byte) []byte {
+	if !ProvimuxProtocolNegotiated(c) {
+		return body
+	}
+	body = StripProvimuxAnsweredAttemptJSON(body)
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
+		return body
+	}
+	attempt, ok := ProvimuxAnsweredAttempt(c, ctx)
+	if !ok {
+		return body
+	}
+	raw, err := json.Marshal(attempt)
+	if err != nil {
+		return body
+	}
+	if updated, errSet := ojson.SetRawBytes(body, ProvimuxAnsweredAttemptField, raw); errSet == nil {
+		return updated
+	}
+	return body
 }

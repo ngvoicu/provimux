@@ -9,6 +9,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/origin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	log "github.com/sirupsen/logrus"
 )
@@ -57,7 +58,7 @@ type provimuxEntryHooks struct {
 	kind  func(exec ProviderExecutor) string
 	own   func(exec ProviderExecutor) bool
 	vouch func(auth *Auth) bool
-	entry func(auth *Auth, sent cliproxyexecutor.ProvimuxSentRequest) string
+	entry func(catalog *readings.Catalog, auth *Auth, sent cliproxyexecutor.ProvimuxSentRequest) string
 }
 
 var provimuxAnswerEntry atomic.Pointer[provimuxEntryHooks]
@@ -65,7 +66,7 @@ var provimuxAnswerEntry atomic.Pointer[provimuxEntryHooks]
 // SetProvimuxAnswerEntry sets the functions that decide an answer's entry. The first call holds and later calls do
 // nothing: sdk/cliproxy makes it while the program initialises, before any code that imports the gateway runs, so no
 // embedding can replace them.
-func SetProvimuxAnswerEntry(kind func(exec ProviderExecutor) string, own func(exec ProviderExecutor) bool, vouch func(auth *Auth) bool, entry func(auth *Auth, sent cliproxyexecutor.ProvimuxSentRequest) string) {
+func SetProvimuxAnswerEntry(kind func(exec ProviderExecutor) string, own func(exec ProviderExecutor) bool, vouch func(auth *Auth) bool, entry func(catalog *readings.Catalog, auth *Auth, sent cliproxyexecutor.ProvimuxSentRequest) string) {
 	if kind == nil || own == nil || vouch == nil || entry == nil {
 		return
 	}
@@ -238,7 +239,7 @@ func publishProvimuxAnswer(attemptCtx context.Context, meta map[string]any, auth
 		// The sent model goes with the entry; the entry alone is left out where the map has no row for what was sent.
 		if sent, okSent := provimuxSentByBuiltin(attemptCtx, auth); okSent {
 			statement.Provimux.ModelSent = sent.Model
-			statement.Provimux.Entry = provimuxAnswerEntry.Load().entry(auth, sent)
+			statement.Provimux.Entry = provimuxAnswerEntry.Load().entry(provimuxCatalogFromAttempt(attemptCtx), auth, sent)
 		}
 		if hooks := provimuxAnsweredRecord.Load(); hooks != nil && origin.ShippedGateway() {
 			called, _ := attemptCtx.Value(provimuxCalledNameKey{}).(string)
@@ -277,4 +278,14 @@ func provimuxSentByBuiltin(attemptCtx context.Context, auth *Auth) (cliproxyexec
 		return cliproxyexecutor.ProvimuxSentRequest{}, false
 	}
 	return cliproxyexecutor.ProvimuxSent(attemptCtx, kind)
+}
+
+func provimuxCatalogFromAttempt(attemptCtx context.Context) *readings.Catalog {
+	if attemptCtx == nil {
+		return nil
+	}
+	if m, ok := attemptCtx.Value(provimuxAttemptKey{}).(*Manager); ok && m != nil {
+		return m.ProvimuxCatalog()
+	}
+	return nil
 }

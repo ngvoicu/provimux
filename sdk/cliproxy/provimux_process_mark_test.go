@@ -55,9 +55,9 @@ func TestProvimuxNoProcessMarkNoEntryNoRecord(t *testing.T) {
 	if seq != 0 {
 		t.Fatalf("%d notes without the process mark", seq)
 	}
-	_, _, raw := h.listsRow(sentClientKey, "review-public", "")
-	if strings.Contains(raw, `"answered"`) || !strings.Contains(raw, `"account"`) {
-		t.Fatalf("the lists without the process mark: %s", raw)
+	client, management, raw := h.listsRow(sentClientKey, "review-public", key.ProvimuxAccountMarker())
+	if client == nil || len(client.items()) != 0 || !strings.Contains(raw, `"account"`) || (management != nil && management.Answered != nil) {
+		t.Fatalf("the lists without the process mark: client=%+v management=%+v raw=%s", client, management, raw)
 	}
 	book.close()
 	if after, _ := os.ReadFile(file); string(after) != string(before) {
