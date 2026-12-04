@@ -84,7 +84,11 @@ func TestResponsesWebsocketNamesTheAuthProviderAndHostOnResponseCreated(t *testi
 	// What the model accounts list gives for this model, as kind/provider/host triples.
 	listed := map[string]bool{}
 	for _, account := range NewOpenAIAPIHandler(base).modelAccounts()[model] {
-		listed[account.Kind+"/"+account.Provider+"/"+account.Host] = true
+		host := ""
+		if account.Host != nil {
+			host = *account.Host
+		}
+		listed[account.Kind+"/"+account.Provider+"/"+host] = true
 	}
 
 	turn := func(conn *websocket.Conn) (created, completed []byte) {

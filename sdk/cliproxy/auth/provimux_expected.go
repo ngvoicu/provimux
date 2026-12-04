@@ -109,5 +109,5 @@ func ProvimuxEntryOfAttempt(ctx context.Context, auth *Auth) string {
 	if hooks == nil {
 		return ""
 	}
-	return hooks.entry(auth, sent)
+	return hooks.entry(provimuxCatalogFromAttempt(ctx), auth, sent)
 }

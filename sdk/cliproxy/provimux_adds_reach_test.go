@@ -205,12 +205,14 @@ func (g *reachGateway) listed(model string) string {
 		Data []struct {
 			ID       string `json:"id"`
 			Accounts []struct {
-				Account string             `json:"account"`
-				Adds    moejson.RawMessage `json:"adds"`
+				Forecast *struct {
+					Account string             `json:"account"`
+					Adds    moejson.RawMessage `json:"adds"`
+				} `json:"forecast"`
 			} `json:"accounts"`
 		} `json:"data"`
 	}
-	if err := moejson.Unmarshal(reviewGet(g.t, g.sentHarness, "/v1/models?include=entries", sentClientKey), &entries); err != nil {
+	if err := moejson.Unmarshal(reviewGetV3(g.t, g.sentHarness, "/v1/models", sentClientKey), &entries); err != nil {
 		g.t.Fatal(err)
 	}
 	var routes struct {
@@ -228,8 +230,8 @@ func (g *reachGateway) listed(model string) string {
 	var seen []string
 	for _, m := range entries.Data {
 		for _, row := range m.Accounts {
-			if m.ID == model && row.Account != "" {
-				seen = append(seen, text(row.Adds))
+			if m.ID == model && row.Forecast != nil && row.Forecast.Account != "" {
+				seen = append(seen, text(row.Forecast.Adds))
 			}
 		}
 	}

@@ -5,6 +5,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
@@ -25,10 +26,10 @@ func provimuxVouches(auth *coreauth.Auth) bool {
 // provimuxEntryOfAnswer returns the entry of an answer of auth whose attempt sent sent, or "": "" for a credential a
 // plugin made or changed, for a URL that is not https on its default port, where the map has no row, and for an xAI
 // credential anything marks as not the paid API. The executor and the request were settled before.
-func provimuxEntryOfAnswer(auth *coreauth.Auth, sent cliproxyexecutor.ProvimuxSentRequest) string {
+func provimuxEntryOfAnswer(catalog *readings.Catalog, auth *coreauth.Auth, sent cliproxyexecutor.ProvimuxSentRequest) string {
 	provider := provimuxAnswerProvider(auth, sent)
 	// That row's provider and the model that was sent.
-	return modellists.EntryRef(provider, modellists.EntryModel(provider, sent.Model))
+	return modellists.EntryRef(provider, catalog.ResolveEntryModel(provider, sent.Model))
 }
 
 // provimuxAnswerProvider is the provider of the map's row for what auth's attempt sent, or "".

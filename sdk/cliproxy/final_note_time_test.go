@@ -34,7 +34,8 @@ func TestFinalLastWrittenTime(t *testing.T) {
 	}
 	t.Logf("first=%s latest=%s, keyed list=%v management=%v", first.Format(time.RFC3339), last.Format(time.RFC3339), mine.items(), all.items())
 	// date-safe: a layout string, not a date; the times come from the test's own clock
-	if !got[0].At.Equal(last) || !strings.HasSuffix(mine.items()[0], last.Format("2006-01-02")) {
-		t.Error("the time and UTC day shown belong to an earlier answer")
+	if !got[0].At.Equal(last) || len(mine.items()) != 1 || mine.items()[0] != "openrouter/lab/native" ||
+		len(all.items()) != 1 || !strings.HasSuffix(all.items()[0], last.UTC().Format("2006-01-02T15:04:05.000Z07:00")) {
+		t.Error("the time shown belongs to an earlier answer")
 	}
 }

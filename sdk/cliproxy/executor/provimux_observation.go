@@ -52,10 +52,12 @@ type ProvimuxDispatch struct {
 	Location                                               *time.Location
 	Account, AuthID, Model, Provider, Kind, Host, Executor string
 	CredentialVersion, RegistrationEpoch                   uint64
+	Attributed                                             bool
 	CredentialMatches                                      func(http.Header) bool
 	Resolve                                                func(ProvimuxSentRequest) readings.Ref
 	BillingMode                                            func(string, string) (string, bool)
 	Publish                                                func(context.Context, ProvimuxSettledUsage)
+	OnWinningAnswer                                        func(ProvimuxSettledUsage)
 }
 
 type ProvimuxSettledUsage struct {
@@ -142,45 +144,111 @@ func ProvimuxFinishDispatch(ctx context.Context, confirmed bool) {
 		return
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.finished {
+		d.mu.Unlock()
 		return
 	}
 	d.finished = true
 	if d.primary == nil {
+		d.mu.Unlock()
 		return
 	}
 	record := *d.primary
 	d.primary = nil
+	d.mu.Unlock()
+
+	result, copyResult, owned := d.settleLockedFree(ctx, "", record, confirmed)
+	if owned {
+		d.turn.mu.Lock()
+		d.turn.answer = &copyResult
+		d.turn.mu.Unlock()
+		if d.config.OnWinningAnswer != nil {
+			d.config.OnWinningAnswer(copyResult)
+		}
+	}
+	if d.config.Publish != nil {
+		d.config.Publish(d.ctx, result)
+	}
+}
+
+// ProvimuxBeginDuplexTurn prepares an open multi-turn WebSocket dispatch for a
+// subsequent turn on the same upstream socket.
+func ProvimuxBeginDuplexTurn(ctx context.Context) {
+	d := provimuxDispatchOf(ctx)
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	if !d.finished {
+		d.primary = nil
+	}
+	d.mu.Unlock()
+}
+
+// ProvimuxSettleDuplexTurn settles a completed turn on an open multi-turn
+// WebSocket dispatch without sealing subsequent turns on that socket.
+func ProvimuxSettleDuplexTurn(ctx context.Context, requestID string) (ProvimuxSettledUsage, bool) {
+	d := provimuxDispatchOf(ctx)
+	if d == nil {
+		return ProvimuxSettledUsage{}, false
+	}
+	d.mu.Lock()
+	if d.finished || d.primary == nil {
+		d.mu.Unlock()
+		return ProvimuxSettledUsage{}, false
+	}
+	record := *d.primary
+	d.primary = nil
+	d.mu.Unlock()
+
+	result, copyResult, owned := d.settleLockedFree(ctx, requestID, record, true)
+	if owned {
+		d.turn.mu.Lock()
+		d.turn.answer = &copyResult
+		d.turn.mu.Unlock()
+		if d.config.OnWinningAnswer != nil {
+			d.config.OnWinningAnswer(copyResult)
+		}
+	}
+	if d.config.Publish != nil {
+		d.config.Publish(d.ctx, result)
+	}
+	return copyResult, owned
+}
+
+func (d *provimuxDispatch) settleLockedFree(ctx context.Context, requestID string, record usage.Record, confirmed bool) (result, copyResult ProvimuxSettledUsage, owned bool) {
 	confirmed = confirmed && !record.Failed
 	if !confirmed {
 		record.Failed = true
 	}
-	result := d.result(record.RequestID, record, true, confirmed)
-	owned := confirmed && record.AuthID == d.config.AuthID && UpstreamAnswered(ctx)
+	result = d.result(record.RequestID, record, true, confirmed)
+	if requestID != "" {
+		result.RequestID = requestID
+	}
+	owned = confirmed && record.AuthID == d.config.AuthID && UpstreamAnswered(ctx)
 	if owned {
-		if sent, ok := ProvimuxSent(ctx, d.config.Executor); ok && sent.entry != "" {
+		if sent, ok := ProvimuxSent(ctx, d.config.Executor); ok && sent.observed {
 			result.Entry, result.Facts, result.BlockTTLs = sent.entry, sent.facts, sent.blockTTLs
-			result.Account, result.Model = d.config.Account, sent.Model
+			result.Account = d.config.Account
+			if sent.Model != "" {
+				result.Model = sent.Model
+			}
 			if mode := d.config.BillingMode; mode != nil && sent.facts.API != nil && *sent.facts.API == "messages" {
 				if value, known := mode(sent.unifiedStatus, sent.overageStatus); known {
 					result.Facts.BillingMode = &value
 				}
 			}
+		} else if !ok && d.config.Attributed && DownstreamWebsocket(ctx) && provimuxOpaqueWebsocketClean(ctx) {
+			result.Account = d.config.Account
 		}
 	}
 	if owned {
-		copy := result
-		copy.Record.APIKey, copy.Record.Source, copy.Record.AccessTokenSHA256 = "", "", ""
-		copy.Record.ResponseHeaders, copy.Record.Fail = nil, usage.Failure{}
-		copy.Record.BaseURL, copy.Record.SessionID, copy.Record.ParentSessionID = "", "", ""
-		d.turn.mu.Lock()
-		d.turn.answer = &copy
-		d.turn.mu.Unlock()
+		copyResult = result
+		copyResult.Record.APIKey, copyResult.Record.Source, copyResult.Record.AccessTokenSHA256 = "", "", ""
+		copyResult.Record.ResponseHeaders, copyResult.Record.Fail = nil, usage.Failure{}
+		copyResult.Record.BaseURL, copyResult.Record.SessionID, copyResult.Record.ParentSessionID = "", "", ""
 	}
-	if d.config.Publish != nil {
-		d.config.Publish(d.ctx, result)
-	}
+	return result, copyResult, owned
 }
 
 // ProvimuxAnswerUsage returns the confirmed primary handoff for a logical turn.
@@ -204,10 +272,8 @@ func (d *provimuxDispatch) observe(sent *ProvimuxSentRequest, header http.Header
 	if matches := d.config.CredentialMatches; matches != nil && !matches(header) {
 		return
 	}
+	sent.observed = true
 	sent.entry = d.config.Resolve(*sent)
-	if sent.entry == "" {
-		return
-	}
 	sent.facts = readings.ObserveRequestFacts(sent.path, json.RawMessage(body))
 	switch {
 	case sent.Host == "api.anthropic.com" || sent.Host == "api.openai.com":
@@ -221,6 +287,9 @@ func (d *provimuxDispatch) observe(sent *ProvimuxSentRequest, header http.Header
 	}
 	if sent.facts.API != nil && *sent.facts.API == "messages" {
 		sent.blockTTLs = readings.CaptureBlockTTLs(json.RawMessage(body))
+		return
+	}
+	if sent.entry == "" {
 		return
 	}
 	if reading, ok := d.config.Catalog.Lookup(sent.entry); ok {

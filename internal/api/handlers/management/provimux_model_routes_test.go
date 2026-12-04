@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -233,56 +234,96 @@ func TestProvimuxModelRoutesTellNoRegistryValue(t *testing.T) {
 	}
 }
 
-// provimuxHoldEntries holds summaries and listings for modellists' readers for the test.
-func provimuxHoldEntries(t *testing.T, summaries map[string]any, listings *modellists.Document) {
+// provimuxTestCatalog constructs an immutable readings catalog for route-value tests.
+func provimuxTestCatalog(t *testing.T, providers ...readings.ProviderReadings) *readings.Catalog {
 	t.Helper()
-	doc := &modellists.FiguresDocument{Summaries: map[string]json.RawMessage{}}
-	for ref, summary := range summaries {
-		raw, err := json.Marshal(summary)
-		if err != nil {
-			t.Fatal(err)
-		}
-		doc.Summaries[ref] = raw
+	defaultControls := map[string]readings.Control{
+		"cache.retention": {Support: "unknown", Default: readings.Table[*string]{{Value: nil}}},
+		"service_tier":    {Support: "unknown", Default: readings.Table[*string]{{Value: nil}}},
 	}
-	modellists.SetFiguresHeld(func() *modellists.FiguresDocument { return doc })
-	modellists.SetListingsHeld(func() *modellists.Document { return listings })
-	t.Cleanup(func() {
-		modellists.SetFiguresHeld(nil)
-		modellists.SetListingsHeld(nil)
-	})
+	for i := range providers {
+		for j := range providers[i].Readings {
+			r := &providers[i].Readings[j]
+			if r.Controls == nil {
+				r.Controls = defaultControls
+			}
+			if r.Cache.Support == "" {
+				r.Cache.Support = "unknown"
+			}
+			if len(r.Cache.Regimes) == 0 {
+				r.Cache.Regimes = readings.CacheTable{{Value: nil}}
+			}
+			if len(r.Pricing.Billing) == 0 {
+				r.Pricing.Billing = readings.Table[*string]{{Value: nil}}
+			}
+		}
+	}
+	// date-safe: synthetic snapshot timestamp for catalog validation; no wall-clock comparison.
+	catalog, err := readings.BuildCatalog(readings.Snapshot{
+		ContractVersion: 2,
+		DatasetVersion:  "test-routes",
+		// date-safe: matches provimuxTestNow for deterministic test catalog.
+		GeneratedAt: "2026-11-19T18:00:00Z",
+	}, providers...)
+	if err != nil {
+		t.Fatalf("build catalog: %v", err)
+	}
+	return catalog
 }
 
-// A route's values are its entries' (R7: the listing where the summary's is null); the model's are R8 over its routes:
-// the smallest, unknown where one route names no entry. Levels come from the listing; no budget is told.
+// A route's values are its entries' (R7: the offer where the reading's limit is null); the model's are R8 over its
+// routes: the smallest, unknown where one route names no entry. Levels come from the offer; no budget is told.
 func TestProvimuxModelRoutesValuesOfTheNamedEntries(t *testing.T) {
-	limits := func(window, output any) map[string]any {
-		return map[string]any{"input_window": map[string]any{"value": window}, "max_output": map[string]any{"value": output}}
-	}
-	maxInput, levels := 272_000, []string{"low", "high"}
-	provimuxHoldEntries(t, map[string]any{
-		"anthropic/big":   map[string]any{"ref": "anthropic/big", "safe": limits(1_000_000, 64_000)},
-		"anthropic/small": map[string]any{"ref": "anthropic/small", "safe": limits(200_000, 32_000)},
-		"openai/listed":   map[string]any{"ref": "openai/listed", "safe": limits(nil, 128_000)},
-	}, &modellists.Document{Listings: map[string]modellists.Listing{"openai": {Provider: "openai", Models: []modellists.ListingModel{
-		{ID: "listed", MaxInput: &maxInput, Reasoning: &modellists.Reasoning{Levels: levels}}}}}})
+	wBig, oBig := int64(1_000_000), int64(64_000)
+	wSmall, oSmall := int64(200_000), int64(32_000)
+	oListed, maxInput := int64(128_000), int64(272_000)
+	catalog := provimuxTestCatalog(t,
+		readings.ProviderReadings{
+			Provider: "anthropic",
+			Readings: []readings.Reading{
+				{Provider: "anthropic", Model: "big", Name: "Big", Entry: true, Limits: readings.Limits{InputWindow: &wBig, MaxOutput: &oBig}},
+				{Provider: "anthropic", Model: "small", Name: "Small", Entry: true, Limits: readings.Limits{InputWindow: &wSmall, MaxOutput: &oSmall}},
+			},
+		},
+		readings.ProviderReadings{
+			Provider: "openai",
+			Listing:  &readings.Listing{Basis: "live"},
+			Readings: []readings.Reading{
+				{
+					Provider: "openai",
+					Model:    "listed",
+					Name:     "Listed",
+					Entry:    true,
+					Limits:   readings.Limits{MaxOutput: &oListed},
+					Offers: []readings.Offer{{
+						ID:        "listed",
+						Position:  0,
+						Entry:     &readings.EntryLink{Provider: "openai", Model: "listed"},
+						MaxInput:  &maxInput,
+						Reasoning: &readings.Reasoning{Levels: []string{"low", "high"}},
+					}},
+				},
+			},
+		},
+	)
 	named := func(ref string) provimuxRoute {
 		entry := ref
 		return provimuxRoute{Answered: &[]provimuxRouteAnswered{{Entry: &entry}}}
 	}
-	routeLimits, reasoning := provimuxRouteValues(provimuxRouteRefs(named("openai/listed")))
+	routeLimits, reasoning := provimuxRouteValues(catalog, provimuxRouteRefs(named("openai/listed")))
 	if intValue(routeLimits.Context) != 272_000 || intValue(routeLimits.Output) != 128_000 || reasoning == nil ||
 		strings.Join(reasoning.Levels, ",") != "low,high" || reasoning.Budget != nil {
 		t.Fatalf("R7 route: %+v %+v", routeLimits, reasoning)
 	}
 	expected := provimuxRoute{Expected: &modellists.ExpectedEntry{Ref: "anthropic/big"}}
-	if l, _ := provimuxRouteValues(provimuxRouteRefs(expected)); intValue(l.Context) != 1_000_000 {
+	if l, _ := provimuxRouteValues(catalog, provimuxRouteRefs(expected)); intValue(l.Context) != 1_000_000 {
 		t.Fatalf("an expected entry's route: %+v", l)
 	}
-	model := provimuxModelLimits([]provimuxRoute{named("anthropic/big"), named("anthropic/small")})
+	model := provimuxModelLimits(catalog, []provimuxRoute{named("anthropic/big"), named("anthropic/small")})
 	if intValue(model.Context) != 200_000 || intValue(model.Output) != 32_000 {
 		t.Fatalf("R8 model limits = %d/%d, want 200000/32000", intValue(model.Context), intValue(model.Output))
 	}
-	if model = provimuxModelLimits([]provimuxRoute{named("anthropic/big"), {}}); model.Context != nil || model.Output != nil {
+	if model = provimuxModelLimits(catalog, []provimuxRoute{named("anthropic/big"), {}}); model.Context != nil || model.Output != nil {
 		t.Fatalf("a route naming no entry leaves the model's limits unknown: %+v", model)
 	}
 }

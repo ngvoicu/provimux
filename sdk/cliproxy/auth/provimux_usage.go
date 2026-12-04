@@ -24,12 +24,25 @@ func (m *Manager) SetProvimuxUsageHooks(hooks *ProvimuxUsageHooks) {
 	m.provimuxUsage.Store(hooks)
 }
 
+// ProvimuxCatalog returns the shared readings catalog held by the service, or nil.
+func (m *Manager) ProvimuxCatalog() *readings.Catalog {
+	if m == nil {
+		return nil
+	}
+	if hooks := m.provimuxUsage.Load(); hooks != nil && hooks.Catalog != nil {
+		return hooks.Catalog()
+	}
+	return nil
+}
+
 func (m *Manager) provimuxDispatch(ctx context.Context, auth *Auth, exec ProviderExecutor, model string) context.Context {
 	hooks := m.provimuxUsage.Load()
 	if hooks == nil || auth == nil {
 		return ctx
 	}
 	bound := auth.Clone()
+	capturedGen := provimuxBillingGeneration(bound)
+	calledName, _ := ctx.Value(provimuxCalledNameKey{}).(string)
 	cfg := executor.ProvimuxDispatch{
 		At: time.Now().UTC(), Location: hooks.Location, Publish: hooks.Publish,
 		AuthID: bound.ID, Account: bound.ProvimuxAccountMarker(), Model: model,
@@ -42,12 +55,13 @@ func (m *Manager) provimuxDispatch(ctx context.Context, auth *Auth, exec Provide
 	attribution := provimuxAnswerEntry.Load()
 	if logging.ProvimuxAnsweredBy() && origin.ShippedGateway() && cfg.Account != "" && attribution != nil &&
 		exec != nil && attribution.own(exec) && attribution.vouch(bound) && !m.provimuxForeignTookPart(bound, exec) && !provimuxOverriddenSigner(bound) {
+		cfg.Attributed = true
 		cfg.Executor = attribution.kind(exec)
 		if cfg.Executor == "claude" {
 			cfg.CredentialMatches = provimuxClaudeSigner(bound)
 		}
 		cfg.Resolve = func(sent executor.ProvimuxSentRequest) readings.Ref {
-			ref := readings.Ref(attribution.entry(bound, sent))
+			ref := readings.Ref(attribution.entry(cfg.Catalog, bound, sent))
 			if _, found := cfg.Catalog.Lookup(ref); !found {
 				provider, _, ok := strings.Cut(string(ref), "/")
 				if reading, linked := cfg.Catalog.ResolveOffer(provider, sent.Model); ok && linked {
@@ -60,6 +74,24 @@ func (m *Manager) provimuxDispatch(ctx context.Context, auth *Auth, exec Provide
 			cfg.BillingMode = func(unified, overage string) (string, bool) {
 				return hooks.BillingMode(bound, unified, overage)
 			}
+		}
+		cfg.OnWinningAnswer = func(settled executor.ProvimuxSettledUsage) {
+			if settled.Facts.BillingMode == nil {
+				return
+			}
+			target := calledName
+			if target == "" {
+				target = strings.TrimSpace(settled.Record.Alias)
+			}
+			if target == "" {
+				target = model
+			}
+			if recHooks := provimuxAnsweredRecord.Load(); recHooks != nil && target != "" {
+				if normalized := recHooks.name(bound.ID, target); normalized != "" {
+					target = normalized
+				}
+			}
+			m.recordProvimuxBillingMode(capturedGen, target, *settled.Facts.BillingMode)
 		}
 	}
 	return executor.WithProvimuxDispatch(ctx, cfg)

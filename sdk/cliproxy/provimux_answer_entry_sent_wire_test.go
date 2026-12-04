@@ -66,6 +66,23 @@ func reviewGet(t *testing.T, h *sentHarness, path, key string) []byte {
 	return b
 }
 
+func reviewGetV3(t *testing.T, h *sentHarness, path, key string) []byte {
+	t.Helper()
+	req, _ := http.NewRequest("GET", h.server.URL+path, nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set(handlers.ProvimuxProtocolHeader, "3")
+	r, e := h.server.Client().Do(req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Body.Close()
+	b, _ := io.ReadAll(r.Body)
+	if r.StatusCode != 200 {
+		t.Fatalf("GET %s (protocol 3) %d: %s", path, r.StatusCode, b)
+	}
+	return b
+}
+
 // Real TLS vendor sees Go's serialized authority; the relay tunnels byte for byte.
 func TestProvimuxEntryAuthorityAndProxy(t *testing.T) {
 	for _, override := range []string{"", "routing.fixture.invalid"} {

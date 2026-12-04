@@ -8,6 +8,7 @@ import (
 	"github.com/MoeForge/moego/regexp"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -89,7 +90,7 @@ func TestProvimuxOwnExecutors(t *testing.T) {
 // The entry's hooks are set once, by this package, while the program initialises: a later call changes nothing.
 func TestProvimuxAnswerEntryHooksAreSetOnce(t *testing.T) {
 	coreauth.SetProvimuxAnswerEntry(func(coreauth.ProviderExecutor) string { return "claude" }, func(coreauth.ProviderExecutor) bool { return true }, func(*coreauth.Auth) bool { return true },
-		func(*coreauth.Auth, cliproxyexecutor.ProvimuxSentRequest) string { return "provimux-test/replaced" })
+		func(*readings.Catalog, *coreauth.Auth, cliproxyexecutor.ProvimuxSentRequest) string { return "provimux-test/replaced" })
 	h := newSentHarness(t, reviewRouter)
 	useAnsweredBook(t, newSentClock())
 	ans := h.post("/v1/chat/completions", chatBody("review-public", false, ""), nil)

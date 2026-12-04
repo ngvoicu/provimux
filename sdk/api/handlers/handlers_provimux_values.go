@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -91,7 +92,18 @@ func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string
 			}
 			refs = append(refs, named...)
 		}
-		return modellists.ValuesOf(refs)
+		return provimuxModelValuesFromReadings(manager.ProvimuxCatalog().ValuesOf(refs))
+	}
+}
+
+func provimuxModelValuesFromReadings(v readings.ModelValues) modellists.ModelValues {
+	return modellists.ModelValues{
+		Window:          v.Window,
+		MaxOutput:       v.MaxOutput,
+		Levels:          v.Levels,
+		LevelsKnown:     v.LevelsKnown,
+		InputKinds:      v.InputKinds,
+		InputKindsKnown: v.InputKindsKnown,
 	}
 }
 
