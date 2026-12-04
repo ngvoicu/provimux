@@ -92,15 +92,16 @@ func authProviderMessage(t *testing.T, server *Server) http.Header {
 	return rr.Header()
 }
 
-// authProviderAccounts returns the accounts /v1/models?include=accounts lists for authProviderTestModel.
+// authProviderAccounts returns the accounts negotiated /v1/models (X-Provimux-Protocol: 3) lists for authProviderTestModel.
 func authProviderAccounts(t *testing.T, server *Server) []map[string]any {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/v1/models?include=accounts", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer test-key")
+	req.Header.Set("X-Provimux-Protocol", "3")
 	rr := httptest.NewRecorder()
 	server.engine.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /v1/models?include=accounts = %d: %s", rr.Code, rr.Body.String())
+		t.Fatalf("GET /v1/models (protocol 3) = %d: %s", rr.Code, rr.Body.String())
 	}
 	var body struct {
 		Data []struct {

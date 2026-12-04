@@ -78,6 +78,9 @@ type responsesSSEFramer struct {
 	dataFrames           int
 	writeErr             error
 	canComplete          func() bool
+	provimuxNegotiated   bool
+	provimuxCtx          context.Context
+	heldTerminal         []byte
 }
 
 func (f *responsesSSEFramer) WriteChunk(w io.Writer, chunk []byte) {
@@ -244,9 +247,52 @@ func (f *responsesSSEFramer) Flush(w io.Writer) {
 }
 
 func (f *responsesSSEFramer) writeFrame(w io.Writer, frame []byte) {
-	if f.writeErr == nil {
-		f.writeErr = writeResponsesSSEChunk(w, f.repairFrame(responsesSSERecoverJSONFrame(frame, f.syntheticBreaks)))
+	if f.writeErr != nil {
+		return
 	}
+	repaired := f.repairFrame(responsesSSERecoverJSONFrame(frame, f.syntheticBreaks))
+	if len(repaired) == 0 {
+		return
+	}
+	if f.provimuxNegotiated && (f.terminalEvent == "response.completed" || f.terminalEvent == "response.done") && f.terminalError == nil {
+		if len(f.heldTerminal) > 0 {
+			f.writeErr = writeResponsesSSEChunk(w, f.heldTerminal)
+			f.heldTerminal = nil
+			if f.writeErr != nil {
+				return
+			}
+		}
+		f.heldTerminal = append([]byte(nil), repaired...)
+		return
+	}
+	if len(f.heldTerminal) > 0 {
+		f.writeErr = writeResponsesSSEChunk(w, f.heldTerminal)
+		f.heldTerminal = nil
+		if f.writeErr != nil {
+			return
+		}
+	}
+	f.writeErr = writeResponsesSSEChunk(w, repaired)
+}
+
+func (f *responsesSSEFramer) flushHeldTerminal(c *gin.Context, w io.Writer, withReceipt bool) {
+	if f == nil || len(f.heldTerminal) == 0 {
+		return
+	}
+	held := f.heldTerminal
+	f.heldTerminal = nil
+	if f.writeErr != nil {
+		return
+	}
+	if withReceipt && f.provimuxNegotiated && f.terminalError == nil {
+		if receipt := handlers.ProvimuxAnsweredAttemptSSE(c, f.provimuxCtx); len(receipt) > 0 {
+			f.writeErr = writeResponsesSSEChunk(w, receipt)
+			if f.writeErr != nil {
+				return
+			}
+		}
+	}
+	f.writeErr = writeResponsesSSEChunk(w, held)
 }
 
 func (f *responsesSSEFramer) shouldFilterPrivateEvent(streamEvent, payloadType string) bool {
@@ -254,6 +300,9 @@ func (f *responsesSSEFramer) shouldFilterPrivateEvent(streamEvent, payloadType s
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return false
+		}
+		if f != nil && f.provimuxNegotiated && name == handlers.ProvimuxAnsweredAttemptEvent {
+			return true
 		}
 		if responsesSSEErrorEvent(name) {
 			return false
@@ -1067,6 +1116,7 @@ func (h *OpenAIResponsesAPIHandler) Compact(c *gin.Context) {
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
 	handlers.ConfirmAnswer(c)
+	resp = handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
 	_, _ = c.Writer.Write(resp)
 	cliCancel()
 }
@@ -1094,6 +1144,7 @@ func (h *OpenAIResponsesAPIHandler) handleNonStreamingResponse(c *gin.Context, r
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
 	handlers.ConfirmAnswer(c)
+	resp = handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
 	_, _ = c.Writer.Write(resp)
 	cliCancel()
 }
@@ -1173,7 +1224,18 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponse(c *gin.Context, rawJ
 	if isCodexClient {
 		failureEvent = "response.failed"
 	}
-	framer := &responsesSSEFramer{failureEvent: failureEvent, isCodexClient: isCodexClient, canComplete: func() bool { return usage.StreamDeliverySupported(cliCtx) }}
+	negotiated := handlers.ProvimuxProtocolNegotiated(c)
+	canComplete := func() bool { return usage.StreamDeliverySupported(cliCtx) }
+	if negotiated {
+		canComplete = nil
+	}
+	framer := &responsesSSEFramer{
+		failureEvent:       failureEvent,
+		isCodexClient:      isCodexClient,
+		canComplete:        canComplete,
+		provimuxNegotiated: negotiated,
+		provimuxCtx:        cliCtx,
+	}
 	var initialOutput bytes.Buffer
 
 	// Peek at the first complete SSE data frame.
@@ -1246,10 +1308,17 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponse(c *gin.Context, rawJ
 					stopKeepAlive()
 					stopWaitKeepAlive()
 					commitSSE()
-					if initialOutput.Len() > 0 {
+					if initialOutput.Len() > 0 || len(framer.heldTerminal) > 0 {
 						handlers.ConfirmAnswer(c)
-						if errWrite := writeResponsesSSEChunk(c.Writer, initialOutput.Bytes()); errWrite != nil {
-							cliCancel(errWrite)
+						if initialOutput.Len() > 0 {
+							if errWrite := writeResponsesSSEChunk(c.Writer, initialOutput.Bytes()); errWrite != nil {
+								cliCancel(errWrite)
+								return
+							}
+						}
+						framer.flushHeldTerminal(c, c.Writer, errMsg == nil && framer.terminalError == nil)
+						if framer.writeErr != nil {
+							cliCancel(framer.writeErr)
 							return
 						}
 						if errFlush := flushResponsesSSE(c.Writer); errFlush != nil {
@@ -1537,6 +1606,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesStream(c *gin.Context, flush
 	}
 	writeTerminalError := func(errMsg *interfaces.ErrorMessage) {
 		framer.Flush(c.Writer)
+		framer.flushHeldTerminal(c, c.Writer, false)
 		if errMsg == nil {
 			return
 		}
@@ -1606,6 +1676,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesStream(c *gin.Context, flush
 		},
 		WriteDone: func() {
 			framer.Flush(c.Writer)
+			framer.flushHeldTerminal(c, c.Writer, true)
 			_, _ = c.Writer.Write([]byte("\n"))
 		},
 	})

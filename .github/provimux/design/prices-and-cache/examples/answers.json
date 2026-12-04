@@ -1,184 +1,169 @@
 {
-  "about": "Answers of a gateway whose model list is models-entries.json: what each says of itself. `statement` is components/schemas/AnswerStatement of ../openapi.yaml; over HTTP and SSE its values are the X-Provimux-* headers, on the Responses WebSocket fields of response.created. The markers are made with an example key and name nobody. An answer's entry is read from the request the gateway sent for it; each one here is in the `answered` of its row in models-entries.json.",
+  "about": "Negotiated protocol-3 answers (X-Provimux-Protocol: 3) corresponding to models-entries.json. Each receipt matches components/schemas/AnsweredAttempt of ../openapi.yaml. Superseded X-Provimux-* credential headers and WS provimux_* fields are omitted on negotiated envelopes and replaced by X-Provimux-Request-Id (HTTP) or provimux_request_id (WS) plus the terminal provimux.answered_attempt receipt.",
   "answers": [
     {
-      "what": "The Claude login answered `opus`. The vendor named a dated id for the model asked: both are given, and the entry is the route's.",
+      "what": "Negotiated non-stream Claude Messages JSON with a single root 5m cache marker, 100,000 unsplit creation tokens, and affirmative included rate-limit status.",
       "asked_for": "opus",
-      "transport": "http",
+      "transport": "json",
       "headers": {
         "X-CPA-AUTH-KIND": "oauth",
         "X-CPA-AUTH-PROVIDER": "claude",
-        "X-Provimux-Account": "a.jvwtubr4vdp5dfnhj7jm",
-        "X-Provimux-Model": "claude-opus-5-5-20261101",
-        "X-Provimux-Model-Basis": "vendor",
-        "X-Provimux-Model-Sent": "claude-opus-5-5",
-        "X-Provimux-Effort": "high",
-        "X-Provimux-Entry": "claude-subscription/claude-opus-5-5"
+        "X-Provimux-Request-Id": "11111111-1111-4111-8111-111111111111"
       },
-      "statement": {
-        "provimux_account": "a.jvwtubr4vdp5dfnhj7jm",
-        "provimux_model": "claude-opus-5-5-20261101",
-        "provimux_model_basis": "vendor",
-        "provimux_model_sent": "claude-opus-5-5",
-        "provimux_effort": "high",
-        "provimux_entry": "claude-subscription/claude-opus-5-5"
+      "json_member": "provimux_answered_attempt",
+      "receipt": {
+        "gateway_protocol": 3,
+        "request_id": "11111111-1111-4111-8111-111111111111",
+        "attempt_id": "22222222-2222-4222-8222-222222222222",
+        "account": "a.jvwtubr4vdp5dfnhj7jm",
+        "entry": "claude-subscription/claude-fable-5-2",
+        "api": "messages",
+        "billing_mode": "included",
+        "block_ttls": [
+          "5m"
+        ],
+        "write_tokens": {
+          "5m": 100000,
+          "1h": 0
+        }
       }
     },
     {
-      "what": "The login was cooling and the API key answered the same name: another account, another entry, another price.",
+      "what": "Negotiated Claude Messages SSE on usage credits with an explicit zero cache_creation_input_tokens total: emitted as event: provimux.answered_attempt immediately before event: message_stop.",
+      "asked_for": "opus",
+      "transport": "sse",
+      "headers": {
+        "X-CPA-AUTH-KIND": "oauth",
+        "X-CPA-AUTH-PROVIDER": "claude",
+        "X-Provimux-Request-Id": "33333333-3333-4333-8333-333333333333"
+      },
+      "sse_event": "provimux.answered_attempt",
+      "before_terminal": "message_stop",
+      "receipt": {
+        "gateway_protocol": 3,
+        "request_id": "33333333-3333-4333-8333-333333333333",
+        "attempt_id": "44444444-4444-4444-8444-444444444444",
+        "account": "a.tq7keu6styccd32rgbps",
+        "entry": "claude-subscription/claude-fable-5-2",
+        "api": "messages",
+        "billing_mode": "usage_credits",
+        "block_ttls": [
+          "5m"
+        ],
+        "write_tokens": {
+          "5m": 0,
+          "1h": 0
+        }
+      }
+    },
+    {
+      "what": "Negotiated Claude Messages SSE with omitted cache_creation_input_tokens and no split counts: write_tokens stays null.",
       "asked_for": "opus",
       "transport": "sse",
       "headers": {
         "X-CPA-AUTH-KIND": "apikey",
         "X-CPA-AUTH-PROVIDER": "claude",
         "X-CPA-AUTH-HOST": "api.anthropic.com",
-        "X-Provimux-Account": "a.vymubsbmffkad6cmardq",
-        "X-Provimux-Model": "claude-opus-5-5-20261101",
-        "X-Provimux-Model-Basis": "vendor",
-        "X-Provimux-Model-Sent": "claude-opus-5-5",
-        "X-Provimux-Effort": "high",
-        "X-Provimux-Entry": "anthropic/claude-opus-5-5"
+        "X-Provimux-Request-Id": "55555555-5555-4555-8555-555555555555"
       },
-      "statement": {
-        "provimux_account": "a.vymubsbmffkad6cmardq",
-        "provimux_model": "claude-opus-5-5-20261101",
-        "provimux_model_basis": "vendor",
-        "provimux_model_sent": "claude-opus-5-5",
-        "provimux_effort": "high",
-        "provimux_entry": "anthropic/claude-opus-5-5"
+      "sse_event": "provimux.answered_attempt",
+      "before_terminal": "message_stop",
+      "receipt": {
+        "gateway_protocol": 3,
+        "request_id": "55555555-5555-4555-8555-555555555555",
+        "attempt_id": "66666666-6666-4666-8666-666666666666",
+        "account": "a.vymubsbmffkad6cmardq",
+        "entry": "anthropic/claude-fable-5-2",
+        "api": "messages",
+        "billing_mode": null,
+        "block_ttls": [
+          "5m"
+        ],
+        "write_tokens": null
       }
     },
     {
-      "what": "Two Claude keys with no base URL serve `fast-or-deep`, each set on another model: the three X-CPA-AUTH headers are the same for both. The marker says which key answered and the entry says what it was.",
-      "asked_for": "fast-or-deep",
-      "transport": "http",
-      "headers": {
-        "X-CPA-AUTH-KIND": "apikey",
-        "X-CPA-AUTH-PROVIDER": "claude",
-        "X-Provimux-Account": "a.tq7keu6styccd32rgbps",
-        "X-Provimux-Model": "claude-haiku-5-5-20261015",
-        "X-Provimux-Model-Basis": "vendor",
-        "X-Provimux-Model-Sent": "claude-haiku-5-5",
-        "X-Provimux-Entry": "anthropic/claude-haiku-5-5"
-      },
-      "statement": {
-        "provimux_account": "a.tq7keu6styccd32rgbps",
-        "provimux_model": "claude-haiku-5-5-20261015",
-        "provimux_model_basis": "vendor",
-        "provimux_model_sent": "claude-haiku-5-5",
-        "provimux_entry": "anthropic/claude-haiku-5-5"
-      }
-    },
-    {
-      "what": "The caller asked for high effort and the gateway chose the variant before it sent. The entry is read from the request that left, so it names the variant.",
-      "asked_for": "gemini-3.8-flash",
-      "transport": "http",
-      "headers": {
-        "X-CPA-AUTH-KIND": "oauth",
-        "X-CPA-AUTH-PROVIDER": "antigravity",
-        "X-Provimux-Account": "a.bfihsjjsabpfba5sm5gz",
-        "X-Provimux-Model": "gemini-3.8-flash-high",
-        "X-Provimux-Model-Basis": "vendor",
-        "X-Provimux-Model-Sent": "gemini-3.8-flash-high",
-        "X-Provimux-Effort": "high",
-        "X-Provimux-Entry": "antigravity/gemini-3.8-flash-high"
-      },
-      "statement": {
-        "provimux_account": "a.bfihsjjsabpfba5sm5gz",
-        "provimux_model": "gemini-3.8-flash-high",
-        "provimux_model_basis": "vendor",
-        "provimux_model_sent": "gemini-3.8-flash-high",
-        "provimux_effort": "high",
-        "provimux_entry": "antigravity/gemini-3.8-flash-high"
-      }
-    },
-    {
-      "what": "A stream from an OpenAI-compatible key: the model the vendor names is not known when the first byte leaves, so the model is the id the gateway asked for and is not confirmed. The gateway has no entry for this host.",
+      "what": "Negotiated OpenAI Chat Completions SSE to a house host with no providers.dev entry: emitted immediately before data: [DONE].",
       "asked_for": "house-model",
       "transport": "sse",
       "headers": {
         "X-CPA-AUTH-KIND": "apikey",
         "X-CPA-AUTH-PROVIDER": "openai-compatibility",
         "X-CPA-AUTH-HOST": "llm.example.com",
-        "X-Provimux-Account": "a.gmig2utyviw5ny2np7m7",
-        "X-Provimux-Model": "house-model-v3",
-        "X-Provimux-Model-Basis": "not-confirmed",
-        "X-Provimux-Model-Sent": "house-model-v3",
-        "X-Provimux-Effort": "medium"
+        "X-Provimux-Request-Id": "77777777-7777-4777-8777-777777777777"
       },
-      "statement": {
-        "provimux_account": "a.gmig2utyviw5ny2np7m7",
-        "provimux_model": "house-model-v3",
-        "provimux_model_basis": "not-confirmed",
-        "provimux_model_sent": "house-model-v3",
-        "provimux_effort": "medium"
+      "sse_event": "provimux.answered_attempt",
+      "before_terminal": "[DONE]",
+      "receipt": {
+        "gateway_protocol": 3,
+        "request_id": "77777777-7777-4777-8777-777777777777",
+        "attempt_id": "88888888-8888-4888-8888-888888888888",
+        "account": "a.gmig2utyviw5ny2np7m7",
+        "entry": null,
+        "api": "chat_completions",
+        "billing_mode": null,
+        "block_ttls": null,
+        "write_tokens": null
       }
     },
     {
-      "what": "A token count the vendor answered (a Claude key: a login's count is the gateway's own and names nobody). A count answer names no model; the entry is read from the count request as it was sent.",
-      "asked_for": "opus",
-      "transport": "http",
-      "headers": {
-        "X-CPA-AUTH-KIND": "apikey",
-        "X-CPA-AUTH-PROVIDER": "claude",
-        "X-CPA-AUTH-HOST": "api.anthropic.com",
-        "X-Provimux-Account": "a.vymubsbmffkad6cmardq",
-        "X-Provimux-Model": "claude-opus-5-5",
-        "X-Provimux-Model-Basis": "not-confirmed",
-        "X-Provimux-Model-Sent": "claude-opus-5-5",
-        "X-Provimux-Entry": "anthropic/claude-opus-5-5"
-      },
-      "statement": {
-        "provimux_account": "a.vymubsbmffkad6cmardq",
-        "provimux_model": "claude-opus-5-5",
-        "provimux_model_basis": "not-confirmed",
-        "provimux_model_sent": "claude-opus-5-5",
-        "provimux_entry": "anthropic/claude-opus-5-5"
-      }
-    },
-    {
-      "what": "A turn on the Responses WebSocket: the same six values, as fields of the turn's response.created. The gateway reached the vendor over HTTP, so it read what it sent and names the entry. Had it reached the vendor over an upstream WebSocket (the account's `websockets` on), the turn would have its statement and no provimux_entry.",
+      "what": "Negotiated Responses WebSocket turn backed by HTTP upstream: response.created carries provimux_request_id (no legacy provimux_* credential fields) and the sideband frame precedes response.completed.",
       "asked_for": "gpt-6.2-sol",
       "transport": "websocket",
       "response_created": {
         "type": "response.created",
         "cpa_auth_kind": "oauth",
         "cpa_auth_provider": "codex",
-        "provimux_account": "a.tytzm54pttsi5uuwvreh",
-        "provimux_model": "gpt-6.2-sol",
-        "provimux_model_basis": "vendor",
-        "provimux_model_sent": "gpt-6.2-sol",
-        "provimux_effort": "medium",
-        "provimux_entry": "openai-codex/gpt-6.2-sol"
+        "provimux_request_id": "99999999-9999-4999-8999-999999999999"
       },
-      "statement": {
-        "provimux_account": "a.tytzm54pttsi5uuwvreh",
-        "provimux_model": "gpt-6.2-sol",
-        "provimux_model_basis": "vendor",
-        "provimux_model_sent": "gpt-6.2-sol",
-        "provimux_effort": "medium",
-        "provimux_entry": "openai-codex/gpt-6.2-sol"
-      }
+      "ws_frame": {
+        "type": "provimux.answered_attempt",
+        "data": {
+          "gateway_protocol": 3,
+          "request_id": "99999999-9999-4999-8999-999999999999",
+          "attempt_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "account": "a.tytzm54pttsi5uuwvreh",
+          "entry": "openai-codex/gpt-6.2-sol",
+          "api": "responses",
+          "billing_mode": null,
+          "block_ttls": null,
+          "write_tokens": null
+        }
+      },
+      "before_terminal": "response.completed"
     },
     {
-      "what": "A route that relays a vendor's answer without an executor (a realtime call, a search): the account only.",
-      "asked_for": null,
-      "transport": "http",
-      "headers": {
-        "X-CPA-AUTH-KIND": "oauth",
-        "X-CPA-AUTH-PROVIDER": "codex",
-        "X-Provimux-Account": "a.tytzm54pttsi5uuwvreh"
+      "what": "Negotiated Responses WebSocket turn over an opaque upstream WebSocket with proven response ownership: partial receipt with unknown entry/api/ttl.",
+      "asked_for": "gpt-6.2-sol",
+      "transport": "websocket",
+      "response_created": {
+        "type": "response.created",
+        "cpa_auth_kind": "oauth",
+        "cpa_auth_provider": "codex",
+        "provimux_request_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
       },
-      "statement": {
-        "provimux_account": "a.tytzm54pttsi5uuwvreh"
-      }
+      "ws_frame": {
+        "type": "provimux.answered_attempt",
+        "data": {
+          "gateway_protocol": 3,
+          "request_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "attempt_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "account": "a.tytzm54pttsi5uuwvreh",
+          "entry": null,
+          "api": null,
+          "billing_mode": null,
+          "block_ttls": null,
+          "write_tokens": null
+        }
+      },
+      "before_terminal": "response.completed"
     },
     {
-      "what": "Nobody is named: an error, a keep-alive that left first, an answer a plugin made. None of the six, and none of the three.",
+      "what": "Error, truncated stream, intercepted/synthetic answer, or absent account marker: no receipt is emitted.",
       "asked_for": "opus",
       "transport": "http",
       "headers": {},
-      "statement": null
+      "receipt": null
     }
   ]
 }

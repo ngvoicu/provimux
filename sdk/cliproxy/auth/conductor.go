@@ -217,6 +217,7 @@ type resultPolicyHolder struct {
 // Manager orchestrates auth lifecycle, selection, execution, and persistence.
 type Manager struct {
 	provimuxUsage             atomic.Pointer[ProvimuxUsageHooks]
+	provimuxBilling           provimuxBillingTable
 	keeperAnswers             keeperAnswerTable
 	lazyAntigravityCatalog    func(context.Context, string)
 	inFlightTracker           *inFlightTracker

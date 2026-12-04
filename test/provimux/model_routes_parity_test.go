@@ -72,8 +72,8 @@ func TestProvimuxModelRoutesMatchModelAccounts(t *testing.T) {
 	{
 		recorder := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(recorder)
-		ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/models?include=entries", nil)
-		openai.NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(nil, manager)).OpenAIModels(ctx)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		openai.NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(nil, manager)).ProvimuxModelsV3(ctx)
 		var body struct {
 			Data []struct {
 				ID       string        `json:"id"`

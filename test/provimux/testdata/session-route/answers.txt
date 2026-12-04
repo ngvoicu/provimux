@@ -28,7 +28,7 @@ Access-Control-Allow-Origin: ["*"]
 Access-Control-Expose-Headers: ["X-CPA-TRACE-ID, X-CPA-AUTH-KIND, X-CPA-AUTH-PROVIDER, X-CPA-AUTH-HOST, X-CPA-VERSION, X-CPA-COMMIT, X-CPA-BUILD-DATE, X-CPA-SUPPORT-PLUGIN, X-CPA-SERVER-ID, X-CPA-HOME-VERSION, X-CPA-HOME-BUILD-DATE, X-SERVER-VERSION, X-SERVER-BUILD-DATE, Location, Retry-After, ETag, X-Request-Id, OpenAI-Request-Id"]
 Content-Type: ["application/json; charset=utf-8"]
 Vary: ["Accept-Encoding"]
-(models of this fixture) {"accounts":[{"provider":"session-route-fixture","kind":"","priority":10},{"provider":"session-route-fixture","kind":"apikey","priority":5,"host":"low.fixture.example.test"}],"created":1700000000,"id":"provimux-session-route-fixture","object":"model","owned_by":"provimux-test"}
+(models of this fixture) {"created":1700000000,"id":"provimux-session-route-fixture","object":"model","owned_by":"provimux-test"}
 calls: []
 
 POST /v1/chat/completions key="sk-fixture-one" headers=map[X-Session-Affinity:[fixture-pi-0001]] fail-high=false

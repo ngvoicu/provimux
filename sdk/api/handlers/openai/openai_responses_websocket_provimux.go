@@ -7,18 +7,18 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // Provimux: who answered, on the Responses WebSocket (.github/provimux/design/answered-by.md 5.2). Each turn's
 // response.created carries the provimux_* fields beside cpa_auth_kind, cpa_auth_provider and cpa_auth_host, from the
-// one statement the turn's sink received. The provimux_* fields an upstream put there are removed whatever the switch;
-// with models.answered-by off none is written.
+// one statement the turn's sink received. On protocol-3 negotiated connections the superseded provimux_* credential
+// fields are replaced by provimux_request_id on response.created and the terminal provimux.answered_attempt sideband
+// frame. Upstream provimux_* and provimux_request_id fields are always removed.
 
-// removeResponsesWebsocketProvimux removes from a response.created event every provimux_* field of the statement an
-// upstream may have put there (an upstream that is itself a Provimux names its own account): they are this gateway's
-// own, and each is absent when this gateway's statement has no value for it. Switch on or off: a marker that is not
-// ours never reaches a client.
+// removeResponsesWebsocketProvimux removes from a response.created event every provimux_* field of the statement and
+// any provimux_request_id an upstream may have put there.
 func removeResponsesWebsocketProvimux(payload []byte) []byte {
 	for _, name := range logging.ProvimuxFieldNames() {
 		if !ojson.GetBytesNoCopy(payload, name.Field).Exists() {
@@ -27,6 +27,23 @@ func removeResponsesWebsocketProvimux(payload []byte) []byte {
 		if removed, errDelete := ojson.DeleteBytes(payload, name.Field); errDelete == nil {
 			payload = removed
 		}
+	}
+	if ojson.GetBytesNoCopy(payload, handlers.ProvimuxRequestIDField).Exists() {
+		if removed, errDelete := ojson.DeleteBytes(payload, handlers.ProvimuxRequestIDField); errDelete == nil {
+			payload = removed
+		}
+	}
+	return payload
+}
+
+// setResponsesWebsocketProvimuxRequestID carries the server-generated logical
+// turn UUID on the first negotiated turn-specific WebSocket event.
+func setResponsesWebsocketProvimuxRequestID(payload []byte, requestID string) []byte {
+	if requestID == "" {
+		return payload
+	}
+	if updated, errSet := ojson.SetBytes(payload, handlers.ProvimuxRequestIDField, requestID); errSet == nil {
+		return updated
 	}
 	return payload
 }
@@ -71,6 +88,15 @@ func provimuxNoteResponsesWebsocketTurn(c *gin.Context, eventType string, payloa
 		return
 	}
 	logging.ProvimuxNoteWritten(statement)
+}
+
+// provimuxNoteNegotiatedWebsocketTurn records answered history once a
+// negotiated WebSocket turn emits its confirmed provimux.answered_attempt frame.
+func provimuxNoteNegotiatedWebsocketTurn(authStatement func() logging.AuthStatement) {
+	if authStatement == nil || !logging.ProvimuxAnsweredBy() {
+		return
+	}
+	logging.ProvimuxNoteWritten(authStatement())
 }
 
 // provimuxCalledName says on a call's context the name its client called, where the route passes the manager another
