@@ -5,6 +5,16 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.13-pmx.3 (2026-12-04)
+
+- **pi-cache-keeper can pin a Claude refresh or summary to the account that last answered.** Send
+  `POST /v1/provimux/keeper/messages` with `X-Provimux-Keeper-Pin`. Provimux checks the quoted account
+  against the last completed answer and verifies the quote before sending the request.
+- **A local refusal costs nothing.** When Provimux cannot honor the pin, it returns HTTP 412 with
+  `provimux_keeper_pin_refused` before making an upstream model request.
+- **Successful replies identify the account that served the request.** Read the `"provimux_account"` receipt
+  in the completed JSON Message or the terminal `message_stop` event of the stream.
+
 ## v8.1.13-pmx.2 (2026-12-04)
 
 - **A changed thinking level carries forward on Codex WebSocket continuations.** This fixes later turns
