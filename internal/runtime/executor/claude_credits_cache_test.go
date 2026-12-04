@@ -74,6 +74,74 @@ func forgetClaudeCredits(bearers ...string) {
 	}
 }
 
+func TestClaudeCacheDefault(t *testing.T) {
+	const token = "sk-ant-oat01-cache-default-test"
+	t.Cleanup(func() { forgetClaudeCredits(token) })
+	login := &cliproxyauth.Auth{Metadata: map[string]any{"access_token": token}}
+	if got := ClaudeCacheDefault(nil, login); got != "1h" {
+		t.Fatalf("ordinary login default = %q, want 1h", got)
+	}
+	recordClaudeAccountCredits(login, claudeCreditsHeader(claudeCreditsHeadersOnCredits))
+	for _, tt := range []struct {
+		name, mode, configured, want string
+	}{
+		{"credits default", "", "", "5m"},
+		{"explicit hour on credits", "", "1h", "1h"},
+		{"explicit five minutes", "", "5m", "5m"},
+		{"uncloaked", "never", "1h", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{ClaudeKey: []config.ClaudeKey{{
+				APIKey: token,
+				Cloak:  &config.CloakConfig{Mode: tt.mode, CacheTTL: tt.configured},
+			}}}
+			if got := ClaudeCacheDefault(cfg, login); got != tt.want {
+				t.Fatalf("default = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	for _, auth := range []*cliproxyauth.Auth{nil, {Attributes: map[string]string{"api_key": "test-key"}}} {
+		if got := ClaudeCacheDefault(nil, auth); got != "" {
+			t.Fatalf("ineligible default = %q, want empty", got)
+		}
+	}
+}
+
+func TestClaudeAnswerBillingMode(t *testing.T) {
+	const token = "sk-ant-oat01-billing-mode-test"
+	t.Cleanup(func() { forgetClaudeCredits(token) })
+	login := &cliproxyauth.Auth{Metadata: map[string]any{"access_token": token}}
+	override := &cliproxyauth.Auth{Metadata: login.Metadata, Attributes: map[string]string{"header:Authorization": "Bearer other"}}
+	recordClaudeAccountCredits(login, claudeCreditsHeader(claudeCreditsHeadersOnCredits))
+	for _, tt := range []struct {
+		name                   string
+		auth                   *cliproxyauth.Auth
+		unified, overage, want string
+	}{
+		{"included despite latest credits state", login, " Allowed ", "", "included"},
+		{"included warning", login, "ALLOWED_WARNING", "allowed", "included"},
+		{"credits", login, "rejected", "allowed", "usage_credits"},
+		{"credits warning", login, "rejected", "allowed_warning", "usage_credits"},
+		{"overage rejected", login, "rejected", "rejected", ""},
+		{"missing overage", login, "rejected", "", ""},
+		{"missing unified", login, "", "allowed", ""},
+		{"unknown unified", login, "unknown", "allowed", ""},
+		{"unknown overage", login, "rejected", "unknown", ""},
+		{"credential header override", override, "allowed", "", ""},
+		{"missing credential", &cliproxyauth.Auth{}, "allowed", "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mode, ok := ClaudeAnswerBillingMode(tt.auth, tt.unified, tt.overage)
+			if mode != tt.want || ok != (tt.want != "") {
+				t.Fatalf("billing = (%q, %t), want (%q, %t)", mode, ok, tt.want, tt.want != "")
+			}
+		})
+	}
+	if got := ClaudeCacheDefault(nil, login); got != "5m" {
+		t.Fatalf("classifying answers changed latest credits default to %q", got)
+	}
+}
+
 // Only an affirmative answer is known: credits (rejected + overage allowed/allowed_warning) or within the plan
 // (allowed/allowed_warning). Everything else changes nothing.
 func TestClaudeCreditsStateFromHeaders(t *testing.T) {
