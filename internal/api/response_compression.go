@@ -40,8 +40,11 @@ func responseCompressionMiddleware(cfg *config.Config) gin.HandlerFunc {
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				// Discard uncommitted data so outer recovery can send a clean error.
-				if writer != nil && original.Written() {
-					writer.finish()
+				if writer != nil {
+					writer.notifyFinished(io.ErrClosedPipe)
+					if original.Written() {
+						writer.finish()
+					}
 				}
 				c.Writer = original
 				panic(recovered)
@@ -210,6 +213,7 @@ type responseCompressionWriter struct {
 	minBytes   int
 	buffer     bytes.Buffer
 	compressor responseCompressor
+	onFinish   func(error)
 	decided    bool
 	writeErr   error
 	written    bool
@@ -222,6 +226,18 @@ func (w *responseCompressionWriter) Unwrap() http.ResponseWriter {
 		return nil
 	}
 	return w.ResponseWriter
+}
+
+// OnFinish reports the outcome of draining and closing the response body.
+func (w *responseCompressionWriter) OnFinish(fn func(error)) {
+	w.onFinish = fn
+}
+
+func (w *responseCompressionWriter) notifyFinished(err error) {
+	if fn := w.onFinish; fn != nil {
+		w.onFinish = nil
+		fn(err)
+	}
 }
 
 func (w *responseCompressionWriter) Written() bool {
@@ -383,18 +399,26 @@ func (w *responseCompressionWriter) drain() error {
 	if w.compressor != nil {
 		target = w.compressor
 	}
-	_, w.writeErr = target.Write(w.buffer.Bytes())
+	n, errWrite := target.Write(w.buffer.Bytes())
+	if errWrite == nil && n != w.buffer.Len() {
+		errWrite = io.ErrShortWrite
+	}
+	w.writeErr = errWrite
 	w.buffer.Reset()
 	return w.writeErr
 }
 
 func (w *responseCompressionWriter) finish() {
 	w.decide(true, w.buffer.Len())
-	if errDrain := w.drain(); errDrain != nil {
-		log.Debugf("response compression final write failed: %v", errDrain)
+	finalErr := w.drain()
+	if finalErr != nil {
+		log.Debugf("response compression final write failed: %v", finalErr)
 	}
 	if w.compressor != nil {
 		if errClose := w.compressor.Close(); errClose != nil {
+			if finalErr == nil {
+				finalErr = errClose
+			}
 			if w.writeErr != nil || errors.Is(errClose, context.Canceled) || errors.Is(errClose, net.ErrClosed) ||
 				errors.Is(errClose, io.ErrClosedPipe) || errors.Is(errClose, syscall.EPIPE) || errors.Is(errClose, syscall.ECONNRESET) {
 				log.Debugf("response compression client disconnected: %v", errClose)
@@ -411,4 +435,5 @@ func (w *responseCompressionWriter) finish() {
 			w.writeErr = io.ErrClosedPipe
 		}
 	}
+	w.notifyFinished(finalErr)
 }

@@ -26,6 +26,7 @@ import (
 	. "github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
@@ -85,13 +86,29 @@ func (h *ClaudeCodeAPIHandler) ClaudeMessages(c *gin.Context) {
 		return
 	}
 
+	quote, guarded := keeperpin.RequestQuote(c.Request.Context())
+	if guarded {
+		turn := h.ProvimuxKeeperTurn(c, rawJSON)
+		body := rewriteClaudeDDModelInBody(rawJSON)
+		stream := ojson.GetBytesNoCopy(body, "stream")
+		h.handleKeeperMessages(c, turn, quote, ojson.GetBytesNoCopy(body, "model").String(), body, stream.Exists() && stream.Type != ojson.False)
+		return
+	}
+	turn := h.ObserveProvimuxKeeperTurn(c, rawJSON)
+	finishDeferred := false
+	defer func() {
+		if !finishDeferred {
+			turn.Finish(false)
+		}
+	}()
+
 	// Decode claude-fable-5-dd-<reversed> model IDs back to the real model name for routing.
 	rawJSON = rewriteClaudeDDModelInBody(rawJSON)
 
 	// Check if the client requested a streaming response.
 	streamResult := ojson.GetBytesNoCopy(rawJSON, "stream")
 	if !streamResult.Exists() || streamResult.Type == ojson.False {
-		h.handleNonStreamingResponse(c, rawJSON)
+		finishDeferred = h.handleNonStreamingResponse(c, rawJSON)
 	} else {
 		h.handleStreamingResponse(c, rawJSON)
 	}
@@ -176,10 +193,11 @@ func (h *ClaudeCodeAPIHandler) ClaudeModels(c *gin.Context) {
 //   - c: The Gin context for the request
 //   - modelName: The name of the Gemini model to use for content generation
 //   - rawJSON: The raw JSON request body containing generation parameters and content
-func (h *ClaudeCodeAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSON []byte) {
+func (h *ClaudeCodeAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSON []byte) (finishDeferred bool) {
 	c.Header("Content-Type", "application/json")
 	alt := h.GetAlt(c)
 	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
+	cliCtx = handlers.WithKeeperMessagesObservation(c, cliCtx)
 	stopKeepAlive := h.StartNonStreamingKeepAlive(c, cliCtx)
 
 	modelName := strings.Clone(ojson.GetBytesNoCopy(rawJSON, "model").String())
@@ -189,7 +207,7 @@ func (h *ClaudeCodeAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSO
 	if errMsg != nil {
 		h.WriteErrorResponse(c, errMsg)
 		cliCancel(errMsg.Error)
-		return
+		return false
 	}
 
 	// Decompress gzipped responses - Claude API sometimes returns gzip without Content-Encoding header
@@ -213,10 +231,28 @@ func (h *ClaudeCodeAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSO
 		}
 	}
 
+	turn := handlers.ObservedProvimuxKeeperTurn(c)
+	completed := turn != nil && keeperpin.Message(resp)
+	if completed {
+		turn.Pending()
+	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
 	handlers.ConfirmAnswer(c)
-	_, _ = c.Writer.Write(resp)
+	n, writeErr := c.Writer.Write(resp)
+	if completed {
+		requestCtx := c.Request.Context()
+		writeOK := writeErr == nil && n == len(resp) && cliCtx.Err() == nil && requestCtx.Err() == nil
+		// Compression can drain the body only after this handler returns.
+		if writeOK && onKeeperResponseFinish(c.Writer, func(finalErr error) {
+			defer cliCancel()
+			turn.Finish(finalErr == nil && cliCtx.Err() == nil && requestCtx.Err() == nil)
+		}) {
+			return true
+		}
+		turn.Finish(writeOK)
+	}
 	cliCancel()
+	return false
 }
 
 // handleStreamingResponse streams Claude-compatible responses backed by Gemini.
@@ -245,6 +281,7 @@ func (h *ClaudeCodeAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON [
 	// Create a cancellable context for the backend client request
 	// This allows proper cleanup and cancellation of ongoing requests
 	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
+	cliCtx = handlers.WithKeeperMessagesObservation(c, cliCtx)
 
 	setSSEHeaders := func() {
 		c.Header("Content-Type", "text/event-stream")
@@ -252,6 +289,7 @@ func (h *ClaudeCodeAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON [
 		c.Header("Connection", "keep-alive")
 		c.Header("Access-Control-Allow-Origin", "*")
 	}
+	streamState := claudeSSEStreamState{trailingNewlines: 2}
 	var upstreamHeaders http.Header
 	committed := false
 	commitSSE := func() {
@@ -264,8 +302,8 @@ func (h *ClaudeCodeAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON [
 	}
 	writeKeepAlive := func() bool {
 		commitSSE()
-		_, _ = c.Writer.Write([]byte(": keep-alive\n\n"))
-		flusher.Flush()
+		streamState.writeObserved(c.Writer, []byte(": keep-alive\n\n"))
+		streamState.flushObserved(c, flusher)
 		return true
 	}
 	keepAliveC, stopKeepAlive := handlers.NewPreFirstTokenKeepAliveTicker(h.CurrentConfig())
@@ -342,8 +380,7 @@ func (h *ClaudeCodeAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON [
 			commitSSE()
 
 			// Write the first chunk
-			var streamState claudeSSEStreamState
-			streamState.trailingNewlines = 2
+			streamState.observeKeeper(c, chunk)
 			streamState.ObserveChunk(chunk)
 			if streamState.policyRefusalErr != nil && !streamState.loggedTerminalError {
 				h.LoggingAPIResponseError(c, streamState.policyRefusalErr)
@@ -351,8 +388,8 @@ func (h *ClaudeCodeAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON [
 			}
 			if len(chunk) > 0 {
 				handlers.ConfirmAnswer(c)
-				_, _ = c.Writer.Write(chunk)
-				flusher.Flush()
+				streamState.writeObserved(c.Writer, chunk)
+				streamState.flushObserved(c, flusher)
 			}
 
 			// Continue streaming the rest
@@ -371,6 +408,8 @@ func (h *ClaudeCodeAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON [
 }
 
 type claudeSSEStreamState struct {
+	keeper              *keeperpin.SSE
+	keeperWriteFailed   bool
 	sawErrorEvent       bool
 	sawMessageStop      bool
 	sawBareMessageJSON  bool
@@ -421,9 +460,9 @@ func (s *claudeSSEStreamState) ensureSSEEventBoundary(w io.Writer) {
 	}
 	switch s.trailingNewlines {
 	case 0:
-		_, _ = w.Write([]byte("\n\n"))
+		s.writeObserved(w, []byte("\n\n"))
 	case 1:
-		_, _ = w.Write([]byte("\n"))
+		s.writeObserved(w, []byte("\n"))
 	}
 	s.trailingNewlines = 2
 }
@@ -508,17 +547,25 @@ func (h *ClaudeCodeAPIHandler) forwardClaudeStreamWithState(c *gin.Context, flus
 	if state == nil {
 		state = &claudeSSEStreamState{trailingNewlines: 2}
 	}
+	turn := handlers.ObservedProvimuxKeeperTurn(c)
+	completed := false
 	h.ForwardStream(c, flusher, cancel, data, errs, handlers.StreamForwardOptions{
+		Flush: func() error {
+			state.flushObserved(c, flusher)
+			return nil
+		},
+		WriteKeepAlive: func() { state.writeObserved(c.Writer, []byte(": keep-alive\n\n")) },
 		WriteChunk: func(chunk []byte) {
 			if len(chunk) == 0 {
 				return
 			}
+			state.observeKeeper(c, chunk)
 			state.ObserveChunk(chunk)
 			if state.policyRefusalErr != nil && !state.loggedTerminalError {
 				h.LoggingAPIResponseError(c, state.policyRefusalErr)
 				state.loggedTerminalError = true
 			}
-			_, _ = c.Writer.Write(chunk)
+			state.writeObserved(c.Writer, chunk)
 		},
 		WriteTerminalError: func(errMsg *interfaces.ErrorMessage) {
 			state.FlushPendingLine()
@@ -549,12 +596,16 @@ func (h *ClaudeCodeAPIHandler) forwardClaudeStreamWithState(c *gin.Context, flus
 			}
 		},
 		WriteDone: func() {
+			completed = state.keeper != nil && state.keeper.Complete(true)
 			state.FlushPendingLine()
 			if state.sawMessageStop || state.sawErrorEvent {
 				state.ensureSSEEventBoundary(c.Writer)
 			}
 		},
 	})
+	if turn != nil && completed {
+		turn.Finish(!state.keeperWriteFailed && c.Request.Context().Err() == nil)
+	}
 }
 
 type claudeErrorDetail struct {
@@ -649,7 +700,16 @@ func (h *ClaudeCodeAPIHandler) WriteErrorResponse(c *gin.Context, msg *interface
 			c.Writer.Header().Set("Content-Type", "application/json")
 		}
 		c.Status(status)
-		_, _ = c.Writer.Write(body)
+		turn := handlers.ObservedProvimuxKeeperTurn(c)
+		observe := status == http.StatusOK && turn != nil
+		if observe {
+			turn.SetWinner(nil)
+			turn.Pending()
+		}
+		n, errWrite := c.Writer.Write(body)
+		if observe {
+			turn.Finish(errWrite == nil && n == len(body) && c.Request.Context().Err() == nil)
+		}
 		return
 	}
 	var retryAfter string
