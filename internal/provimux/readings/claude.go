@@ -153,24 +153,11 @@ func SettleClaudeWrite(r *Reading, f Facts, generatedAt Instant, answer AttemptK
 	if total != nil && (*total < 0 || *total > maxSafeInteger) {
 		return result
 	}
-	counts := WriteTokens{}
-	if receipt.WriteTokens != nil {
-		counts = *receipt.WriteTokens
+	result.WriteTokens = ResolveClaudeWriteTokens(receipt.BlockTTLs, receipt.WriteTokens, total)
+	if result.WriteTokens == nil {
+		return result
 	}
-	if total != nil {
-		switch singleTTL(receipt.BlockTTLs) {
-		case FiveMinutes:
-			if consistent(counts.Five, *total) && consistent(counts.Hour, 0) {
-				counts = WriteTokens{Five: total, Hour: new(int64(0))}
-				result.WriteTokens = &counts
-			}
-		case OneHour:
-			if consistent(counts.Hour, *total) && consistent(counts.Five, 0) {
-				counts = WriteTokens{Five: new(int64(0)), Hour: total}
-				result.WriteTokens = &counts
-			}
-		}
-	}
+	counts := *result.WriteTokens
 	if !validCount(counts.Five) || !validCount(counts.Hour) || total != nil && *counts.Five+*counts.Hour != *total {
 		return result
 	}
@@ -193,6 +180,30 @@ func SettleClaudeWrite(r *Reading, f Facts, generatedAt Instant, answer AttemptK
 		result.WriteUSD = &usd
 	}
 	return result
+}
+
+// ResolveClaudeWriteTokens preserves reported buckets and partitions a known total
+// only when every observed marker identifies the same retention.
+func ResolveClaudeWriteTokens(ttls []*TTL, split *WriteTokens, total *int64) *WriteTokens {
+	counts := WriteTokens{}
+	if split != nil {
+		counts = *split
+	}
+	if total != nil {
+		switch singleTTL(ttls) {
+		case FiveMinutes:
+			if consistent(counts.Five, *total) && consistent(counts.Hour, 0) {
+				counts = WriteTokens{Five: total, Hour: new(int64(0))}
+				return &counts
+			}
+		case OneHour:
+			if consistent(counts.Hour, *total) && consistent(counts.Five, 0) {
+				counts = WriteTokens{Five: new(int64(0)), Hour: total}
+				return &counts
+			}
+		}
+	}
+	return split
 }
 
 func consistent(reported *int64, inferred int64) bool {

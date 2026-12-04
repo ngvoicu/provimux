@@ -9,6 +9,11 @@
     "to": "2026-11-20"
   },
   "recording": {
+    "pending_receipts": 0,
+    "rejected_submissions": 0,
+    "coverage_gap": null,
+    "partial": false,
+    "integrity_error": false,
     "since": "2026-11-18",
     "persistent": true,
     "saved_at": "2026-11-20T09:14:01.004Z",
@@ -16,11 +21,11 @@
   },
   "prices": {
     "currency": "USD",
-    "rates": "base",
+    "rates": "conditional",
     "providers_dev": {
       "url": "https://providers.dev",
-      "dataset_version": "89105175cb0af1aa",
-      "generated_at": "2026-11-20T04:20:11.000Z"
+      "dataset_version": null,
+      "generated_at": null
     },
     "openrouter": {
       "url": "https://openrouter.ai/api/v1/models",
@@ -54,6 +59,13 @@
       "unclassified": 0
     },
     "cache_hit_rate": 0.9352,
+    "receipts": 0,
+    "unknown_reasons": {},
+    "valuations": {
+      "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+      "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+      "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+    },
     "estimate": {
       "cost_usd": 429.1155,
       "cost_without_cache_usd": 1858.8555,
@@ -64,7 +76,9 @@
       "floating_requests": 0
     },
     "reported_cost": {
+      "charge_nanodollars": 22145526000,
       "usd": 22.145526,
+      "byok_upstream_nanodollars": 0,
       "byok_upstream_usd": 0.0,
       "requests": 208
     }
@@ -97,6 +111,13 @@
             "unclassified": 0
           },
           "cache_hit_rate": 0.9419,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
           "estimate": {
             "cost_usd": 406.845,
             "cost_without_cache_usd": 1796.04,
@@ -107,7 +128,9 @@
             "floating_requests": 0
           },
           "reported_cost": {
+            "charge_nanodollars": 0,
             "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
             "byok_upstream_usd": 0.0,
             "requests": 0
           }
@@ -134,6 +157,13 @@
             "unclassified": 0
           },
           "cache_hit_rate": 0.818,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
           "estimate": {
             "cost_usd": 22.2705,
             "cost_without_cache_usd": 62.8155,
@@ -144,7 +174,9 @@
             "floating_requests": 0
           },
           "reported_cost": {
+            "charge_nanodollars": 22145526000,
             "usd": 22.145526,
+            "byok_upstream_nanodollars": 0,
             "byok_upstream_usd": 0.0,
             "requests": 208
           }
@@ -183,6 +215,13 @@
             "unclassified": 0
           },
           "cache_hit_rate": 0.9419,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
           "estimate": {
             "cost_usd": 406.845,
             "cost_without_cache_usd": 1796.04,
@@ -193,7 +232,9 @@
             "floating_requests": 0
           },
           "reported_cost": {
+            "charge_nanodollars": 0,
             "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
             "byok_upstream_usd": 0.0,
             "requests": 0
           }
@@ -224,6 +265,13 @@
             "unclassified": 0
           },
           "cache_hit_rate": 0.8235,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
           "estimate": {
             "cost_usd": 22.23,
             "cost_without_cache_usd": 62.775,
@@ -234,7 +282,9 @@
             "floating_requests": 0
           },
           "reported_cost": {
+            "charge_nanodollars": 22145526000,
             "usd": 22.145526,
+            "byok_upstream_nanodollars": 0,
             "byok_upstream_usd": 0.0,
             "requests": 208
           }
@@ -265,6 +315,13 @@
             "unclassified": 0
           },
           "cache_hit_rate": 0.0,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
           "estimate": {
             "cost_usd": 0.0405,
             "cost_without_cache_usd": 0.0405,
@@ -275,7 +332,9 @@
             "floating_requests": 0
           },
           "reported_cost": {
+            "charge_nanodollars": 0,
             "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
             "byok_upstream_usd": 0.0,
             "requests": 0
           }
@@ -314,6 +373,13 @@
             "unclassified": 0
           },
           "cache_hit_rate": 0.9531,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
           "estimate": {
             "cost_usd": 326.97,
             "cost_without_cache_usd": 1455.39,
@@ -324,7 +390,9 @@
             "floating_requests": 0
           },
           "reported_cost": {
+            "charge_nanodollars": 0,
             "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
             "byok_upstream_usd": 0.0,
             "requests": 0
           }
@@ -353,6 +421,13 @@
             "unclassified": 0
           },
           "cache_hit_rate": 0.9215,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
           "estimate": {
             "cost_usd": 79.875,
             "cost_without_cache_usd": 340.65,
@@ -363,7 +438,9 @@
             "floating_requests": 0
           },
           "reported_cost": {
+            "charge_nanodollars": 0,
             "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
             "byok_upstream_usd": 0.0,
             "requests": 0
           }
@@ -392,6 +469,13 @@
             "unclassified": 0
           },
           "cache_hit_rate": 0.8235,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
           "estimate": {
             "cost_usd": 22.23,
             "cost_without_cache_usd": 62.775,
@@ -402,7 +486,9 @@
             "floating_requests": 0
           },
           "reported_cost": {
+            "charge_nanodollars": 22145526000,
             "usd": 22.145526,
+            "byok_upstream_nanodollars": 0,
             "byok_upstream_usd": 0.0,
             "requests": 208
           }
@@ -431,6 +517,13 @@
             "unclassified": 0
           },
           "cache_hit_rate": 0.0,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
           "estimate": {
             "cost_usd": 0.0,
             "cost_without_cache_usd": 0.0,
@@ -441,7 +534,9 @@
             "floating_requests": 0
           },
           "reported_cost": {
+            "charge_nanodollars": 0,
             "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
             "byok_upstream_usd": 0.0,
             "requests": 0
           }
@@ -470,6 +565,13 @@
             "unclassified": 0
           },
           "cache_hit_rate": 0.0,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
           "estimate": {
             "cost_usd": 0.0405,
             "cost_without_cache_usd": 0.0405,
@@ -480,7 +582,9 @@
             "floating_requests": 0
           },
           "reported_cost": {
+            "charge_nanodollars": 0,
             "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
             "byok_upstream_usd": 0.0,
             "requests": 0
           }
@@ -508,7 +612,8 @@
         "cache_write_30m_per_mtok": null,
         "cache_write_12h_per_mtok": null
       },
-      "unpriced_reasons": []
+      "unpriced_reasons": [],
+      "row_id": "521012d74666ab8b6c18c86b0e90784325bc64785b1f1a20fdfbe41932e11aa6"
     },
     {
       "provider": "codex",
@@ -528,7 +633,8 @@
         "cache_write_30m_per_mtok": null,
         "cache_write_12h_per_mtok": null
       },
-      "unpriced_reasons": []
+      "unpriced_reasons": [],
+      "row_id": "3a73d9c478f2e5cc18d7207779f21d7f53b29111530c38ac86dcc162c74f034e"
     },
     {
       "provider": "openrouter",
@@ -548,7 +654,8 @@
         "cache_write_30m_per_mtok": null,
         "cache_write_12h_per_mtok": null
       },
-      "unpriced_reasons": []
+      "unpriced_reasons": [],
+      "row_id": "997ae9881787d6e17b62e5b26286900a660045045bccb6460d42ba0470d988d5"
     },
     {
       "provider": "devin",
@@ -556,6 +663,7 @@
       "requests": 90,
       "tokens": 877500,
       "price": null,
+      "row_id": "252b6ac73ce72b5bc888fc8d22bbc895c525095c03eb663f239d30f7bde87af1",
       "unpriced_reasons": [
         "no_price"
       ]
@@ -578,7 +686,8 @@
         "cache_write_30m_per_mtok": null,
         "cache_write_12h_per_mtok": null
       },
-      "unpriced_reasons": []
+      "unpriced_reasons": [],
+      "row_id": "ca98877393e6535bd885a364c4e561c08ff2ace0e8c7f0cccab621eaa4c001c8"
     }
   ],
   "models_truncated": false,

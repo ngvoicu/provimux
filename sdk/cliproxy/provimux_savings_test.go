@@ -47,17 +47,8 @@ func TestProvimuxSavingsCleanStopWrites(t *testing.T) {
 	if err != nil || !found[0] || len(values[0]) == 0 {
 		t.Fatalf("meta not written before the store closed: %v %v", found, err)
 	}
-	var day bool
-	for offset := -1; offset <= 1 && !day; offset++ {
-		key := "provimux:savings:v1:day:" + savingsDay(offset)
-		_, ok, errGet := store.KVGet(context.Background(), key)
-		if errGet != nil {
-			t.Fatal(errGet)
-		}
-		day = ok
-	}
-	if !day {
-		t.Fatal("the file opened again does not hold the day")
+	if got := provimuxSavingsReceiptModels(t, store, savingsDay(0)); got["claude-opus-5-5"] != 1 {
+		t.Fatalf("the reopened store has receipts %v", got)
 	}
 }
 
@@ -73,9 +64,13 @@ func provimuxSavingsModels(t *testing.T, path, day string) map[string]int64 {
 		t.Fatal(err)
 	}
 	defer func() { _ = store.Close() }()
+	out := provimuxSavingsReceiptModels(t, store, day)
 	data, found, err := store.KVGet(context.Background(), "provimux:savings:v1:day:"+day)
-	if err != nil || !found {
-		t.Fatalf("%s: day %s found=%v err=%v", path, day, found, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found {
+		return out
 	}
 	var value struct {
 		Rows []struct {
@@ -88,9 +83,30 @@ func provimuxSavingsModels(t *testing.T, path, day string) map[string]int64 {
 	if err = json.Unmarshal(data, &value); err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]int64{}
 	for _, row := range value.Rows {
 		out[row.M] += row.N.Req
+	}
+	return out
+}
+
+func provimuxSavingsReceiptModels(t *testing.T, store *kvstore.BoltStore, day string) map[string]int64 {
+	t.Helper()
+	out := map[string]int64{}
+	err := store.ProvimuxRange(t.Context(), "provimux:savings:v2:receipt:"+day+":", "", "", func(_ string, value []byte) bool {
+		var receipt struct {
+			Model   string `json:"model"`
+			Outcome string `json:"outcome"`
+		}
+		if err := json.Unmarshal(value, &receipt); err != nil {
+			t.Fatal(err)
+		}
+		if receipt.Outcome == "success" {
+			out[receipt.Model]++
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	return out
 }

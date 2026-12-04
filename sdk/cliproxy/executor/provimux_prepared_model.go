@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/binary"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"io"
 	"mime"
 	"net"
@@ -32,6 +33,11 @@ type ProvimuxSentRequest struct {
 	// detached: the request was made on another context than the attempt's own. It is not known to be the attempt's:
 	// it never names an entry, though it can still be the answering executor's housekeeping.
 	detached bool
+
+	entry                        readings.Ref
+	facts                        readings.Facts
+	blockTTLs                    []*readings.TTL
+	unifiedStatus, overageStatus string
 
 	method, path, mediaType string // for the closed housekeeping list
 	empty                   bool   // the request has no body
@@ -118,27 +124,32 @@ func ProvimuxPreparedModel(req *http.Request) (string, bool) {
 // body (or of a form), field 21 of a Connect message to Devin's chat method. unread is true where the body cannot be
 // read again, where a body or a model is in a form the reader does not know, and where two models differ.
 func provimuxModelOf(req *http.Request, mediaType string) (model string, unread bool) {
+	model, _, unread = provimuxModelAndBodyOf(req, mediaType)
+	return
+}
+
+func provimuxModelAndBodyOf(req *http.Request, mediaType string) (model, body string, unread bool) {
 	pathModel, pathUnread := provimuxPathModel(req.URL)
 	if pathUnread {
-		return "", true
+		return "", "", true
 	}
 	body, readable := provimuxBodyOf(req)
 	if readable {
 		body, readable = provimuxDecode(body, provimuxEncodings(req.Header))
 	}
 	if !readable {
-		return "", true
+		return "", "", true
 	}
 	bodyModel, bodyUnread := provimuxBodyModel(req.URL.Path, mediaType, body)
 	switch {
 	case bodyUnread, !utf8.ValidString(bodyModel):
-		return "", true
+		return "", "", true
 	case pathModel != "" && bodyModel != "" && pathModel != bodyModel:
-		return "", true
+		return "", "", true
 	case pathModel != "":
-		return pathModel, false
+		return pathModel, body, false
 	}
-	return bodyModel, false
+	return bodyModel, body, false
 }
 
 // provimuxBodyOf reads req's body again, from GetBody, as a string that lives only while the model is read: "" for a
