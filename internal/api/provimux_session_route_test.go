@@ -171,6 +171,98 @@ func srAPIClock(t *testing.T, at time.Time) {
 	t.Cleanup(restore)
 }
 
+func (f *srAPIFixture) binding(header http.Header) auth.ProvimuxSessionRoute {
+	f.t.Helper()
+	code, body := f.show("sk-sr-one", header, `{"model":"`+srAPIModel+`"}`)
+	if code != http.StatusOK {
+		f.t.Fatalf("show: %d %s", code, body)
+	}
+	var show auth.ProvimuxSessionRoute
+	mustUnmarshal(f.t, body, &show)
+	return show
+}
+
+func TestProvimuxSessionRouteRenewalKeepsToken(t *testing.T) {
+	for _, name := range []string{"X-Session-Affinity", "X-Claude-Code-Session-Id", "Session_id", "Session-Id"} {
+		t.Run(name, func(t *testing.T) {
+			f := newSRAPIFixture(t)
+			header := make(http.Header)
+			header.Set(name, "renewed-binding")
+			f.turn("sk-sr-one", header)
+			first := f.binding(header)
+			if first.Binding == nil || *first.Binding == "" {
+				t.Fatal("first answer produced no token")
+			}
+			for i := 1; i <= 5; i++ {
+				f.turn("sk-sr-one", header)
+				after := f.binding(header)
+				if after.Binding == nil || *after.Binding != *first.Binding {
+					t.Fatalf("renewal %d changed the token", i)
+				}
+			}
+		})
+	}
+}
+
+func TestProvimuxSessionRouteManagementReleaseEndsTheLife(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "fixture-management-password")
+	for _, selector := range []string{"session_id", "name"} {
+		for _, tc := range []struct {
+			name  string
+			delay time.Duration
+		}{
+			{"immediate", 0},
+			{"after TTL", 2 * time.Hour},
+		} {
+			t.Run(selector+"/"+tc.name, func(t *testing.T) {
+				f := newSRAPIFixture(t)
+				start := time.Now()
+				srAPIClock(t, start)
+				header := http.Header{"X-Session-Affinity": {"management-release"}}
+				f.turn("sk-sr-one", header)
+				first := f.binding(header)
+				if first.Binding == nil || *first.Binding == "" || first.Bound == nil || first.Bound.Route.Priority != 10 {
+					t.Fatal("expected the first binding on the high account")
+				}
+				target := "affinity:management-release"
+				if selector == "name" {
+					for _, a := range f.manager.List() {
+						if a.Priority() == 10 {
+							target = a.ID
+						}
+					}
+				}
+				req := httptest.NewRequest(http.MethodDelete, "/v8/management/routing/session-affinity?"+selector+"="+target, nil)
+				req.RemoteAddr = "127.0.0.1:1234"
+				req.Header.Set("Authorization", "Bearer fixture-management-password")
+				out := httptest.NewRecorder()
+				f.server.engine.ServeHTTP(out, req)
+				if out.Code != http.StatusOK || f.binding(header).Conversation != "not-bound" {
+					t.Fatalf("management DELETE failed to remove binding: %d %s", out.Code, out.Body.String())
+				}
+				srAPIClock(t, start.Add(tc.delay))
+				f.turn("sk-sr-one", header)
+				current := f.binding(header)
+				if current.Binding == nil || *current.Binding == *first.Binding || current.Bound == nil || current.Bound.Route != first.Bound.Route {
+					t.Fatal("expected a new token on the same account")
+				}
+				code, body := f.release("sk-sr-one", header, fmt.Sprintf(`{"model":%q,"expect":%q}`, srAPIModel, *first.Binding))
+				if code != http.StatusConflict {
+					t.Fatalf("stale release: %d %s", code, body)
+				}
+				var conflict auth.ProvimuxSessionRoute
+				mustUnmarshal(t, body, &conflict)
+				if conflict.Binding == nil || *conflict.Binding != *current.Binding {
+					t.Fatal("conflict did not report the replacement binding")
+				}
+				if after := f.binding(header); after.Binding == nil || *after.Binding != *current.Binding {
+					t.Fatal("stale release changed the replacement")
+				}
+			})
+		}
+	}
+}
+
 // TestProvimuxSessionRouteClientPaths: a conversation that fell back is shown to the key that used it, released by
 // it, and the next turn goes to the first route; every answer matches the contract (row 12).
 func TestProvimuxSessionRouteClientPaths(t *testing.T) {
