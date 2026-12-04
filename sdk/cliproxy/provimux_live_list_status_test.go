@@ -56,23 +56,23 @@ func provimuxLiveLogin(id, provider string) *coreauth.Auth {
 func TestProvimuxLiveListStateCovered(t *testing.T) {
 	provimuxLiveTestReset(t)
 	source := provimuxLiveListSource{}
-	for _, provider := range source.Providers() {
+	for _, provider := range liveModelListProviders() {
 		auth := provimuxLiveLogin("pmx-"+provider, provider)
 		if provider == "gemini" {
 			// Gemini has no login here: a key on Google's own host is asked.
 			auth = &coreauth.Auth{ID: "pmx-gemini-key", Provider: "gemini", Attributes: map[string]string{"api_key": "k"}}
 		}
-		if !source.State(auth).Covered {
+		if !source.state(auth).covered {
 			t.Fatalf("%s not covered", provider)
 		}
 	}
 	ownHost := &coreauth.Auth{ID: "pmx-gemini-own", Provider: "gemini", Attributes: map[string]string{"api_key": "k", "base_url": "https://gemini.internal.example"}}
-	if source.State(ownHost).Covered {
+	if source.state(ownHost).covered {
 		t.Fatal("a Gemini key with its own base URL must never be asked")
 	}
 	key := &coreauth.Auth{ID: "pmx-key", Provider: "claude", Attributes: map[string]string{"api_key": "k"}}
 	for name, auth := range map[string]*coreauth.Auth{"claude api key": key, "gemini login": provimuxLiveLogin("pmx-gemini", "gemini")} {
-		if source.State(auth).Covered {
+		if source.state(auth).covered {
 			t.Fatalf("%s covered", name)
 		}
 	}
@@ -85,13 +85,13 @@ func TestProvimuxLiveListStateAfterPut(t *testing.T) {
 	now := time.Date(2026, 11, 19, 16, 10, 44, 0, time.UTC)
 	provimuxLiveClock(t, now)
 	liveModelLists.put(auth.ID, liveModelList{identity: liveModelListIdentity(auth), ids: map[string]struct{}{"a": {}, "b": {}}, fetchedAt: now})
-	state := provimuxLiveListSource{}.State(auth)
-	if !state.HasList || !state.FetchedAt.Equal(now) || state.ListedModels != 2 || state.Failure != nil || state.Fetching {
+	state := provimuxLiveListSource{}.state(auth)
+	if !state.hasList || !state.fetchedAt.Equal(now) || state.listedModels != 2 || state.failure != nil || state.fetching {
 		t.Fatalf("state after put = %+v", state)
 	}
 	other := provimuxLiveLogin("pmx-put", "claude")
 	other.Metadata["email"] = "someone-else@example.com"
-	if (provimuxLiveListSource{}).State(other).HasList {
+	if (provimuxLiveListSource{}).state(other).hasList {
 		t.Fatal("a list of another account counts as held")
 	}
 }
@@ -120,12 +120,12 @@ func TestProvimuxLiveListStateAfterFail(t *testing.T) {
 		{errors.New("no claude executor"), "other", 0},
 	} {
 		provimuxFail(auth, now, tc.err)
-		state := provimuxLiveListSource{}.State(auth)
-		if state.Failure == nil {
+		state := provimuxLiveListSource{}.state(auth)
+		if state.failure == nil {
 			t.Fatalf("%v: state = %+v", tc.err, state)
 		}
-		if !state.Failure.At.Equal(now) || state.Failure.Category != tc.category || state.Failure.HTTPStatus != tc.status {
-			t.Fatalf("%v: failure = %+v, want %s/%d", tc.err, state.Failure, tc.category, tc.status)
+		if !state.failure.At.Equal(now) || state.failure.Category != tc.category || state.failure.HTTPStatus != tc.status {
+			t.Fatalf("%v: failure = %+v, want %s/%d", tc.err, state.failure, tc.category, tc.status)
 		}
 	}
 }
@@ -140,11 +140,11 @@ func TestProvimuxLiveListStateReplacedAccount(t *testing.T) {
 	provimuxFail(old, now, errors.New("HTTP 401 from /v1/models"))
 	replacement := provimuxLiveLogin("pmx-replaced", "claude")
 	replacement.Metadata["email"] = "someone-else@example.com"
-	state := provimuxLiveListSource{}.State(replacement)
-	if state.Failure != nil || state.HasList {
-		t.Fatalf("replacement state = %+v (failure %+v)", state, state.Failure)
+	state := provimuxLiveListSource{}.state(replacement)
+	if state.failure != nil || state.hasList {
+		t.Fatalf("replacement state = %+v (failure %+v)", state, state.failure)
 	}
-	if (provimuxLiveListSource{}).State(old).Failure == nil {
+	if (provimuxLiveListSource{}).state(old).failure == nil {
 		t.Fatal("the old account's own failure is gone")
 	}
 }
@@ -155,8 +155,8 @@ func TestProvimuxLiveListStateFailureWithoutNote(t *testing.T) {
 	auth := provimuxLiveLogin("pmx-nonote", "meta")
 	now := time.Date(2026, 11, 19, 17, 0, 0, 0, time.UTC)
 	liveModelLists.fail(auth.ID, now)
-	state := provimuxLiveListSource{}.State(auth)
-	if state.Failure != nil {
+	state := provimuxLiveListSource{}.state(auth)
+	if state.failure != nil {
 		t.Fatalf("a retry without a note of this account = %+v", state)
 	}
 }
@@ -169,7 +169,7 @@ func TestProvimuxLiveListSuccessClearsFailure(t *testing.T) {
 	provimuxLiveClock(t, now.Add(time.Minute))
 	provimuxFail(auth, now, errors.New("HTTP 500 from /v1/models"))
 	liveModelLists.put(auth.ID, liveModelList{identity: liveModelListIdentity(auth), ids: map[string]struct{}{"a": {}}, fetchedAt: now.Add(time.Minute)})
-	if state := (provimuxLiveListSource{}).State(auth); state.Failure != nil || !state.HasList {
+	if state := (provimuxLiveListSource{}).state(auth); state.failure != nil || !state.hasList {
 		t.Fatalf("state after success = %+v", state)
 	}
 	if n := provimuxLiveListNoteCount(); n != 0 {
@@ -219,7 +219,7 @@ func TestProvimuxLiveListNotesOfRemovedLogins(t *testing.T) {
 		provimuxFail(provimuxLiveLogin(fmt.Sprintf("pmx-removed-%d", i), "claude"), now, errors.New("HTTP 401 from /v1/models"))
 	}
 	liveModelLists.forget(map[string]struct{}{})
-	provimuxLiveListSource{}.State(provimuxLiveLogin("pmx-other", "claude"))
+	provimuxLiveListSource{}.state(provimuxLiveLogin("pmx-other", "claude"))
 	if n := provimuxLiveListNoteCount(); n != 0 {
 		t.Fatalf("notes of removed logins kept: %d", n)
 	}
@@ -232,15 +232,15 @@ func TestProvimuxLiveListNewerFailureSurvivesReads(t *testing.T) {
 	auth := provimuxLiveLogin("pmx-newer", "claude")
 	first := time.Date(2026, 11, 19, 17, 0, 0, 0, time.UTC)
 	provimuxFail(auth, first, errors.New("HTTP 500 from /v1/models"))
-	provimuxLiveListSource{}.State(auth)
+	provimuxLiveListSource{}.state(auth)
 	liveModelLists.fail(auth.ID, first.Add(time.Hour)) // a newer failure: the old note no longer matches
-	if state := (provimuxLiveListSource{}).State(auth); state.Failure != nil {
-		t.Fatalf("an older failure's note reported for a newer failure: %+v", state.Failure)
+	if state := (provimuxLiveListSource{}).state(auth); state.failure != nil {
+		t.Fatalf("an older failure's note reported for a newer failure: %+v", state.failure)
 	}
 	noteLiveModelListFailure(auth.ID, liveModelListIdentity(auth), errors.New("HTTP 401 from /v1/models"))
-	state := provimuxLiveListSource{}.State(auth)
-	if state.Failure == nil || state.Failure.HTTPStatus != 401 || !state.Failure.At.Equal(first.Add(time.Hour)) {
-		t.Fatalf("newer failure = %+v", state.Failure)
+	state := provimuxLiveListSource{}.state(auth)
+	if state.failure == nil || state.failure.HTTPStatus != 401 || !state.failure.At.Equal(first.Add(time.Hour)) {
+		t.Fatalf("newer failure = %+v", state.failure)
 	}
 }
 
@@ -250,22 +250,22 @@ func TestProvimuxLiveListStateInFlight(t *testing.T) {
 	if !liveModelLists.start(auth.ID) {
 		t.Fatal("start")
 	}
-	if !(provimuxLiveListSource{}).State(auth).Fetching {
+	if !(provimuxLiveListSource{}).state(auth).fetching {
 		t.Fatal("running fetch not reported")
 	}
 	liveModelLists.finish(auth.ID)
-	if (provimuxLiveListSource{}).State(auth).Fetching {
+	if (provimuxLiveListSource{}).state(auth).fetching {
 		t.Fatal("finished fetch still reported")
 	}
 }
 
-// Registered at init: in this binary, which links sdk/cliproxy, the endpoint answers 200, not 503.
-func TestProvimuxLiveListSourceRegisteredAtInit(t *testing.T) {
+// Registered at init: in this binary, which links sdk/cliproxy, model-lists answers 200, not 503.
+func TestProvimuxModelListSourceRegisteredAtInit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
-	ctx.Request = httptest.NewRequest(http.MethodGet, "/v8/management/provimux/live-lists", nil)
-	management.NewHandlerWithoutConfigFilePath(&config.Config{}, nil).ProvimuxLiveLists(ctx)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v8/management/provimux/model-lists", nil)
+	management.NewHandlerWithoutConfigFilePath(&config.Config{}, nil).ProvimuxModelLists(ctx)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body.String())
 	}
@@ -291,9 +291,9 @@ func TestProvimuxLiveListFetcherRecordsFailure(t *testing.T) {
 	}
 	svc.refreshLiveModelLists(t.Context(), true)
 	liveModelLists.fetches.Wait()
-	state := provimuxLiveListSource{}.State(auth)
-	if state.HasList || state.Failure == nil || state.Failure.HTTPStatus != http.StatusUnauthorized || state.Failure.Category != "http_status" {
-		t.Fatalf("state after a 401 = %+v (failure %+v)", state, state.Failure)
+	state := provimuxLiveListSource{}.state(auth)
+	if state.hasList || state.failure == nil || state.failure.HTTPStatus != http.StatusUnauthorized || state.failure.Category != "http_status" {
+		t.Fatalf("state after a 401 = %+v (failure %+v)", state, state.failure)
 	}
 }
 
@@ -336,21 +336,23 @@ func TestProvimuxLiveListRefreshLaterThanClick(t *testing.T) {
 			gin.SetMode(gin.TestMode)
 			recorder := httptest.NewRecorder()
 			ctx, _ := gin.CreateTestContext(recorder)
-			ctx.Request = httptest.NewRequest(http.MethodGet, "/v8/management/provimux/live-lists", nil)
-			management.NewHandlerWithoutConfigFilePath(cfg, svc.coreManager).ProvimuxLiveLists(ctx)
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/v8/management/provimux/model-lists", nil)
+			management.NewHandlerWithoutConfigFilePath(cfg, svc.coreManager).ProvimuxModelLists(ctx)
 			var body struct {
 				Logins []struct {
-					Fetching    bool    `json:"fetching"`
-					FetchedAt   *string `json:"fetched_at"`
-					LastFailure *struct {
-						At string `json:"at"`
-					} `json:"last_failure"`
+					Live struct {
+						Fetching    bool    `json:"fetching"`
+						FetchedAt   *string `json:"fetched_at"`
+						LastFailure *struct {
+							At string `json:"at"`
+						} `json:"last_failure"`
+					} `json:"live"`
 				} `json:"logins"`
 			}
 			if errDecode := json.Unmarshal(recorder.Body.Bytes(), &body); errDecode != nil || len(body.Logins) != 1 {
 				t.Fatalf("decode %s: %v", recorder.Body.String(), errDecode)
 			}
-			row := body.Logins[0]
+			row := body.Logins[0].Live
 			field := ""
 			switch {
 			case status == http.StatusOK && row.FetchedAt != nil:

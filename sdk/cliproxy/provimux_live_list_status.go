@@ -13,7 +13,7 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-// Provimux: the live-model-list fetcher's state for GET /v8/management/provimux/live-lists. It reads
+// Provimux: the live-model-list fetcher's state for GET /v8/management/provimux/model-lists. It reads
 // the store of live_model_lists.go (same package, unexported) and copies scalars only. The one line
 // the fetcher calls, noteLiveModelListFailure, keeps what kind of failure the last fetch was, which
 // the store does not hold. No error text is kept: errors can carry a provider's response body or a
@@ -126,18 +126,23 @@ func provimuxLiveListFailureOf(err error) (string, int) {
 
 type provimuxLiveListSource struct{}
 
-func (provimuxLiveListSource) Providers() []string {
-	return liveModelListProviders()
+type provimuxLiveListState struct {
+	covered      bool
+	hasList      bool
+	fetchedAt    time.Time
+	listedModels int
+	fetching     bool
+	failure      *management.ProvimuxLiveListFailure
 }
 
-// State reads the store and the failure note under both locks, so a failure recorded meanwhile is
+// state reads the store and the failure note under both locks, so a failure recorded meanwhile is
 // either seen whole or not at all. Only observations of the login's current account are reported:
 // a list or failure of an earlier account in the same auth file is not.
-func (provimuxLiveListSource) State(auth *coreauth.Auth) management.ProvimuxLiveListState {
+func (provimuxLiveListSource) state(auth *coreauth.Auth) provimuxLiveListState {
 	if liveModelListProvider(auth) == "" || keyFixedAttr(auth) {
-		return management.ProvimuxLiveListState{}
+		return provimuxLiveListState{}
 	}
-	state := management.ProvimuxLiveListState{Covered: true}
+	state := provimuxLiveListState{covered: true}
 	identity := liveModelListIdentity(auth)
 	liveModelLists.mu.Lock()
 	defer liveModelLists.mu.Unlock()
@@ -145,17 +150,15 @@ func (provimuxLiveListSource) State(auth *coreauth.Auth) management.ProvimuxLive
 	defer provimuxLiveListNotes.mu.Unlock()
 	provimuxPruneLiveListNotesLocked()
 	if list, ok := liveModelLists.lists[auth.ID]; ok && list.identity == identity && liveModelListHeld(list, liveModelListNow()) {
-		state.HasList = true
-		state.FetchedAt = list.fetchedAt
-		state.ListedModels = len(list.ids)
+		state.hasList = true
+		state.fetchedAt = list.fetchedAt
+		state.listedModels = len(list.ids)
 	}
-	_, state.Fetching = liveModelLists.inFlight[auth.ID]
+	_, state.fetching = liveModelLists.inFlight[auth.ID]
 	// A note counts while the store still holds the failure it was made for (the prune above) and
 	// only for the account it was made for.
 	if note, ok := provimuxLiveListNotes.notes[auth.ID]; ok && note.identity == identity {
-		state.Failure = &management.ProvimuxLiveListFailure{At: note.retry.Add(-liveModelListRetry), Category: note.category, HTTPStatus: note.status}
+		state.failure = &management.ProvimuxLiveListFailure{At: note.retry.Add(-liveModelListRetry), Category: note.category, HTTPStatus: note.status}
 	}
 	return state
 }
-
-func init() { management.SetProvimuxLiveListSource(provimuxLiveListSource{}) }

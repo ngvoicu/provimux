@@ -74,7 +74,7 @@ from source: [Install](#install).
 5. **New models without editing the config, and only the ones you want.** OpenRouter and other OpenAI-compatible
    entries can [discover new models on refresh](#model-lists-for-api-keys). Claude, OpenAI, xAI, Meta and Gemini keys
    with configured model rows can do this too. Vertex and Interactions keys are excluded. One switch,
-   [Serve only my names](#serve-only-my-names), serves only the names you chose.
+   [Serve only virtual models](#serve-only-virtual-models), serves only your virtual models.
 6. **For a team.** [One client key per person](#for-a-team), removed without touching the others; usage and cost
    estimates per client key on Savings; [a web console](#the-console-provimux-ui) to add, fix and turn off keys; and
    [Pi](#works-with-pi) support.
@@ -119,9 +119,9 @@ from source: [Install](#install).
 - **[Model lists for API keys that keep themselves up to date](#model-lists-for-api-keys).** A key with its own
   models (every OpenAI-compatible entry, such as OpenRouter) also offers the models its service lists, without a
   save in the console; `excluded-models` and `fixed-models` keep it to what you want.
-- **[Serve only my names](#serve-only-my-names).** One switch, off by default: only the names you set (your aliases,
-  and the names you keep) are listed and served; every other name is treated as excluded, and a tool that asks for one
-  is told why.
+- **[Serve only virtual models](#serve-only-virtual-models).** One switch, off by default: only your virtual models
+  (the names your config sets, and the models you keep) are listed and served; every other model is treated as
+  excluded, and a tool that asks for one is told why.
 - **[The right context and output limits](#the-right-context-and-output-limits-for-configured-models)** for the
   models you declare under an API key.
 - **[Its own console pages](#the-console-provimux-ui)** in provimux-ui: **Accounts**, **Models** (every name you can
@@ -413,8 +413,8 @@ Provimux creates the new folder readable by you alone. The old folder keeps what
 Add API keys under `api-keys` in your config: `claude` (Anthropic), `codex` (OpenAI), `gemini`, `vertex`, `xai`,
 `meta`, and `openai-compatibility` for OpenRouter and other OpenAI-compatible services. For a company, use API keys and
 cloud accounts (for example Vertex), billed to the company under its own agreement with the provider. Give a key a
-`priority` to set the order in which keys of one model are tried, and `models` rows with an `alias` to give models
-names of your own.
+`priority` to set the order in which keys of one model are tried, and `models` rows with an `alias` to make virtual
+models.
 
 Logins: see [Subscription logins](#subscription-logins).
 
@@ -474,8 +474,8 @@ Provimux's web console is [provimux-ui](https://github.com/ngvoicu/provimux-ui),
 in the providers.dev look, with Provimux's own pages: **Accounts**, every API key (and any login) in one list, with
 its state and its priority (Working means the key is on and Provimux has recorded no cooldown or refusal for it,
 not that a call to it succeeded: a key nobody has used yet shows Working); **Models**, every model name you can send, with the keys that serve it in the
-order Provimux tries them, the cooldowns it recorded and where each list comes from, your own names, and the switch
-[Serve only my names](#serve-only-my-names); and **Savings**, cost estimates by provider, model and client key, and
+order Provimux tries them, the cooldowns it recorded and where each list comes from, your virtual models, and the switch
+[Serve only virtual models](#serve-only-virtual-models); and **Savings**, cost estimates by provider, model and client key, and
 what prompt caching was worth. The original's pages stay one click away, under Advanced settings.
 [Its README](https://github.com/ngvoicu/provimux-ui/blob/main/.github/README.md#provimuxs-own-pages) describes each
 page.
@@ -719,8 +719,8 @@ curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
   account's `answered`, else its `expected`.
 - **`expected` is never a guess.** It is `null` wherever the executor still decides the host or the model (Antigravity,
   Devin, Vertex, Copilot, Meta, Kimi), where a payload rule can reach the model, where the account sets its own `Host`
-  or credential header, over an upstream WebSocket, for a pool, for a request that sends no model, and wherever a
-  plugin took part. Reading the list moves no routing.
+  or credential header, over an upstream WebSocket, for a virtual model with several provider models on one account, for
+  a request that sends no model, and wherever a plugin took part. Reading the list moves no routing.
 - **The model lists use the same entries.** The Claude, Gemini, Codex client and Grok Shell lists, and the console's
   routes, give a model's window, output limit, levels and kinds of input from the entries its routes name, read by
   providers.dev's rules; where none is named, or one account serving the name names none, they say nothing (`null`,
@@ -779,12 +779,12 @@ management key later hides the endpoint (404) but recording continues: the total
 - A client key appears as an id only this server can compute (an HMAC with a secret in the local store) and, for a key
   of 16 characters or more, its last 4 characters. No response, log or stored value carries a key, a token, an auth
   ID, an account email or a base URL beyond its host. Stock CLIProxyAPI answers 404 on the path.
-- Rows count a request under the model the account ran: an alias's traffic under the vendor's model, without an
+- Rows count a request under the model the account ran: a virtual model's traffic under the provider model, without an
   account's prefix. `include=requested_models` adds `requested_models`: requests and tokens by the name the client
-  sent (an alias, a prefixed name, without a thinking suffix, in the case it was sent), over the whole range, filters
+  sent (a virtual model, a prefixed name, without a thinking suffix, in the case it was sent), over the whole range, filters
   aside. It is recorded since the version that added it; `requested_models.from` is the first day that has it, and
   earlier days count only in the rows. Names recorded before the version that kept their case are lower case: a
-  tool that sent `B-Coder` then shows as `b-coder`, which only-my-names (exact names) does not take for `B-Coder`. Nothing else in the answer changes.
+  tool that sent `B-Coder` then shows as `b-coder`, which Serve only virtual models (exact names) does not take for `B-Coder`. Nothing else in the answer changes.
 
 The contract is [`openapi.yaml`](provimux/design/savings/openapi.yaml), with example answers next to it.
 
@@ -860,60 +860,74 @@ account serving a model, and marks a model a key learned.
 - `models.live-lists: false` turns this off for every key and login. A service that lists non-chat models
   (embeddings, speech) offers them too; hide them with `excluded-models`.
 
-### Serve only my names
+### Virtual models
 
-**What you get.** With `models.only-my-names.enabled: true`, the gateway lists and serves only the names you set; every
-other name is treated as an excluded model is: it is not listed to clients, and a request for it is refused. Your
-accounts keep registering exactly what they offer; the switch decides what clients see and may ask for. A name you set
-is one your config sets, and nothing else:
+A **virtual model** is a model name you set in Provimux, such as `opus`: your tools ask for it like any other model.
+Provimux answers it with a **provider model** (the model as an account's provider names it, such as `claude-opus-5-5`
+at Anthropic or `anthropic/claude-opus-5.5` at OpenRouter) on one of your accounts, trying the accounts behind it in
+your order.
+
+CLIProxyAPI's config calls it an `alias`: an `alias` on a `models` row or an `oauth-model-alias` row defines a virtual
+model. Your config sets a virtual model in one of three places:
 
 1. the `alias` of a `models` row of an API key or an `openai-compatibility` entry, when it differs from the row's `name`;
 2. the `alias` of an `oauth-model-alias` row;
-3. a name under `models.only-my-names.keep`: a model kept under its vendor's name (`claude-opus-5-5`,
+3. an entry under `models.only-virtual-models.keep` (a provider model served under its own name, on every account that
+   offers it).
+
+### Serve only virtual models
+
+**What you get.** With `models.only-virtual-models.enabled: true`, the gateway lists and serves only your virtual
+models; every other model is treated as an excluded model is: it is not listed to clients, and a request for it is
+refused. Your accounts keep registering exactly what they offer; the switch decides what clients see and may ask for. A
+virtual model is one your config sets, and nothing else:
+
+1. the `alias` of a `models` row of an API key or an `openai-compatibility` entry, when it differs from the row's `name`;
+2. the `alias` of an `oauth-model-alias` row;
+3. a name under `models.only-virtual-models.keep`: a provider model kept under its own name (`claude-opus-5-5`,
    `devin/claude-opus-4.6`, `team-a/gpt-5.5`). Exact names only; an entry with `*`, and `auto` (which clients send
    for "the first available model"), are ignored, with a warning in the log (a pattern would let tomorrow's models in
    without your word).
 
-A copy of one of your names under a `prefix` your config gives a key or provider entry is yours too: with
-`prefix: crew` on an entry and `mine` yours, `crew/mine` is served. An alias written in a login's own file is not
-one of your names, and a prefix written only in a login's own file is not one the config gives: the status lists such
-a name, or such a copy, with the other names, and one click on the console (or the full name under `keep`) makes it
-yours. So what is yours follows from the saved config alone, and a request is answered from the rule of one saved
-config and the name it asks for, whatever the accounts are registering at that moment.
+A virtual model under a `prefix` your config gives a key or provider entry is served too: with
+`prefix: crew` on an entry and `mine` a virtual model, `crew/mine` is served. An alias written in a login's own file is
+not a virtual model, and a prefix written only in a login's own file is not one the config gives: the status lists such
+a name, or such a copy, with the other names, and one click on the console (or the full name under `keep`) makes it a
+virtual model. So what is served follows from the saved config alone, and a request is answered from the rule of one
+saved config and the name it asks for, whatever the accounts are registering at that moment.
 
 Names are compared exactly, as a request is matched to a model: trimmed, and nothing else. `keep: [mixed-case]` does
-not make `Mixed-Case` yours, and a request must spell the name as you wrote it: with the switch on, `MINE` is refused
-when your name is `mine` (with the switch off CLIProxyAPI would also try the lower-case spelling). A name with a
-thinking suffix is served when its name without it is yours: `opus(high)` when `opus` is.
+not make `Mixed-Case` a virtual model, and a request must spell the name as you wrote it: with the switch on, `MINE` is
+refused when your virtual model is `mine` (with the switch off CLIProxyAPI would also try the lower-case spelling). A
+name with a thinking suffix is served when its name without it is a virtual model: `opus(high)` when `opus` is.
 
 **Why it matters.** Logins, live lists and keys that learn their service's list offer hundreds of names. With the
-switch on, your tools see the names you chose and nothing else, and a model a provider adds tomorrow stays out until
-you name it.
+switch on, your tools see your virtual models and nothing else, and a model a provider adds tomorrow stays out until
+you set it.
 
 **How to use it.**
 
 ```yaml
 models:
-  only-my-names:
+  only-virtual-models:
     enabled: true
     keep:
       - claude-opus-5-5
 ```
 
-- It is by name, not by route: when a name is yours, every account that answers it serves it, in the same order and
-  pool as before.
+- It is by name, not by route: every account that answers a virtual model serves it, in the same order as before.
 - Applied on reload, without a restart: the rule is in force for the next list and the next request from the moment
   the reload commits the saved config; no account has to register again. `enabled: false` (or removing the key)
-  brings every name back, and `keep` stays for the next time. Removing an alias from the config stops serving its
-  name at that reload, even while a login still registers it. With the switch on and no name in the config, nothing
-  is served, and the log says so at every reload.
-- A refused name gets the same HTTP 400 and `model_not_found` as an unknown model, with a message that says why:
-  `model gpt-5.5 is not served: this Provimux serves only the names its owner set (models.only-my-names). Keep it on
-  the console's Models page, or ask for a served name (GET /v1/models).` Every refused request gets that message
+  brings every model back, and `keep` stays for the next time. Removing an alias from the config stops serving its
+  name at that reload, even while a login still registers it. With the switch on and no virtual model in the config,
+  nothing is served, and the log says so at every reload.
+- A refused model gets the same HTTP 400 and `model_not_found` as an unknown model, with a message that says why:
+  `model gpt-5.5 is not served: this Provimux serves only its owner's virtual models (models.only-virtual-models). Keep
+  it on the console's Models page, or ask for a served model (GET /v1/models).` Every refused request gets that message
   and is counted, whether or not an account offers the name (the check reads the rule and the name, nothing else).
-- Before turning it on, `GET /v8/management/provimux/names` shows your names (with the ids served through each: its
-  copies under a prefix your config gives, and its spellings with a thinking suffix an account registers) and every
-  other name your accounts offer (what would stop being served), with the accounts behind
+- Before turning it on, `GET /v8/management/provimux/virtual-models` shows your virtual models (with the ids served
+  through each: its copies under a prefix your config gives, and its spellings with a thinking suffix an account
+  registers) and every other model name your accounts offer (what would stop being served), with the accounts behind
   each; once it is on, also which names tools asked for and were refused (in memory, up to 256 names). It is computed
   when asked, from the rule in force and what the accounts register, with the same check every list and request
   passes; its `applied` block names the config whose rule is in force (its ETag), so a save has taken effect once that
@@ -921,62 +935,66 @@ models:
   sent (`include=requested_models`).
 - The management API and the console never depend on the switch: they are the way back. In Home mode the switch does
   not apply.
+- **Upgrading from `models.only-my-names`:** the old key is rejected at startup, on reload and on config writes (HTTP
+  422) with an error naming `models.only-virtual-models`. Rename the key in your config file (`enabled` and `keep` stay
+  as they are).
 
 **What the switch does not cover, or covers differently.**
 
 - **Realtime and live** (`/v1/realtime…`, `/v1/live`): these routes choose a Codex login without naming a registered
   model, so with a Codex login they are served whatever the switch says.
-- **A plugin executor reached through a plugin's model router, for one of your names**: the plugin decides what it
-  runs. For a name that is not yours no router is asked on the request routes, and the request is refused with the
-  setting's message, as is a router's rewrite to a provider or to another model that is not yours. Alpha search
-  (`/v1/alpha/search`) asks its router first, as CLIProxyAPI does, and then checks both the requested name and the
-  router's choice: the router sees the name, nothing is served under it.
+- **A plugin executor reached through a plugin's model router, for one of your virtual models**: the plugin decides what
+  it runs. For a model that is not a virtual model no router is asked on the request routes, and the request is refused
+  with the setting's message, as is a router's rewrite to a provider or to another model that is not a virtual model.
+  Alpha search (`/v1/alpha/search`) asks its router first, as CLIProxyAPI does, and then checks both the requested name
+  and the router's choice: the router sees the name, nothing is served under it.
 - **The Gemini format** (`GET /v1beta/models`) names a model by the name it shows a Gemini client (a plugin executor's
   provider-native name; for an alias spelled `models/gemini-2.5-pro`, the resource `models/gemini-2.5-pro`, which a
-  Gemini client generates as `gemini-2.5-pro`). When that name is not yours, the Gemini list leaves the model out and
-  its detail answers 404, as its generation is refused; the other formats list the name you kept.
+  Gemini client generates as `gemini-2.5-pro`). When that name is not a virtual model, the Gemini list leaves the model
+  out and its detail answers 404, as its generation is refused; the other formats list the name you kept.
 - **A Gemini key whose alias is a full resource name** (`models/gemini-2.5-pro`): keeping the short name
   (`gemini-2.5-pro`) lists the resource and answers its detail, but generation under it is refused, because no account
   registers the short name; CLIProxyAPI routes such an alias the same way with the switch off. Keep the alias's full
   name, or write the alias without `models/`.
 - **A plugin that rewrites the final model list** a client receives: what it adds is shown (the switch filters the
   lists the gateway builds, not what a plugin writes over them); a request for it is still refused.
-- **The Responses WebSocket** (`GET /v1/responses`): a prewarm (`response.create` with `generate: false`) for a name
-  that is not yours is acknowledged by CLIProxyAPI itself (`response.created`, `response.completed`) without asking a
-  provider; the generating request is refused, and CLIProxyAPI then closes the socket without the setting's message.
-  No model is served and nothing reaches a provider.
+- **The Responses WebSocket** (`GET /v1/responses`): a prewarm (`response.create` with `generate: false`) for a model
+  that is not a virtual model is acknowledged by CLIProxyAPI itself (`response.created`, `response.completed`) without
+  asking a provider; the generating request is refused, and CLIProxyAPI then closes the socket without the setting's
+  message. No model is served and nothing reaches a provider.
 - **Speech and video names**: `/v1/audio/speech` and `/v1/tts` turn `tts-1` and the like into `grok-tts`, and
   `/openai/v1/videos` turns `sora-2` into `grok-imagine-video`, before the switch looks at the name. Keep the fixed
   name (`grok-tts`, `grok-imagine-video`); a refusal, and its count, name it too. Fetching a video by id uses
-  `grok-imagine-video`, so it is refused while that name is not yours.
+  `grok-imagine-video`, so it is refused while that name is not a virtual model.
 - **Claude-shaped model lists** (`GET /v1/models` with `Anthropic-Version`, or Claude Code): CLIProxyAPI shows its own
-  generated Claude-like id for each served name and accepts it; it reaches the model behind your name, so nothing you
-  did not keep is served through it.
+  generated Claude-like id for each served virtual model and accepts it; it reaches the model behind your virtual model,
+  so nothing you did not keep is served through it.
 - **An exchange under way when the rule changes** (a stream, a WebSocket session's follow-up on its login) finishes
   under the rule it started with.
-- **A request for `auto` already under way when the switch is turned on** is resolved from the names served after the
-  save: it may be answered by another of your names than a moment before, or, if none is eligible, refused with
-  CLIProxyAPI's own error.
-- **A login being replaced by another**: the account count the status shows for a name can be one read behind while
-  the replacement happens; the next read is right.
-- **A name no account offers**: with the switch on it gets the setting's message instead of CLIProxyAPI's
+- **A request for `auto` already under way when the switch is turned on** is resolved from the virtual models served
+  after the save: it may be answered by another of your virtual models than a moment before, or, if none is eligible,
+  refused with CLIProxyAPI's own error.
+- **A login being replaced by another**: the account count the status shows for a virtual model can be one read behind
+  while the replacement happens; the next read is right.
+- **A model no account offers**: with the switch on it gets the setting's message instead of CLIProxyAPI's
   unknown-model words, and takes one of the 256 slots of the refusal count. The machine-readable fields are as before:
   HTTP 400, `invalid_request_error`, `model_not_found`, `param: model`.
-- **Between a save's answer and its reload** the previous rule is in force; `GET /provimux/names` says which.
+- **Between a save's answer and its reload** the previous rule is in force; `GET /v8/management/provimux/virtual-models`
+  says which.
 - **Home mode**: the switch does not apply.
 - **CLIProxyAPI's own management views** (the models of an auth file, `registered_models` of
-  `GET /provimux/model-lists`) show what each account offers, which with the switch on includes names that are
+  `GET /provimux/model-lists`) show what each account offers, which with the switch on includes models that are
   refused.
 
 ### The right context and output limits for configured models
 
-**What you get.** Models you declare under an API key (Claude, Codex, Gemini, Vertex, xAI, Meta), for example an
-alias, report the same context window and output limit as the catalog's model they point to.
+**What you get.** Models you declare under an API key (Claude, Codex, Gemini, Vertex, xAI, Meta), for example a virtual
+model, report the same context window and output limit as the catalog's model they point to.
 
 **Why it matters.** Clients size their conversations and compaction from these numbers. Without the catalog's
 values, Codex-format clients fell back to a generic template and Claude-format clients to made-up defaults:
 
-| An alias of `claude-opus-5-5` on a Claude API key | Context window | Output limit |
+| A virtual model for `claude-opus-5-5` on a Claude API key | Context window | Output limit |
 |---|---|---|
 | CLIProxyAPI 8.0.77 (Codex-format model list) | 500,000 | none |
 | Provimux | 1,000,000 | 128,000 |
@@ -994,14 +1012,15 @@ api-keys:
           alias: "opus"
 ```
 
-- When several accounts serve one alias, the list reports the **smallest** limit among them. `[1m]` variants keep
-  their 1M window, and thinking suffixes are ignored when looking the model up.
+- When several accounts serve one virtual model, the list reports the **smallest** limit among them. `[1m]` variants
+  keep their 1M window, and thinking suffixes are ignored when looking the model up.
 - When one of them has no known limit, no shared limit is published: the model lists send `null` rather than a
   made-up default.
 - OpenAI-compatible entries have no catalog; OpenRouter entries get their limits from
   [OpenRouter built in](#openrouter-built-in).
-- When one model name is served by several accounts (aliases on logins, keys and OpenRouter), set `display-name` on
-  each alias row: the list shows the name of the account registered last, so the same name everywhere keeps it stable.
+- When one model name is served by several accounts (rows on logins, keys and OpenRouter), set `display-name` on
+  each row that sets it: the list shows the name of the account registered last, so the same name everywhere keeps it
+  stable.
 
 ### Conversations keep their account across a restart
 
@@ -1321,9 +1340,10 @@ current or failing, without reading the log.
   (`oauth` or `apikey`), `priority`, the `host` of an API key, the login named as the credentials page names it
   (`name`, `email`, `label`, only for logins that page lists; otherwise `auth_index` identifies it), its limits and
   reasoning levels, and a `recorded_cooldown` (for the credential or for one model, until when, and a reason code).
-  `?model=<id>` (repeatable) narrows the list. While [`models.only-my-names`](#serve-only-my-names) applies, it lists
-  only the names it serves.
-- `GET /v8/management/provimux/model-lists`: per login, the `source` that decides its models (`live`, `published`,
+  `?model=<id>` (repeatable) narrows the list. While [`models.only-virtual-models`](#serve-only-virtual-models) applies,
+  it lists only the models it serves.
+- `GET /v8/management/provimux/model-lists`: the `readings` catalog status (`state`, `dataset_version`, `generated_at`,
+  `fetched_at`, `from_cache`, `last_failure`), and per login, the `source` that decides its models (`live`, `published`,
   `built-in` or `none`), its live list (`held`, `expired` after 7 days, `fetched_at`, `from_cache`, how many models
   it listed, the last failed fetch as a category with the provider's HTTP status), how many models it serves and how
   many of them the catalog doesn't have yet. `?auth_index=<index>` adds that login's models with the source of each
@@ -1332,16 +1352,12 @@ current or failing, without reading the log.
   `no_list_endpoint`), when its list was refreshed and the last failure, the ids it learned (`key.learned`), and its
   rows the service no longer lists (`key.unlisted`); with `?auth_index=` every model it serves, `learned` or a row,
   and whether the service lists it (`listed`).
-- `GET /v8/management/provimux/live-lists`: the older form of the same state, kept for consoles released before
-  `model-lists`: per login, `source` (`live` or `catalog`), when the list was fetched, how many models it listed and
-  how many the login serves, and the last failed fetch as a category (`http_status`, `credentials`,
-  `invalid_response`, `network`, `other`) with the provider's HTTP status. The reason in words stays in the log.
-- `GET /v8/management/provimux/names`: the state of [`models.only-my-names`](#serve-only-my-names): the switch, your
-  names with who set each (`alias` or `keep`), how many accounts serve each and the ids served through it (its copies
-  under an account's prefix, its spellings with a thinking suffix), the `keep` entries it ignores, every other name
-  an account offers with those accounts, the names refused since the switch went on, and `applied` (the ETag and
-  generation of the config whose rule is in force; `applying` is always false). Every registered name is in exactly
-  one of your names and the others, judged as a request for it would be; each answer is built from one rule.
+- `GET /v8/management/provimux/virtual-models`: the state of [`models.only-virtual-models`](#serve-only-virtual-models):
+  the switch, your virtual models with who set each (`alias` or `keep`), how many accounts serve each and the ids served
+  through it (its copies under an account's prefix, its spellings with a thinking suffix), the `keep` entries it
+  ignores, every other name an account offers with those accounts, the names refused since the switch went on, and
+  `applied` (the ETag and generation of the config whose rule is in force). Every registered name is in exactly one of
+  your virtual models and the others, judged as a request for it would be; each answer is built from one rule.
 - They report what Provimux has recorded. They do not predict the router: they don't say which route a request
   would get, whether a route is selectable right now, which route answered last, or when a list is fetched next.
 - No response carries an API key, a token, an auth ID, a base URL beyond its host, or any provider error text. Stock
@@ -1425,21 +1441,15 @@ Antigravity account, that go to neither a model provider nor providers.dev:
   (`https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml`), at startup
   and every 3 hours, through your configured proxy; Antigravity requests then carry that client version.
 
-Provimux also sends one request of its own to providers.dev, unless `models.published-lists: false` (and never in
-home mode): at startup, every 6 hours and on `POST /v8/management/models/refresh`,
-`GET https://providers.dev/api/v1/listings` with a fixed filter (`view=full`, `limit=40` and the same list of
-providers for every user), through your configured proxy. It carries a `User-Agent` of `provimux/<version>` and the
-`ETag` of the last answer providers.dev gave, and nothing else: no key, no account, no model you use and nothing
-about your requests. providers.dev sees what any web server sees, the address the request comes from. The answer
-only fills a model's name, window, output limit and modalities where neither the vendor's list nor the catalog
-states them.
-
-In the same round and under the same switch, a second request: `GET https://providers.dev/api/v1/entries`, with
-the same fixed list of providers for every user, 200 entries a page, at most 10 pages. It is sent at startup, every
-6 hours and on `POST /v8/management/models/refresh`, through your configured proxy, with the `User-Agent`
-`provimux/<version>` and each page's `ETag`. Nothing about your accounts, models or requests is sent. The answer is
-kept in `model-lists/figures.json`, so a start without network has the entries of the last run, with their dates. A
-dataset dated more than 24 hours ahead of the gateway's clock is refused.
+Provimux also refreshes its providers.dev readings catalog unless `models.published-lists: false` (and never in home
+mode): at startup, every 6 hours and on `POST /v8/management/models/refresh`, it checks
+`GET https://providers.dev/api/v2/meta` and fetches the published provider readings snapshots
+(`GET https://providers.dev/api/v2/readings/{provider}`) for the fixed list of providers, through your configured proxy,
+with `User-Agent: provimux/<version>` and conditional `ETag` headers. Nothing about your keys, accounts, models or
+requests is sent. providers.dev sees what any web server sees, the address the request comes from. The verified snapshot
+is kept in `readings/current.json`, so a start without network has the readings of the last run, and serves
+model limits, gap-filling values and Savings prices from one catalog. A dataset dated more than 24 hours ahead of the
+gateway's clock is refused.
 
 ## Support
 

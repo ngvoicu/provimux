@@ -185,7 +185,7 @@ func containsSecret(raw []byte) bool {
 }
 
 // A Gemini key on Google's host with fixed-models: true and no rows is never asked: its logins row says
-// so (live.supported false, the catalog), as does the older live-lists endpoint.
+// so (live.supported false, the catalog).
 func TestProvimuxKeyStatusFixedGeminiOnGoogle(t *testing.T) {
 	provimuxLiveReset(t)
 	cfg := provimuxOn()
@@ -197,7 +197,7 @@ func TestProvimuxKeyStatusFixedGeminiOnGoogle(t *testing.T) {
 		if !ok || state.Supported == fixed || (fixed && state.Source != "built-in") {
 			t.Fatalf("%s: logins row = %+v (ok %v)", auth.Attributes["api_key"], state, ok)
 		}
-		if covered := (provimuxLiveListSource{}).State(auth).Covered; covered == fixed {
+		if covered := (provimuxLiveListSource{}).state(auth).covered; covered == fixed {
 			t.Fatalf("%s: live-lists covered = %v", auth.Attributes["api_key"], covered)
 		}
 		if _, _, keyRow := (provimuxLiveListSource{}).KeyModelList(cfg, auth, true, false, false); keyRow {
