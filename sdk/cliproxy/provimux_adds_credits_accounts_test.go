@@ -148,7 +148,7 @@ func provimuxCreditsByBearer(t *testing.T, stream bool) {
 		return response, err
 	}))
 
-	// stated reads what both lists state for account now: every row of the account in contract 2 (include=entries) and
+	// stated reads what both lists state for account now: every row of the account in protocol-3 GET /v1/models and
 	// in model-routes must state the same adds.
 	stated := func(account *creditsAccount) map[string]string {
 		t.Helper()
@@ -156,12 +156,14 @@ func provimuxCreditsByBearer(t *testing.T, stream bool) {
 			Data []struct {
 				ID       string `json:"id"`
 				Accounts []struct {
-					Account string             `json:"account"`
-					Adds    *map[string]string `json:"adds"`
+					Forecast *struct {
+						Account string             `json:"account"`
+						Adds    *map[string]string `json:"adds"`
+					} `json:"forecast"`
 				} `json:"accounts"`
 			} `json:"data"`
 		}
-		if err := moejson.Unmarshal(reviewGet(t, h, "/v1/models?include=entries", sentClientKey), &entries); err != nil {
+		if err := moejson.Unmarshal(reviewGetV3(t, h, "/v1/models", sentClientKey), &entries); err != nil {
 			t.Fatal(err)
 		}
 		var routes struct {
@@ -179,13 +181,13 @@ func provimuxCreditsByBearer(t *testing.T, stream bool) {
 		seen := map[string]string{} // "list model" -> adds
 		for _, m := range entries.Data {
 			for _, row := range m.Accounts {
-				if row.Account != account.marker {
+				if row.Forecast == nil || row.Forecast.Account != account.marker {
 					continue
 				}
-				if row.Adds == nil {
-					t.Fatalf("include=entries: the row of %s under %s has no adds", account.name, m.ID)
+				if row.Forecast.Adds == nil {
+					t.Fatalf("protocol-3 models: the row of %s under %s has no adds", account.name, m.ID)
 				}
-				seen["include=entries "+m.ID] = creditsAddsString(*row.Adds)
+				seen["protocol-3 "+m.ID] = creditsAddsString(*row.Forecast.Adds)
 			}
 		}
 		for _, m := range routes.Models {
@@ -199,7 +201,7 @@ func provimuxCreditsByBearer(t *testing.T, stream bool) {
 				seen["model-routes "+m.ID] = creditsAddsString(*row.Adds)
 			}
 		}
-		for _, list := range []string{"include=entries", "model-routes"} {
+		for _, list := range []string{"protocol-3", "model-routes"} {
 			for _, model := range account.models {
 				if _, ok := seen[list+" "+model]; !ok {
 					t.Fatalf("%s: no row of %s under %s (%v)", list, account.name, model, seen)
@@ -278,9 +280,9 @@ func provimuxCreditsByBearer(t *testing.T, stream bool) {
 						t.Fatalf("%s: adds states %v for %s, breakpoint %d of %d carries %q: %s", step, adds, account.name, i, len(points), point, wire)
 					}
 				}
-			case len(adds) == 0:
+			case adds["cache.retention"] == "5m" && len(adds) == 1:
 				if strings.Contains(wire, `"ttl"`) {
-					t.Fatalf("%s: adds states {} for %s; want breakpoints with no ttl (the 5-minute default), sent %s", step, account.name, wire)
+					t.Fatalf("%s: adds states %v for %s; want bare ephemeral breakpoints (the 5-minute default), sent %s", step, adds, account.name, wire)
 				}
 			default:
 				t.Fatalf("%s: adds %v for %s", step, adds, account.name)
@@ -292,11 +294,12 @@ func provimuxCreditsByBearer(t *testing.T, stream bool) {
 		t.Helper()
 		for _, account := range accounts {
 			adds := stated(account)
-			if want := map[string]string{"cache.retention": "1h"}; hour && creditsAddsString(adds) != creditsAddsString(want) {
-				t.Fatalf("%s: %s's adds %v, want %v", step, account.name, adds, want)
+			want := map[string]string{"cache.retention": "5m"}
+			if hour {
+				want["cache.retention"] = "1h"
 			}
-			if !hour && len(adds) != 0 {
-				t.Fatalf("%s: %s's adds %v, want {}", step, account.name, adds)
+			if creditsAddsString(adds) != creditsAddsString(want) {
+				t.Fatalf("%s: %s's adds %v, want %v", step, account.name, adds, want)
 			}
 		}
 	}

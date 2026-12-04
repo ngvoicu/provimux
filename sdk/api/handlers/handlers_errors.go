@@ -225,6 +225,9 @@ func (h *BaseAPIHandler) writeDirectErrorResponse(c *gin.Context, status int, ms
 		}
 	}
 	body := bytes.Clone(msg.Body)
+	if ProvimuxProtocolNegotiated(c) {
+		body = StripProvimuxAnsweredAttemptJSON(body)
+	}
 	appendAPIResponse(c, body)
 	if !c.Writer.Written() && c.Writer.Header().Get("Content-Type") == "" {
 		c.Writer.Header().Set("Content-Type", "application/json")

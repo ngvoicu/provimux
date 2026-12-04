@@ -92,11 +92,13 @@ func TestProvimuxKeyRulesFollowEndpointAcrossReload(t *testing.T) {
 					t.Errorf("status row ok=%v %+v; want fixed, not asked: fixed, 2 configured", ok, row)
 				}
 
-				// The account list a client reads.
+				// The protocol-3 account list a client reads.
 				router := gin.New()
-				router.GET("/v1/models", openai.NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, svc.coreManager)).OpenAIModels)
+				router.GET("/v1/models", openai.NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, svc.coreManager)).ProvimuxModelsV3)
 				rec := httptest.NewRecorder()
-				router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models?include=entries", nil))
+				req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+				req.Header.Set(handlers.ProvimuxProtocolHeader, "3")
+				router.ServeHTTP(rec, req)
 				var offered []string
 				for _, model := range ojson.GetBytes(rec.Body.Bytes(), "data").Array() {
 					for _, account := range model.Get("accounts").Array() {
@@ -107,7 +109,7 @@ func TestProvimuxKeyRulesFollowEndpointAcrossReload(t *testing.T) {
 				}
 				slices.Sort(offered)
 				if !slices.Equal(offered, []string{"shown"}) {
-					t.Errorf("GET /v1/models?include=entries offers %v on the key's account, want [shown]", offered)
+					t.Errorf("GET /v1/models (protocol 3) offers %v on the key's account, want [shown]", offered)
 				}
 
 				// A forced refresh of the live lists leaves the fixed key alone.

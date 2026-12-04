@@ -54,6 +54,7 @@ var cpaReservedResponseHeaders = map[string]struct{}{
 	"X-Provimux-Model-Sent":  {},
 	"X-Provimux-Effort":      {},
 	"X-Provimux-Entry":       {},
+	"X-Provimux-Request-Id":  {},
 }
 
 // IsCPAReservedResponseHeader reports whether a downstream response header is managed by CPA.

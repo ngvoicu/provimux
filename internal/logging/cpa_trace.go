@@ -96,6 +96,10 @@ type cpaTraceState struct {
 	// confirmed is the statement a route confirmed at the write of its answer's first byte: the only statement the
 	// response headers carry.
 	confirmed AuthStatement
+	// provimuxNegotiated marks a protocol-3 negotiated request whose HTTP headers carry
+	// X-Provimux-Request-Id in place of superseded X-Provimux-* credential headers.
+	provimuxNegotiated bool
+	provimuxRequestID  string
 }
 
 func trimmedAuthStatement(statement AuthStatement) AuthStatement {
@@ -236,6 +240,32 @@ func GetGinCPAAuthStatement(c *gin.Context) AuthStatement {
 	return state.getConfirmed()
 }
 
+func (s *cpaTraceState) setProvimuxNegotiation(negotiated bool, requestID string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.provimuxNegotiated = negotiated
+	s.provimuxRequestID = strings.TrimSpace(requestID)
+	s.mu.Unlock()
+}
+
+func (s *cpaTraceState) getProvimuxNegotiation() (bool, string) {
+	if s == nil {
+		return false, ""
+	}
+	s.mu.RLock()
+	negotiated, requestID := s.provimuxNegotiated, s.provimuxRequestID
+	s.mu.RUnlock()
+	return negotiated, requestID
+}
+
+// SetGinProvimuxNegotiated records protocol-3 negotiation and the logical
+// request UUID on the request's trace state before response headers commit.
+func SetGinProvimuxNegotiated(c *gin.Context, requestID string) {
+	ginCPATraceState(c).setProvimuxNegotiation(true, requestID)
+}
+
 // GetGinCPATraceID returns the trace ID stored for the current request.
 func GetGinCPATraceID(c *gin.Context) string {
 	if c == nil {
@@ -325,6 +355,11 @@ func (w *cpaTraceResponseWriter) applyTraceHeader() {
 			w.ResponseWriter.Header().Del(name)
 		}
 	}
-	SetProvimuxAnswerHeaders(w.ResponseWriter.Header(), statement) // Provimux: from the same statement (answered-by.md 5)
+	if negotiated, provimuxReqID := w.state.getProvimuxNegotiation(); negotiated {
+		SetProvimuxNegotiatedHeaders(w.ResponseWriter.Header(), provimuxReqID)
+	} else {
+		w.ResponseWriter.Header().Del(ProvimuxRequestIDHeader)
+		SetProvimuxAnswerHeaders(w.ResponseWriter.Header(), statement) // Provimux: from the same statement (answered-by.md 5)
+	}
 	w.provimux.applied = statement
 }

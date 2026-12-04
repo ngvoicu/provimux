@@ -484,10 +484,11 @@ func TestProvimuxOnlyMyNamesDoorListsOnlyHisNames(t *testing.T) {
 	d.vendor.mu.Lock()
 	d.vendor.requests = nil
 	d.vendor.mu.Unlock()
-	status, body = d.do("GET", "/v1/models?include=entries", nil, "")
+	status, body = d.do("GET", "/v1/models", http.Header{"X-Provimux-Protocol": {"3"}}, "")
 	if got := ids(body, "id"); status != 200 || !slices.Equal(got, namesServedIDs) {
-		t.Fatalf("/v1/models?include=entries: %d %v", status, got)
+		t.Fatalf("/v1/models (protocol 3): %d %v", status, got)
 	}
+	noHeld("/v1/models (protocol 3)", body)
 	if status, _ := d.do("GET", "/v1/models/held-compat", nil, ""); status != http.StatusNotFound {
 		t.Fatalf("/v1/models/held-compat: %d", status)
 	}
