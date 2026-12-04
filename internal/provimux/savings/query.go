@@ -173,10 +173,15 @@ type Range struct {
 
 // Recording says what the numbers cover.
 type Recording struct {
-	Since      *string `json:"since"`
-	Persistent bool    `json:"persistent"`
-	SavedAt    *string `json:"saved_at"`
-	FoldedDays int     `json:"folded_days"`
+	PendingReceipts     int          `json:"pending_receipts"`
+	RejectedSubmissions uint64       `json:"rejected_submissions"`
+	CoverageGap         *CoverageGap `json:"coverage_gap"`
+	Partial             bool         `json:"partial"`
+	IntegrityError      bool         `json:"integrity_error"`
+	Since               *string      `json:"since"`
+	Persistent          bool         `json:"persistent"`
+	SavedAt             *string      `json:"saved_at"`
+	FoldedDays          int          `json:"folded_days"`
 }
 
 // Prices says where the prices come from: providers.dev, by the entry each row's answers named.
@@ -214,12 +219,15 @@ type ProvimuxSource struct {
 
 // Metrics are the totals of a set of rows.
 type Metrics struct {
-	Requests     int64        `json:"requests"`
-	Failures     int64        `json:"failures"`
-	Tokens       Tokens       `json:"tokens"`
-	CacheHitRate *float64     `json:"cache_hit_rate"`
-	Estimate     Estimate     `json:"estimate"`
-	ReportedCost ReportedCost `json:"reported_cost"`
+	Receipts       int64            `json:"receipts"`
+	Valuations     Valuations       `json:"valuations"`
+	UnknownReasons map[string]int64 `json:"unknown_reasons"`
+	Requests       int64            `json:"requests"`
+	Failures       int64            `json:"failures"`
+	Tokens         Tokens           `json:"tokens"`
+	CacheHitRate   *float64         `json:"cache_hit_rate"`
+	Estimate       Estimate         `json:"estimate"`
+	ReportedCost   ReportedCost     `json:"reported_cost"`
 }
 
 // Tokens are the token buckets.
@@ -261,9 +269,11 @@ type Estimate struct {
 
 // ReportedCost is what upstreams reported having charged.
 type ReportedCost struct {
-	USD             float64 `json:"usd"`
-	BYOKUpstreamUSD float64 `json:"byok_upstream_usd"`
-	Requests        int64   `json:"requests"`
+	ChargeNanodollars       int64   `json:"charge_nanodollars"`
+	BYOKUpstreamNanodollars int64   `json:"byok_upstream_nanodollars"`
+	USD                     float64 `json:"usd"`
+	BYOKUpstreamUSD         float64 `json:"byok_upstream_usd"`
+	Requests                int64   `json:"requests"`
 }
 
 // Breakdown is one group value's rows.
@@ -295,11 +305,13 @@ type ClientKey struct {
 
 // ModelPrice is a provider and model of the range with the price it is valued at.
 type ModelPrice struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
-	Requests int64  `json:"requests"`
-	Tokens   int64  `json:"tokens"`
-	Price    *Price `json:"price"`
+	RowID    string         `json:"row_id"`
+	Regime   *receiptRegime `json:"regime,omitempty"`
+	Provider string         `json:"provider"`
+	Model    string         `json:"model"`
+	Requests int64          `json:"requests"`
+	Tokens   int64          `json:"tokens"`
+	Price    *Price         `json:"price"`
 	// UnpricedReasons says why requests of this model in the range have no price, one value per reason that applies,
 	// sorted: `no_entry` (their answers named no providers.dev entry), `no_price` (the entry they named publishes no
 	// price for the tokens they used), `prices_not_held` (no providers.dev summary is held to price them by). Empty
@@ -353,6 +365,9 @@ type queryDay struct {
 // store keep their recorded prices, and a row only in the deltas the price decided when its first answer was recorded;
 // a row without one is unpriced. Nothing is priced from the summary held at the read (02-prices.md section 5).
 func (r *recorder) query(ctx context.Context, req Request) (*Response, error) {
+	if r.v2 != nil {
+		return r.queryReceipts(ctx, req)
+	}
 	now := r.opts.now()
 	loc := r.location()
 	local := now.In(loc)
@@ -494,6 +509,9 @@ func resolveRange(req Request, today time.Time, since string) (time.Time, time.T
 
 // accumulator sums counters and amounts over a set of rows.
 type accumulator struct {
+	receipts             int64
+	valuations           Valuations
+	reasons              map[string]int64
 	n                    counters
 	cost, without, saved float64
 	priced, unpriced     int64
@@ -515,7 +533,12 @@ func (a *accumulator) add(n counters, valued bool, cost, without float64) {
 
 func (a *accumulator) metrics() Metrics {
 	n := a.n
+	reasons := a.reasons
+	if reasons == nil {
+		reasons = map[string]int64{}
+	}
 	m := Metrics{
+		Receipts: a.receipts, Valuations: a.valuations.rounded(), UnknownReasons: reasons,
 		Requests: n.Req,
 		Failures: n.Fail,
 		Tokens: Tokens{
@@ -534,6 +557,7 @@ func (a *accumulator) metrics() Metrics {
 			FloatingRequests:    0, // no row is priced at the read any more: kept for clients that read it
 		},
 		ReportedCost: ReportedCost{
+			ChargeNanodollars: n.Cost, BYOKUpstreamNanodollars: n.Ucost,
 			USD:             roundMoney(float64(n.Cost+n.Ucost) / 1e9),
 			BYOKUpstreamUSD: roundMoney(float64(n.Ucost) / 1e9),
 			Requests:        n.Costn,
@@ -554,6 +578,8 @@ type bucket struct {
 
 // modelAcc is one provider and model of the model list being built.
 type modelAcc struct {
+	id               string
+	regime           *receiptRegime
 	provider, model  string
 	requests, tokens int64
 	priceDay         string
@@ -587,7 +613,8 @@ func (req Request) passes(k rowKey) bool {
 
 // build sums the rows of the range into the totals, the breakdowns and the model list
 // (03-endpoint.md section 3, steps 4 and 5).
-func build(req Request, days []queryDay) *Response {
+func build(req Request, days []queryDay, separatePeriods ...bool) *Response {
+	split := len(separatePeriods) != 0 && separatePeriods[0]
 	answer := &Response{Breakdowns: []Breakdown{}, Models: []ModelPrice{}, ReportedCostHosts: []string{}}
 	var totals accumulator
 	groups := make([]map[string]*bucket, len(req.Groups))
@@ -598,6 +625,7 @@ func build(req Request, days []queryDay) *Response {
 	hosts := map[string]bool{}
 	tails := map[string]string{} // key id -> tail of the latest day that has the id
 
+	foldedDays := map[string]bool{}
 	for _, qd := range days {
 		matched := false
 		for id, tail := range qd.rows.keys {
@@ -615,7 +643,12 @@ func build(req Request, days []queryDay) *Response {
 			if valued {
 				cost, without, valued = amounts(r.n, p) // false: a bucket the entry publishes no rate for
 			}
-			totals.add(r.n, valued, cost, without)
+			valuedRow := r.settled
+			if valuedRow == nil {
+				valuedRow = &accumulator{}
+				valuedRow.add(r.n, valued, cost, without)
+			}
+			totals.merge(valuedRow)
 			for i, by := range req.Groups {
 				values := make([]string, len(by))
 				for j, dimension := range by {
@@ -627,21 +660,36 @@ func build(req Request, days []queryDay) *Response {
 					b = &bucket{values: values}
 					groups[i][id] = b
 				}
-				b.acc.add(r.n, valued, cost, without)
+				b.acc.merge(valuedRow)
 			}
 			pair := k.p + "\x00" + k.m
+			id := stableRowID(1, k.p, k.m)
+			if r.settled != nil {
+				id, pair = k.pp, k.pp
+			} else if split {
+				id = stableRowID(1, k.p, k.m, k.e, k.pp, r.pm, r.pmm, p)
+				pair = id
+			}
 			ma := models[pair]
 			if ma == nil {
-				ma = &modelAcc{provider: k.p, model: k.m}
+				ma = &modelAcc{id: id, provider: k.p, model: k.m, regime: r.regime}
 				models[pair] = ma
 			}
 			ma.requests += r.n.Req
 			ma.tokens += r.n.tokens()
-			if !valued && !k.folded() && r.n.Req > 0 {
+			if r.settled == nil && !valued && !k.folded() && r.n.Req > 0 {
 				if ma.unpriced == nil {
 					ma.unpriced = map[string]bool{}
 				}
 				ma.unpriced[unpricedReason(k.e, k.pp)] = true
+			}
+			if r.settled != nil && !k.folded() {
+				if ma.unpriced == nil {
+					ma.unpriced = map[string]bool{}
+				}
+				for reason := range r.settled.reasons {
+					ma.unpriced[reason] = true
+				}
 			}
 			if valued && !k.folded() {
 				if qd.day >= ma.priceDay {
@@ -656,10 +704,11 @@ func build(req Request, days []queryDay) *Response {
 			}
 		}
 		if matched && qd.rows.folded {
-			answer.Recording.FoldedDays++
+			foldedDays[qd.day] = true
 		}
 	}
 
+	answer.Recording.FoldedDays = len(foldedDays)
 	answer.Totals = totals.metrics()
 	for i, by := range req.Groups {
 		answer.Breakdowns = append(answer.Breakdowns, breakdownOf(by, groups[i], tails))
@@ -732,7 +781,7 @@ func breakdownOf(by []string, buckets map[string]*bucket, tails map[string]strin
 func modelList(models map[string]*modelAcc) ([]ModelPrice, bool) {
 	all := slices.Collect(maps.Values(models))
 	slices.SortFunc(all, func(a, b *modelAcc) int {
-		return cmp.Or(cmp.Compare(b.tokens, a.tokens), cmp.Compare(b.requests, a.requests), cmp.Compare(a.provider, b.provider), cmp.Compare(a.model, b.model))
+		return cmp.Or(cmp.Compare(b.tokens, a.tokens), cmp.Compare(b.requests, a.requests), cmp.Compare(a.provider, b.provider), cmp.Compare(a.model, b.model), cmp.Compare(a.id, b.id))
 	})
 	truncated := len(all) > maxModels
 	if truncated {
@@ -740,7 +789,7 @@ func modelList(models map[string]*modelAcc) ([]ModelPrice, bool) {
 	}
 	out := make([]ModelPrice, 0, len(all))
 	for _, m := range all {
-		entry := ModelPrice{Provider: m.provider, Model: m.model, Requests: m.requests, Tokens: m.tokens,
+		entry := ModelPrice{RowID: m.id, Regime: m.regime, Provider: m.provider, Model: m.model, Requests: m.requests, Tokens: m.tokens,
 			UnpricedReasons: slices.Sorted(maps.Keys(m.unpriced))}
 		if entry.UnpricedReasons == nil {
 			entry.UnpricedReasons = []string{}

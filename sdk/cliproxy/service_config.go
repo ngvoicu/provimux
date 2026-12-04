@@ -225,6 +225,7 @@ func (s *Service) applyConfigRuntime(ctx context.Context, commit configCommit, s
 		return false
 	}
 
+	s.configureProvimuxReadings(cfg)
 	if !s.applyManagerConfig(ctx, commit) {
 		return false
 	}

@@ -153,6 +153,11 @@ func (r *recorder) periodOf(entry string, at time.Time) string {
 // HandleUsage implements coreusage.Plugin. No I/O: it adds the record to the incoming deltas under
 // inMu, a lock nothing holds across a store call, and returns.
 func (r *recorder) HandleUsage(ctx context.Context, record coreusage.Record) {
+	if r.v2 != nil {
+		r.fallbackUsage(ctx, record)
+		return
+	}
+
 	s := sampleOf(ctx, record, r.location(), r.opts.now())
 	// The account's provider, not the executor's: Kimi's Claude Messages route runs the embedded
 	// Claude executor. The auth ID is only looked up, never kept.

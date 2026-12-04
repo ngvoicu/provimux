@@ -90,3 +90,27 @@ func sameScalar(actual, expected any) bool {
 		return false
 	}
 }
+
+// ObserveRequestFacts recognizes the upstream API from its transport path and
+// retains only facts from the supported wire dimensions.
+func ObserveRequestFacts(path string, body json.RawMessage) Facts {
+	var facts Facts
+	switch {
+	case strings.HasSuffix(path, "/messages"):
+		facts.API = new("messages")
+	case strings.HasSuffix(path, "/responses") || strings.HasSuffix(path, "/responses/compact"):
+		facts.API = new("responses")
+	case strings.HasSuffix(path, "/chat/completions"):
+		facts.API = new("chat-completions")
+	case strings.HasSuffix(path, ":generateContent") || strings.HasSuffix(path, ":streamGenerateContent"):
+		facts.API = new("generate-content")
+	}
+	var request map[string]any
+	if facts.API != nil && json.Unmarshal(body, &request) == nil && request != nil {
+		facts.Batch = new(false)
+	}
+	if host := strings.ToLower(path); strings.HasSuffix(host, "/batch") {
+		facts.Batch = new(true)
+	}
+	return facts
+}

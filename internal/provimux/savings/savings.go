@@ -13,7 +13,6 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	log "github.com/sirupsen/logrus"
 )
@@ -51,9 +50,10 @@ func currentLocalStore() (localStore, error) {
 
 // options are what tests replace: the clock, the zone, the store, the prices, the interval.
 type options struct {
-	now      func() time.Time
-	location *time.Location
-	store    func() (localStore, error) // currentLocalStore
+	useReceipts bool
+	now         func() time.Time
+	location    *time.Location
+	store       func() (localStore, error) // currentLocalStore
 	// priceOf is modellists.PriceOf: an entry's price in effect at an instant, from the summaries Provimux holds.
 	priceOf func(ref string, at time.Time) (modellists.PublishedPrice, bool)
 	// priceChanges is modellists.PriceChanges: the instants an entry's price in effect changes at, and whether its
@@ -75,17 +75,13 @@ type options struct {
 
 func defaultOptions() options {
 	return options{
-		now:             time.Now,
-		location:        serverLocation(),
-		store:           currentLocalStore,
-		priceOf:         modellists.PriceOf,
-		priceChanges:    modellists.PriceChanges,
-		dataset:         heldDataset,
-		entryOf:         entryOfRecord,
-		accountProvider: registry.ProvimuxClientProvider,
-		interval:        10 * time.Second,
-		flushTimeout:    2 * time.Second,
-		maxMemoryDays:   400,
+		useReceipts:   true,
+		now:           time.Now,
+		location:      serverLocation(),
+		store:         currentLocalStore,
+		interval:      10 * time.Second,
+		flushTimeout:  2 * time.Second,
+		maxMemoryDays: 400,
 	}
 }
 
@@ -105,6 +101,7 @@ func serverLocation() *time.Location {
 // totals or a copy of what the store holds: a round reads the day from the store in use, adds the
 // deltas, writes the sum and only then forgets those deltas; a query reads the store and adds them.
 type recorder struct {
+	v2   *v2Recorder
 	opts options
 
 	// inMu guards incoming, and nothing else: HandleUsage holds it for a map update only.
@@ -161,7 +158,11 @@ func newRecorder(opts options) *recorder {
 	if _, errRand := rand.Read(secret); errRand != nil {
 		log.Errorf("savings: no random key secret: %v", errRand)
 	}
-	return &recorder{opts: opts, incoming: map[string]*deltaDay{}, deltas: map[string]*deltaDay{}, secret: secret, logged: map[string]bool{}}
+	r := &recorder{opts: opts, incoming: map[string]*deltaDay{}, deltas: map[string]*deltaDay{}, secret: secret, logged: map[string]bool{}}
+	if opts.useReceipts {
+		r.v2 = &v2Recorder{pending: map[string]*pendingReceipt{}, memory: map[string]*dayRows{}}
+	}
+	return r
 }
 
 func (r *recorder) location() *time.Location {
@@ -199,6 +200,11 @@ func FlushNow() {
 }
 
 func (r *recorder) flush(ctx context.Context) {
+	if r.v2 != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.opts.flushTimeout)
+		defer cancel()
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -233,6 +239,10 @@ func (r *recorder) safeRound(ctx context.Context) {
 			log.Errorf("savings: saver panic recovered: %v", recovered)
 		}
 	}()
+	if r.v2 != nil {
+		r.saveReceipts(ctx)
+		return
+	}
 	r.saveRound(ctx)
 }
 
@@ -242,34 +252,4 @@ func RecordForTest(ctx context.Context, record coreusage.Record) {
 	if started.Load() {
 		defaultRecorder.HandleUsage(ctx, record)
 	}
-}
-
-// entryOfAnswer reads the entry an answer named on its usage record's context; sdk/cliproxy sets it (SetEntryOf).
-var entryOfAnswer atomic.Pointer[func(ctx context.Context, authID string) string]
-
-// SetEntryOf sets how a usage record's entry is read: the entry the answer of the account authID named, from what its
-// attempt sent (answered-by.md 4), on the record's context. nil removes it.
-func SetEntryOf(read func(ctx context.Context, authID string) string) {
-	if read == nil {
-		entryOfAnswer.Store(nil)
-		return
-	}
-	entryOfAnswer.Store(&read)
-}
-
-func entryOfRecord(ctx context.Context, record coreusage.Record) string {
-	read := entryOfAnswer.Load()
-	if read == nil || *read == nil || ctx == nil || record.AuthID == "" {
-		return ""
-	}
-	return (*read)(ctx, record.AuthID)
-}
-
-// heldDataset is the dataset of the summaries Provimux holds.
-func heldDataset() (string, time.Time) {
-	doc := modellists.HeldFigures()
-	if doc == nil {
-		return "", time.Time{}
-	}
-	return doc.DatasetVersion, doc.GeneratedAt
 }
