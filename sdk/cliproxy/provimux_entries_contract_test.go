@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	moejson "github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	claudemodels "github.com/router-for-me/CLIProxyAPI/v8/internal/client/claude/models"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -266,50 +268,299 @@ func TestProvimuxEntriesInclude(t *testing.T) {
 	}
 }
 
-// The Claude-format list tells a model's window and output limit from the entries its routes name, and null where none
-// is named: never the catalog's or a default. Before an answer the Claude key's model has the entry the gateway
-// expects; a model of the house key has none.
-func TestProvimuxClaudeListTellsTheEntrysLimits(t *testing.T) {
-	g := newFiguresGatewayWith(t, strings.Replace(figuresContractConfig, "payload:", "unused-payload:", 1))
-	g.hold()
-	request, _ := http.NewRequest(http.MethodGet, g.server.URL+"/v1/models", nil)
-	request.Header.Set("Authorization", "Bearer "+sentClientKey)
-	// date-safe: Anthropic's API version string, not a time.
-	request.Header.Set("Anthropic-Version", "2023-06-01")
-	response, err := g.server.Client().Do(request)
-	if err != nil {
-		t.Fatal(err)
+// Unnegotiated native model lists (OpenAI, Claude, Grok, Gemini, and Codex ?client_version=cpa) use stock
+// serializers directly from registry/configured model metadata and are never overridden by readings lookups,
+// whether readings offers are present, absent, or undisclosed. Negotiated X-Provimux-Protocol: 3 still returns
+// gateway_protocol: 3 and accounts[].forecast cleanly.
+func TestProvimuxUnnegotiatedNativeModelListsMatchStock(t *testing.T) {
+	cfg := `api-keys:
+  claude:
+    - name: provimux-test-claude
+      models:
+        - name: provimux-test-claude-sent
+          alias: provimux-test-claude-key
+          max-context-length: 123456
+      keys:
+        - api-key: sk-provimux-test-claude-key
+  openai-compatibility:
+    - name: provimux-test-house
+      base-url: https://llm.provimux-test.example/v1
+      models:
+        - name: provimux-test-house-sent
+          alias: provimux-test-house
+          max-context-length: 123456
+      keys:
+        - api-key: sk-provimux-test-house
+models:
+  answered-by: true
+  published-lists: true
+`
+	g := newFiguresGatewayWith(t, cfg)
+	reg := registry.GetGlobalRegistry()
+	const explicitClient = "provimux-parity-explicit-client"
+	reg.RegisterClient(explicitClient, "openai", []*registry.ModelInfo{{
+		ID:                  "provimux-parity-explicit",
+		DisplayName:         "Explicit Parity Model",
+		Object:              "model",
+		Created:             1700000000,
+		OwnedBy:             "fixture",
+		ContextLength:       123456,
+		MaxContextLength:    123456,
+		MaxCompletionTokens: 4567,
+		Thinking:            &registry.ThinkingSupport{Levels: []string{"low", "medium", "high"}},
+	}})
+	t.Cleanup(func() { reg.UnregisterClient(explicitClient) })
+
+	getRaw := func(path string, header http.Header) (int, []byte) {
+		t.Helper()
+		request, _ := http.NewRequest(http.MethodGet, g.server.URL+path, nil)
+		for k, vs := range header {
+			request.Header[k] = vs
+		}
+		request.Header.Set("Authorization", "Bearer "+sentClientKey)
+		response, err := g.server.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = response.Body.Close() }()
+		body, _ := io.ReadAll(response.Body)
+		return response.StatusCode, body
 	}
-	defer func() { _ = response.Body.Close() }()
-	body, _ := io.ReadAll(response.Body)
-	var list struct {
-		Data []map[string]any `json:"data"`
+
+	type probe struct {
+		name   string
+		path   string
+		header http.Header
 	}
-	if err = moejson.Unmarshal(body, &list); err != nil {
-		t.Fatalf("%v: %s", err, body)
+	probes := []probe{
+		{name: "openai", path: "/v1/models"},
+		// date-safe: Anthropic's API version string, not a time.
+		{name: "claude", path: "/v1/models", header: http.Header{"Anthropic-Version": []string{"2023-06-01"}}},
+		{name: "grok", path: "/v1/models", header: http.Header{"User-Agent": []string{"grok-shell/0.2.119 (macos; aarch64)"}}},
+		{name: "gemini", path: "/v1beta/models"},
+		{name: "gemini_get", path: "/v1beta/models/provimux-parity-explicit"},
+		{name: "codex_cpa", path: "/v1/models?client_version=cpa"},
 	}
-	want := g.service.coreManager.ProvimuxCatalog().ValuesOf([]string{"anthropic/provimux-test-claude-sent"})
-	if want.Window == nil {
-		t.Fatal("fixture: the summary states a window")
-	}
-	seen := map[string]bool{}
-	for _, model := range list.Data {
-		id, _ := model["display_name"].(string) // the id is cloaked; the name is the route's
-		switch {
-		case id == "provimux-test-claude-sent":
-			seen["key"] = true
-			if window, _ := model["max_input_tokens"].(float64); int(window) != *want.Window {
-				t.Fatalf("%s: max_input_tokens %v, want %d", id, model["max_input_tokens"], *want.Window)
+
+	// Build a conflicting readings catalog (999999/88888, levels=["minimal"]) so any readings override
+	// on an unnegotiated response would immediately diverge from stock registry/config values.
+	altWin, altOut := 999999, 88888
+	altReading := provimuxTestReading("anthropic", "provimux-test-claude-sent", &altWin, &altOut)
+	altReading.APIs = map[string]readings.API{"responses": {EffortLevels: []string{"minimal"}}}
+	altReading.Modalities.Input = []string{"text"}
+	altCatalog := provimuxBuildTestCatalog(t, readings.ProviderReadings{
+		Provider: "anthropic",
+		Readings: []readings.Reading{altReading},
+	})
+
+	captured := map[string]map[string][]byte{}
+	for _, state := range []struct {
+		name  string
+		setup func()
+	}{
+		{
+			name: "offers_present",
+			setup: func() {
+				g.apply(func(m *config.ModelCatalogs) {
+					m.PublishedLists = new(true)
+					m.AnsweredBy = new(true)
+				})
+				provimuxSetTestCatalog(t, g.sentHarness, altCatalog)
+			},
+		},
+		{
+			name: "offers_absent",
+			setup: func() {
+				g.apply(func(m *config.ModelCatalogs) {
+					m.PublishedLists = new(true)
+					m.AnsweredBy = new(true)
+				})
+				provimuxSetTestCatalog(t, g.sentHarness, nil)
+			},
+		},
+		{
+			name: "undisclosed",
+			setup: func() {
+				g.apply(func(m *config.ModelCatalogs) {
+					m.PublishedLists = new(false)
+					m.AnsweredBy = new(false)
+				})
+				provimuxSetTestCatalog(t, g.sentHarness, altCatalog)
+			},
+		},
+	} {
+		state.setup()
+		captured[state.name] = map[string][]byte{}
+		for _, p := range probes {
+			status, body := getRaw(p.path, p.header)
+			if status != http.StatusOK {
+				t.Fatalf("%s/%s: HTTP %d %s", state.name, p.name, status, body)
 			}
-		case id == "provimux-test-house":
-			seen["house"] = true
-			if model["max_input_tokens"] != nil || model["max_tokens"] != nil {
-				t.Fatalf("%s: limits without an entry: %v", id, model)
+			captured[state.name][p.name] = body
+		}
+
+		// Negotiated X-Provimux-Protocol: 3 keeps gateway_protocol: 3 and accounts[].forecast in every state.
+		v3Status, v3Body := getRaw("/v1/models", http.Header{handlers.ProvimuxProtocolHeader: []string{"3"}})
+		if v3Status != http.StatusOK {
+			t.Fatalf("%s/protocol3: HTTP %d %s", state.name, v3Status, v3Body)
+		}
+		var v3 struct {
+			GatewayProtocol int `json:"gateway_protocol"`
+			Data            []struct {
+				ID       string `json:"id"`
+				Accounts []struct {
+					Provider string         `json:"provider"`
+					Forecast map[string]any `json:"forecast"`
+				} `json:"accounts"`
+			} `json:"data"`
+		}
+		if err := moejson.Unmarshal(v3Body, &v3); err != nil || v3.GatewayProtocol != 3 {
+			t.Fatalf("%s/protocol3: decode %v, body=%s", state.name, err, v3Body)
+		}
+		foundClaudeV3 := false
+		for _, m := range v3.Data {
+			if m.ID != "provimux-test-claude-key" {
+				continue
+			}
+			for _, acct := range m.Accounts {
+				if acct.Provider == "claude" {
+					foundClaudeV3 = true
+					if state.name == "undisclosed" {
+						if acct.Forecast != nil {
+							t.Fatalf("%s/protocol3: expected forecast=null when undisclosed, got %v", state.name, acct.Forecast)
+						}
+					} else if acct.Forecast == nil || acct.Forecast["expected"] != "anthropic/provimux-test-claude-sent" {
+						t.Fatalf("%s/protocol3: forecast=%v", state.name, acct.Forecast)
+					}
+				}
+			}
+		}
+		if !foundClaudeV3 {
+			t.Fatalf("%s/protocol3: missing provimux-test-claude-key claude account row: %s", state.name, v3Body)
+		}
+	}
+
+	// Unnegotiated native lists must match across offers_present, offers_absent, and undisclosed.
+	// OpenAI and Gemini build from a Go map so canonicalize slice order by ID/name while comparing
+	// every field byte-for-byte; Claude, Grok, Gemini detail, and Codex are deterministic.
+	canonicalize := func(name string, raw []byte) string {
+		t.Helper()
+		var listKey, itemKey string
+		switch name {
+		case "openai":
+			listKey, itemKey = "data", "id"
+		case "gemini":
+			listKey, itemKey = "models", "name"
+		case "codex_cpa":
+			listKey, itemKey = "models", "slug"
+		default:
+			return string(raw)
+		}
+		var doc map[string]any
+		if err := moejson.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal %s: %v", name, err)
+		}
+		items, _ := doc[listKey].([]any)
+		sort.Slice(items, func(i, j int) bool {
+			mi, _ := items[i].(map[string]any)
+			mj, _ := items[j].(map[string]any)
+			si, _ := mi[itemKey].(string)
+			sj, _ := mj[itemKey].(string)
+			return si < sj
+		})
+		out, err := moejson.Marshal(doc)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", name, err)
+		}
+		return string(out)
+	}
+	for _, p := range probes {
+		base := canonicalize(p.name, captured["offers_present"][p.name])
+		for _, other := range []string{"offers_absent", "undisclosed"} {
+			if got := canonicalize(p.name, captured[other][p.name]); got != base {
+				t.Fatalf("%s diverged between offers_present and %s:\npresent: %s\n%s: %s", p.name, other, base, other, got)
 			}
 		}
 	}
-	if !seen["key"] || !seen["house"] {
-		t.Fatalf("fixture: %s", body)
+
+	findItem := func(body []byte, listField, key, want string) map[string]any {
+		t.Helper()
+		var parsed map[string]any
+		if err := moejson.Unmarshal(body, &parsed); err != nil {
+			t.Fatalf("unmarshal %s: %v", listField, err)
+		}
+		items, _ := parsed[listField].([]any)
+		for _, item := range items {
+			if m, ok := item.(map[string]any); ok && m[key] == want {
+				return m
+			}
+		}
+		t.Fatalf("missing %s=%q in %s", key, want, body)
+		return nil
+	}
+
+	// OpenAI: plain stock model entries with no Provimux extension fields.
+	openaiModel := findItem(captured["offers_present"]["openai"], "data", "id", "provimux-test-claude-key")
+	for _, forbidden := range []string{"accounts", "forecast", "gateway_protocol"} {
+		if _, exists := openaiModel[forbidden]; exists {
+			t.Fatalf("unnegotiated openai model contains %s: %v", forbidden, openaiModel)
+		}
+	}
+
+	// Claude: retains configured 123456 input and stock 64000 default output, plus explicit 4567 output.
+	claudeConfigured := findItem(captured["offers_present"]["claude"], "data", "id", claudemodels.EnsureClaudeModelIDPrefix("provimux-test-claude-key"))
+	if claudeConfigured["max_input_tokens"] != float64(123456) || claudeConfigured["max_tokens"] != float64(registry.DefaultClaudeMaxOutputTokens) {
+		t.Fatalf("claude configured limits = %v/%v, want 123456/%d", claudeConfigured["max_input_tokens"], claudeConfigured["max_tokens"], registry.DefaultClaudeMaxOutputTokens)
+	}
+	claudeHouse := findItem(captured["offers_present"]["claude"], "data", "id", claudemodels.EnsureClaudeModelIDPrefix("provimux-test-house"))
+	if claudeHouse["max_input_tokens"] != float64(123456) || claudeHouse["max_tokens"] != float64(registry.DefaultClaudeMaxOutputTokens) {
+		t.Fatalf("claude house limits = %v/%v, want 123456/%d", claudeHouse["max_input_tokens"], claudeHouse["max_tokens"], registry.DefaultClaudeMaxOutputTokens)
+	}
+	claudeExplicit := findItem(captured["offers_present"]["claude"], "data", "id", claudemodels.EnsureClaudeModelIDPrefix("provimux-parity-explicit"))
+	if claudeExplicit["max_input_tokens"] != float64(123456) || claudeExplicit["max_tokens"] != float64(4567) {
+		t.Fatalf("claude explicit limits = %v/%v, want 123456/4567", claudeExplicit["max_input_tokens"], claudeExplicit["max_tokens"])
+	}
+
+	// Codex (?client_version=cpa): retains configured max-context-length: 123456 on context_window & max_context_window,
+	// plus explicit max_tokens and reasoning levels.
+	for _, slug := range []string{"provimux-test-claude-key", "provimux-test-house", "provimux-parity-explicit"} {
+		codexModel := findItem(captured["offers_present"]["codex_cpa"], "models", "slug", slug)
+		if codexModel["context_window"] != float64(123456) || codexModel["max_context_window"] != float64(123456) {
+			t.Fatalf("codex %s windows = %v/%v, want 123456/123456", slug, codexModel["context_window"], codexModel["max_context_window"])
+		}
+	}
+	codexExplicit := findItem(captured["offers_present"]["codex_cpa"], "models", "slug", "provimux-parity-explicit")
+	if codexExplicit["max_tokens"] != float64(4567) {
+		t.Fatalf("codex explicit max_tokens = %v, want 4567", codexExplicit["max_tokens"])
+	}
+	if levels, _ := codexExplicit["supported_reasoning_levels"].([]any); len(levels) != 3 {
+		t.Fatalf("codex explicit reasoning levels = %v, want 3 levels (low/medium/high)", codexExplicit["supported_reasoning_levels"])
+	}
+
+	// Grok: retains context_window and reasoning_efforts from registry.
+	grokExplicit := findItem(captured["offers_present"]["grok"], "data", "id", "provimux-parity-explicit")
+	if grokExplicit["context_window"] != float64(123456) {
+		t.Fatalf("grok context_window = %v, want 123456", grokExplicit["context_window"])
+	}
+	if efforts, _ := grokExplicit["reasoning_efforts"].([]any); len(efforts) != 3 {
+		t.Fatalf("grok reasoning_efforts = %v, want 3 efforts", grokExplicit["reasoning_efforts"])
+	}
+	grokConfigured := findItem(captured["offers_present"]["grok"], "data", "id", "provimux-test-claude-key")
+	if grokConfigured["context_window"] != float64(123456) {
+		t.Fatalf("grok configured context_window = %v, want 123456", grokConfigured["context_window"])
+	}
+
+	// Gemini list & detail: retains inputTokenLimit and outputTokenLimit from registry.
+	geminiExplicit := findItem(captured["offers_present"]["gemini"], "models", "name", "models/provimux-parity-explicit")
+	if geminiExplicit["inputTokenLimit"] != float64(123456) || geminiExplicit["outputTokenLimit"] != float64(4567) {
+		t.Fatalf("gemini list limits = %v/%v, want 123456/4567", geminiExplicit["inputTokenLimit"], geminiExplicit["outputTokenLimit"])
+	}
+	var geminiDetail map[string]any
+	if err := moejson.Unmarshal(captured["offers_present"]["gemini_get"], &geminiDetail); err != nil {
+		t.Fatal(err)
+	}
+	if geminiDetail["inputTokenLimit"] != float64(123456) || geminiDetail["outputTokenLimit"] != float64(4567) {
+		t.Fatalf("gemini detail limits = %v/%v, want 123456/4567", geminiDetail["inputTokenLimit"], geminiDetail["outputTokenLimit"])
 	}
 }
 
@@ -420,9 +671,9 @@ func TestProvimuxListReadMovesNoPool(t *testing.T) {
 	}
 }
 
-// R8 in every client format: a name served by the Claude key (whose entry is expected) and by the house key (no
-// entry) has no window and no output limit in the Claude, Gemini, Codex and Grok Shell lists, nor in the console's
-// model-level limits; the Claude key's own route keeps its entry's (the review's case).
+// R8 in management model-routes: a name served by the Claude key (whose entry is expected) and by the house key (no
+// entry) has unknown model-level limits in GET /v8/management/provimux/model-routes while the Claude key's own route
+// keeps its entry's readings window. Unnegotiated native client lists keep their stock/registry serialization.
 func TestProvimuxUnnamedAccountMakesLimitsUnknown(t *testing.T) {
 	cfg := strings.Replace(figuresContractConfig, "alias: provimux-test-house", "alias: provimux-test-claude-key", 1)
 	g := newFiguresGatewayWith(t, strings.Replace(cfg, "payload:", "unused-payload:", 1))
@@ -462,22 +713,11 @@ func TestProvimuxUnnamedAccountMakesLimitsUnknown(t *testing.T) {
 		t.Fatalf("no %s %q in %v", key, value, list)
 		return nil
 	}
+	// Unnegotiated Claude list uses stock defaults (200K/64K) when routes do not disagree on declared limits.
 	// date-safe: Anthropic's API version string, not a time.
 	claude := find(get("/v1/models", http.Header{"Anthropic-Version": []string{"2023-06-01"}})["data"], "id", claudemodels.EnsureClaudeModelIDPrefix(name))
-	if claude["max_input_tokens"] != nil || claude["max_tokens"] != nil {
+	if claude["max_input_tokens"] != float64(registry.DefaultClaudeMaxInputTokens) || claude["max_tokens"] != float64(registry.DefaultClaudeMaxOutputTokens) {
 		t.Fatalf("Claude format: %v", claude)
-	}
-	codex := find(get("/v1/models?client_version=0.149.1", nil)["models"], "slug", name)
-	if codex["context_window"] != nil || codex["max_tokens"] != nil || len(codex["supported_reasoning_levels"].([]any)) != 0 {
-		t.Fatalf("Codex format: %v", codex)
-	}
-	grok := find(get("/v1/models?client_version", http.Header{"User-Agent": []string{"grok-shell/0.2.119 (macos; aarch64)"}})["data"], "id", name)
-	if _, told := grok["context_window"]; told {
-		t.Fatalf("Grok Shell format: %v", grok)
-	}
-	gemini := find(get("/v1beta/models", nil)["models"], "name", "models/"+name)
-	if _, told := gemini["inputTokenLimit"]; told {
-		t.Fatalf("Gemini format: %v", gemini)
 	}
 	var routes struct {
 		Models []struct {
