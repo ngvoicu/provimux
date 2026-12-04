@@ -131,7 +131,13 @@ func (o *provimuxSentObserver) RoundTrip(req *http.Request) (*http.Response, err
 	if err == nil && resp != nil {
 		observed.Status = resp.StatusCode
 		if observed.Status >= 200 && observed.Status <= 299 && !observed.unread {
-			observed.Model, observed.unread = provimuxModelOf(req, observed.mediaType)
+			var body string
+			observed.Model, body, observed.unread = provimuxModelAndBodyOf(req, observed.mediaType)
+			if dispatch := provimuxDispatchOf(req.Context()); dispatch != nil {
+				dispatch.observe(&observed, req.Header, body)
+				observed.unifiedStatus = provimuxStatus(resp.Header.Get("Anthropic-Ratelimit-Unified-Status"))
+				observed.overageStatus = provimuxStatus(resp.Header.Get("Anthropic-Ratelimit-Unified-Overage-Status"))
+			}
 		}
 	}
 	o.log.add(observed)
