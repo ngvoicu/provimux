@@ -90,8 +90,21 @@ func TestOpenRouterCatalogFetchesInBackgroundAndNotifies(t *testing.T) {
 		return map[string]OpenRouterModel{"anthropic/claude-haiku-5.5": {ContextLength: 1000000, MaxCompletionTokens: 128000}}, nil
 	})
 	notified := make(chan []string, 1)
-	SetModelRefreshCallback(func(providers []string) { notified <- providers })
-	defer SetModelRefreshCallback(nil)
+	// Catalog updater tests can leave startup notifications pending.
+	refreshCallbackMu.Lock()
+	previousCallback, previousPending := refreshCallback, pendingRefreshChanges
+	pendingRefreshChanges = nil
+	refreshCallback = func(providers []string) {
+		if slices.Contains(providers, "openrouter") {
+			notified <- providers
+		}
+	}
+	refreshCallbackMu.Unlock()
+	t.Cleanup(func() {
+		refreshCallbackMu.Lock()
+		refreshCallback, pendingRefreshChanges = previousCallback, previousPending
+		refreshCallbackMu.Unlock()
+	})
 
 	if _, ok := catalog.lookup("openrouter", "anthropic/claude-haiku-5.5"); ok {
 		t.Fatal("first lookup must not block on the network")
