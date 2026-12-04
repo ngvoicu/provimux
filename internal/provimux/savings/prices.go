@@ -134,6 +134,3 @@ func unpricedReason(entry, period string) string {
 
 // otherValue is the model and key of rows folded at the row limit.
 const otherValue = "~other"
-
-// openRouterModelsURL is what the deprecated prices.openrouter.url still says; no price is read from it.
-const openRouterModelsURL = "https://openrouter.ai/api/v1/models"

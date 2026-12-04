@@ -187,13 +187,9 @@ type Recording struct {
 // Prices says where the prices come from: providers.dev, by the entry each row's answers named.
 type Prices struct {
 	Currency string `json:"currency"`
-	// Rates is which rates are applied: "base", each entry's price in effect. Higher rates an entry publishes above
-	// a prompt size (long context) and fast or priority tiers are not applied.
+	// Rates is which rates are applied: "conditional" for v2 receipts or "base" for legacy v1 queries.
 	Rates        string             `json:"rates"`
 	ProvidersDev ProvidersDevSource `json:"providers_dev"`
-	// OpenRouter and Provimux are kept, empty, for a console that still reads them: no price comes from either.
-	OpenRouter OpenRouterSource `json:"openrouter"`
-	Provimux   ProvimuxSource   `json:"provimux"`
 }
 
 // ProvidersDevSource is the providers.dev dataset whose summaries priced the rows now; nulls when none is held.
@@ -201,20 +197,6 @@ type ProvidersDevSource struct {
 	URL            string  `json:"url"`
 	DatasetVersion *string `json:"dataset_version"`
 	GeneratedAt    *string `json:"generated_at"`
-}
-
-// OpenRouterSource was OpenRouter's public list; deprecated, always empty.
-type OpenRouterSource struct {
-	URL       string  `json:"url"`
-	FetchedAt *string `json:"fetched_at"`
-	Models    int     `json:"models"`
-	Remote    bool    `json:"remote"`
-}
-
-// ProvimuxSource was Provimux's own table; deprecated, always empty.
-type ProvimuxSource struct {
-	Updated string `json:"updated"`
-	Models  int    `json:"models"`
 }
 
 // Metrics are the totals of a set of rows.
@@ -463,7 +445,6 @@ func (r *recorder) query(ctx context.Context, req Request) (*Response, error) {
 		Currency:     "USD",
 		Rates:        ratesBase,
 		ProvidersDev: ProvidersDevSource{URL: providersDevURL},
-		OpenRouter:   OpenRouterSource{URL: openRouterModelsURL},
 	}
 	if version, generated := r.opts.dataset(); version != "" {
 		answer.Prices.ProvidersDev.DatasetVersion = &version
