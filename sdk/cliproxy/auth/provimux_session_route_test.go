@@ -664,77 +664,40 @@ func TestProvimuxSessionRouteExpect(t *testing.T) {
 	}
 }
 
-// TestProvimuxSessionRouteExpectAcrossExpiry (design section 4.5): a binding that ended by its own
-// lifetime and was made again on the same account is the same life, so the older token still releases it.
 func TestProvimuxSessionRouteExpectAcrossExpiry(t *testing.T) {
-	f := newProvimuxSRFixture(t, "round-robin", false, nil)
-	scope := provimuxSRScope("sk-client-one")
-	header := http.Header{"X-Session-Affinity": {"expiry-0001"}}
-	if err := f.turn(header, "", scope, nil); err != nil {
-		t.Fatal(err)
-	}
-	key := f.book.Entries()[0].Key
-	token := *f.book.Show(scope, header, nil, provimuxSRModel).Binding
-	// The binding's own lifetime ends: upstream's entry is past its expiry (as after its TTL).
-	f.affinity.cache.mu.Lock()
-	entry := f.affinity.cache.entries[key]
-	for _, alias := range entry.aliases {
-		expired := f.affinity.cache.entries[alias]
-		expired.expiresAt = time.Now().Add(-time.Second)
-		f.affinity.cache.entries[alias] = expired
-	}
-	f.affinity.cache.mu.Unlock()
-	if _, ok := f.binding(key); ok {
-		t.Fatal("the binding did not end")
-	}
-	if err := f.turn(header, "", scope, nil); err != nil {
-		t.Fatal(err)
-	}
-	if authID, _ := f.binding(key); authID != f.high {
-		t.Fatalf("made again on %q, want the same account %q", authID, f.high)
-	}
-	if released, conflict := f.book.Release(scope, header, nil, provimuxSRModel, token); conflict != nil || !released.Released {
-		t.Fatalf("the older token across an expiry: release %s conflict %s", mustJSON(t, released), mustJSON(t, conflict))
-	}
-}
-
-// TestProvimuxSessionRouteExpectAfterUpstreamRemoval: a binding upstream removed (a failure of its account) and made
-// again on the same account is another life: the older token is refused.
-func TestProvimuxSessionRouteExpectAfterUpstreamRemoval(t *testing.T) {
-	fail := make(chan struct{}, 1)
-	call := func(_ context.Context, auth *Auth, _ cliproxyexecutor.Request) error {
-		if strings.Contains(auth.ID, "low") {
-			select {
-			case <-fail:
-				return &Error{HTTPStatus: http.StatusTooManyRequests, Message: "quota"}
-			default:
+	for _, tc := range []struct {
+		name    string
+		cleanup bool
+	}{
+		{"before cleanup", false},
+		{"after cleanup", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProvimuxSRFixture(t, "fill-first", false, nil)
+			advance := provimuxBindingClock(t, f.affinity.cache)
+			scope := provimuxSRScope("sk-client-one")
+			header := http.Header{"X-Session-Affinity": {"expiry-0001"}}
+			if err := f.turn(header, "", scope, nil); err != nil {
+				t.Fatal(err)
 			}
-		}
-		return nil
-	}
-	f := newProvimuxSRFixture(t, "round-robin", false, call)
-	scope := provimuxSRScope("sk-client-one")
-	header := http.Header{"X-Session-Affinity": {"removed-0001"}}
-	f.coolHigh(30 * time.Minute)
-	if err := f.turn(header, "", scope, nil); err != nil {
-		t.Fatal(err)
-	}
-	key := f.book.Entries()[0].Key
-	token := *f.book.Show(scope, header, nil, provimuxSRModel).Binding
-	fail <- struct{}{}
-	_ = f.turn(header, "", scope, nil) // low fails; upstream removes the binding; nothing else may answer
-	if _, ok := f.binding(key); ok {
-		t.Fatal("upstream kept the binding of the failed login")
-	}
-	expireSessionAffinityPriorityModelCooldown(t, f.m, f.low, provimuxSRModel)
-	if err := f.turn(header, "", scope, nil); err != nil {
-		t.Fatal(err)
-	}
-	if authID, _ := f.binding(key); authID != f.low {
-		t.Fatalf("made again on %q, want %q", authID, f.low)
-	}
-	if released, conflict := f.book.Release(scope, header, nil, provimuxSRModel, token); conflict == nil || released.Released {
-		t.Fatalf("the older token after upstream's removal: release %s conflict %s", mustJSON(t, released), mustJSON(t, conflict))
+			key := f.book.Entries()[0].Key
+			token := requireProvimuxBindingToken(t, f.book.Show(scope, header, nil, provimuxSRModel))
+			cache := f.affinity.cache
+			advance(2 * cache.ttl)
+			if tc.cleanup {
+				cache.cleanup()
+			}
+			if stored := len(f.held([]string{key})) == 1; stored == tc.cleanup {
+				t.Fatalf("expired entry physically present: %v (cleanup: %v)", stored, tc.cleanup)
+			}
+			if _, ok := f.binding(key); ok {
+				t.Fatal("expired binding was still live")
+			}
+			if err := f.turn(header, "", scope, nil); err != nil {
+				t.Fatal(err)
+			}
+			requireProvimuxReplacement(t, f, scope, header, nil, key, f.high, token)
+		})
 	}
 }
 

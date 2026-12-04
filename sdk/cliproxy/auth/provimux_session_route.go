@@ -272,12 +272,6 @@ func (e *ProvimuxSessionBookEntry) addScope(scope string) {
 // clearBinding forgets the binding and its stretch: after a release, the next binding is a new conversation's.
 func (e *ProvimuxSessionBookEntry) clearBinding() {
 	e.Current, e.Since, e.Previous, e.PreviousAt, e.LastSuccess = "", time.Time{}, "", time.Time{}, time.Time{}
-	e.endLife()
-}
-
-// endLife ends the binding's life only: which account answered, and since when, stays history (a fallback that
-// follows is still shown as one).
-func (e *ProvimuxSessionBookEntry) endLife() {
 	e.Life, e.lifeCache = 0, weak.Pointer[SessionCache]{}
 }
 
@@ -429,7 +423,6 @@ func (b *ProvimuxSessionBook) OnResult(_ context.Context, res Result) {
 	if !holds {
 		return
 	}
-	lapsed := !entry.LastSuccess.IsZero() && !now.Before(entry.LastSuccess.Add(ttl))
 	switch {
 	case entry.Current == "" || binding.Returned != entry.lifeReturned:
 		// New, or the rule returned the conversation since (design section 15): a new stretch from its first route.
@@ -439,17 +432,10 @@ func (b *ProvimuxSessionBook) OnResult(_ context.Context, res Result) {
 		entry.Previous, entry.PreviousAt = entry.Current, now
 		entry.Current, entry.Since = res.AuthID, now
 		b.newLifeLocked(entry, binding)
-	case entry.Life == 0 || entry.lifeCache.Value() != binding.Cache || (entry.lifeBorn != binding.Born && !lapsed):
-		// Removed (by a client's release, a failure, the management API, an account removed or disabled, an
-		// eviction, or by a new cache when the routing settings changed) and made again on the same account: another
-		// life.
+	case entry.Life == 0 || entry.lifeCache.Value() != binding.Cache || entry.lifeBorn != binding.Born:
+		// The key was bound again after its previous life ended on the same account.
 		entry.Since, entry.Previous, entry.PreviousAt = now, "", time.Time{}
 		b.newLifeLocked(entry, binding)
-	case lapsed:
-		// The binding ended by its own lifetime and was made again on the same account: a new stretch for since,
-		// the same life for expect (design section 4.5).
-		entry.Since, entry.Previous, entry.PreviousAt = now, "", time.Time{}
-		entry.lifeBorn = binding.Born
 	}
 	entry.LastSuccess = now
 }
@@ -461,21 +447,6 @@ func (b *ProvimuxSessionBook) newLifeLocked(entry *ProvimuxSessionBookEntry, bin
 	entry.lifeCache = weak.Make(binding.Cache)
 	entry.lifeReturned = binding.Returned
 	entry.lifeBorn = binding.Born
-}
-
-// OnAuthRegistered ends the life of every binding the book holds on an account registered again: upstream drops the
-// bindings of a removed account (Manager.Remove, InvalidateAuth), and one made after the account came back is another.
-func (b *ProvimuxSessionBook) OnAuthRegistered(_ context.Context, auth *Auth) {
-	if b == nil || auth == nil || auth.ID == "" {
-		return
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, entry := range b.entries {
-		if entry.Current == auth.ID {
-			entry.endLife()
-		}
-	}
 }
 
 // pruneLocked drops the entries whose binding expired: once their time is past (their last answer plus the cache's
