@@ -79,7 +79,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 		parent, eventID, successorID string
 		effortTicket                 uint64
 	}
-	var steerEfforts helps.CodexSteerEfforts
+	var pendingSteerEfforts, acceptedSteerEfforts helps.CodexSteerEfforts
 	var unacknowledgedSteers []codexSteerSubmission
 	acceptedSteers := make(map[string]codexAcceptedSteer)
 	latestSteerEffortLocked := func(parent string) helps.CodexEffortUpdate {
@@ -87,7 +87,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 		var effort helps.CodexEffortUpdate
 		for _, accepted := range acceptedSteers {
 			if accepted.parent == parent && accepted.successorID == "" && accepted.effortTicket > latest {
-				if update := steerEfforts.Get(accepted.effortTicket); update.HasEffort() {
+				if update := acceptedSteerEfforts.Get(accepted.effortTicket); update.HasEffort() {
 					latest, effort = accepted.effortTicket, update
 				}
 			}
@@ -133,7 +133,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 	}
 	removeAcceptedSteer := func(id string) {
 		accepted := acceptedSteers[id]
-		steerEfforts.Take(accepted.effortTicket)
+		acceptedSteerEfforts.Take(accepted.effortTicket)
 		delete(acceptedSteers, id)
 		releaseSteeringSettings(accepted.parent)
 	}
@@ -808,7 +808,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 						continue
 					}
 					metadataMu.Lock()
-					ticket := steerEfforts.Remember(helps.CodexSteerEffort(steerReq.Payload, steerDoc))
+					ticket := pendingSteerEfforts.Remember(helps.CodexSteerEffort(steerReq.Payload, steerDoc))
 					unacknowledgedSteers = append(unacknowledgedSteers, codexSteerSubmission{parent: parent, eventID: steerEventID, effortTicket: ticket})
 					consumedPayload = nil
 					if settings != nil {
@@ -1001,7 +1001,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				successorEffort := latestSteerEffortLocked(parent)
 				for id, accepted := range acceptedSteers {
 					if accepted.parent == parent && accepted.successorID == "" {
-						steerEfforts.Take(accepted.effortTicket)
+						acceptedSteerEfforts.Take(accepted.effortTicket)
 						accepted.effortTicket = 0
 						accepted.successorID = createdResponseID
 						acceptedSteers[id] = accepted
@@ -1078,14 +1078,14 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				switch eventType {
 				case "response.steer.accepted":
 					submission := consumeSubmission()
-					steerEfforts.Take(acceptedSteers[id].effortTicket)
-					ticket := steerEfforts.Remember(steerEfforts.Take(submission.effortTicket))
+					acceptedSteerEfforts.Take(acceptedSteers[id].effortTicket)
+					ticket := acceptedSteerEfforts.Remember(pendingSteerEfforts.Take(submission.effortTicket))
 					acceptedSteers[id] = codexAcceptedSteer{parent: parent, eventID: submission.eventID, effortTicket: ticket}
 				case "response.steer.failed":
 					if _, accepted := acceptedSteers[id]; accepted {
 						removeAcceptedSteer(id)
 					} else {
-						steerEfforts.Take(consumeSubmission().effortTicket)
+						pendingSteerEfforts.Take(consumeSubmission().effortTicket)
 					}
 					releaseSteeringSettings(parent)
 				case "response.steer.pending":
