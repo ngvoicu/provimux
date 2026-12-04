@@ -38,6 +38,8 @@ type Options struct {
 	Providers []string
 	// Now is the clock for refresh and cache validation. It defaults to time.Now.
 	Now func() time.Time
+	// Commit optionally fences publication and durable writes against a service generation.
+	Commit func(func()) bool
 }
 
 type refresh struct {
@@ -53,6 +55,7 @@ type Client struct {
 	wanted   map[string]bool
 	path     string
 	cacheErr error
+	commit   func(func()) bool
 	held     atomic.Pointer[Catalog]
 
 	mu      sync.Mutex
@@ -69,7 +72,7 @@ func NewClient(options Options) (*Client, error) {
 		// and path even if a response includes a Location header.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	c := &Client{http: httpClient, now: options.Now, wanted: map[string]bool{}}
+	c := &Client{http: httpClient, now: options.Now, wanted: map[string]bool{}, commit: options.Commit}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -127,12 +130,20 @@ func (c *Client) Refresh(ctx context.Context) error {
 		err = ctx.Err()
 	}
 	if err == nil {
-		c.file = file
-		c.held.Store(catalog)
-		if c.path != "" {
-			if writeErr := file.write(c.path); writeErr != nil {
-				err = fmt.Errorf("persist readings: %w", writeErr)
+		publish := func() {
+			c.file = file
+			c.held.Store(catalog)
+			if c.path != "" {
+				if writeErr := file.write(c.path); writeErr != nil {
+					err = fmt.Errorf("persist readings: %w", writeErr)
+				}
 			}
+		}
+		switch {
+		case c.commit == nil:
+			publish()
+		case !c.commit(publish):
+			err = context.Canceled
 		}
 	}
 

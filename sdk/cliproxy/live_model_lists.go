@@ -595,6 +595,7 @@ func (s *Service) runLiveModelListRefresh(ctx context.Context) {
 	registry.SetLiveModelListRefreshHook(func() {
 		liveModelLists.request(true)
 		provimuxPublished.request()
+		s.requestProvimuxReadings()
 	})
 	defer registry.SetLiveModelListRefreshHook(nil)
 	timer := time.NewTimer(0)

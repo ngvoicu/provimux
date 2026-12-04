@@ -423,6 +423,7 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 		})
 	}
 	attempt.Released = released
+	execCtx = m.provimuxDispatch(execCtx, prepared, native, req.Model)
 
 	if opts.Stream {
 		out.Stream, err = native.ExecuteStream(execCtx, prepared, req, opts)
@@ -430,9 +431,11 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 		out.Response, err = native.Execute(execCtx, prepared, req, opts)
 	}
 	if !admitted {
+		executor.ProvimuxFinishDispatch(execCtx, false)
 		return KeeperResult{}, keeperpin.ErrRefused
 	}
 	if err != nil || !opts.Stream {
+		executor.ProvimuxFinishDispatch(execCtx, err == nil && execCtx.Err() == nil && !out.Response.Incomplete)
 		err = markUpstreamExecutionAttemptFromContext(execCtx, err)
 		if execCtx.Err() != nil {
 			m.recordCanceledUpstreamCooldown(execCtx, prepared, "claude", resultModel, routeModel, opts, err, false, sequence)
@@ -459,9 +462,10 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 	}
 	if opts.Stream {
 		if out.Stream == nil || out.Stream.Chunks == nil {
+			executor.ProvimuxFinishDispatch(execCtx, false)
 			return KeeperResult{}, &Error{Code: "invalid_upstream_stream", Message: "missing Claude stream"}
 		}
-		out.Stream = m.wrapStreamResult(execCtx, prepared, "claude", resultModel, routeModel, out.Stream.Headers, nil, out.Stream.Chunks, alias, false, opts, sequence)
+		out.Stream = m.wrapStreamResultWithCancel(execCtx, prepared, "claude", resultModel, routeModel, out.Stream.Headers, nil, out.Stream.Chunks, alias, false, opts, sequence, nil, execCtx)
 	} else {
 		rewriteForceMappedResponse(&out.Response, alias)
 		if out.Response.Incomplete {

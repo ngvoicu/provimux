@@ -207,7 +207,9 @@ func ProvimuxSameAccountRetryStats() ProvimuxSameAccountRetryCounts {
 // allows (see the top of this file) a second try on the same account after the wait. auth points at upstream's
 // variable and sync is upstream's syncActiveAuth, run before the second try, as upstream reads the account after a
 // call. The rule off, or not applying to this try, it is call(ctx, *auth, req, opts) and nothing else.
-func provimuxSameAccountOnce[T any](m *Manager, ctx context.Context, auth **Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, sync func(), call func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (T, error)) (T, error) {
+func provimuxSameAccountOnce[T any](m *Manager, attempt *context.Context, auth **Auth, exec ProviderExecutor, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, sync func(), call func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (T, error)) (T, error) {
+	ctx := m.provimuxDispatch(*attempt, *auth, exec, req.Model)
+	*attempt = ctx
 	if !m.provimuxRuleApplies(ctx, *auth, opts) {
 		return call(ctx, *auth, req, opts)
 	}
@@ -233,11 +235,13 @@ func provimuxSameAccountOnce[T any](m *Manager, ctx context.Context, auth **Auth
 	}
 	// The second try is stated by what it does itself: nothing the first try left on the attempt's tracker or in its
 	// recorded response headers carries over.
-	cliproxyexecutor.ProvimuxResetUpstreamAttempt(ctx)
+	ctx = cliproxyexecutor.ProvimuxResetUpstreamAttempt(ctx)
 	internallogging.SetResponseHeaders(ctx, nil)
 	if sync != nil {
 		sync()
 	}
+	ctx = m.provimuxDispatch(ctx, *auth, exec, req.Model)
+	*attempt = ctx
 	provimuxSecondCalls.Add(1)
 	second, errSecond := call(ctx, *auth, req, opts)
 	if errSecond == nil {

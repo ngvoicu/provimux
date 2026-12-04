@@ -1,0 +1,17 @@
+{
+  "error": "savings store unavailable",
+  "recording": {
+    "since": null,
+    "persistent": true,
+    "saved_at": null,
+    "folded_days": 0,
+    "pending_receipts": 4096,
+    "rejected_submissions": 1,
+    "coverage_gap": {
+      "from": "2026-12-05",
+      "to": "2026-12-05"
+    },
+    "partial": true,
+    "integrity_error": false
+  }
+}
