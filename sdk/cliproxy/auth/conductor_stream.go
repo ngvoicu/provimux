@@ -371,11 +371,11 @@ func (m *Manager) wrapStreamResult(ctx context.Context, auth *Auth, provider, re
 	return m.wrapStreamResultWithCancel(ctx, auth, provider, resultModel, routeModel, headers, buffered, remaining, aliasResult, ephemeralResult, opts, executionSeq, nil)
 }
 
-func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, provider, resultModel, routeModel string, headers http.Header, buffered []cliproxyexecutor.StreamChunk, remaining <-chan cliproxyexecutor.StreamChunk, aliasResult OAuthModelAliasResult, ephemeralResult bool, opts cliproxyexecutor.Options, executionSeq uint64, cancelAttempt context.CancelFunc) *cliproxyexecutor.StreamResult {
-	return m.wrapStreamResultWithCancelAndAuthResolver(ctx, auth, nil, provider, resultModel, routeModel, headers, buffered, remaining, aliasResult, ephemeralResult, opts, executionSeq, cancelAttempt)
+func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, provider, resultModel, routeModel string, headers http.Header, buffered []cliproxyexecutor.StreamChunk, remaining <-chan cliproxyexecutor.StreamChunk, aliasResult OAuthModelAliasResult, ephemeralResult bool, opts cliproxyexecutor.Options, executionSeq uint64, cancelAttempt context.CancelFunc, settlement ...context.Context) *cliproxyexecutor.StreamResult {
+	return m.wrapStreamResultWithCancelAndAuthResolver(ctx, auth, nil, provider, resultModel, routeModel, headers, buffered, remaining, aliasResult, ephemeralResult, opts, executionSeq, cancelAttempt, settlement...)
 }
 
-func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context, auth *Auth, resolveAuth func() *Auth, provider, resultModel, routeModel string, headers http.Header, buffered []cliproxyexecutor.StreamChunk, remaining <-chan cliproxyexecutor.StreamChunk, aliasResult OAuthModelAliasResult, ephemeralResult bool, opts cliproxyexecutor.Options, executionSeq uint64, cancelAttempt context.CancelFunc) *cliproxyexecutor.StreamResult {
+func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context, auth *Auth, resolveAuth func() *Auth, provider, resultModel, routeModel string, headers http.Header, buffered []cliproxyexecutor.StreamChunk, remaining <-chan cliproxyexecutor.StreamChunk, aliasResult OAuthModelAliasResult, ephemeralResult bool, opts cliproxyexecutor.Options, executionSeq uint64, cancelAttempt context.CancelFunc, settlement ...context.Context) *cliproxyexecutor.StreamResult {
 	ctx = WithCodexClientRequest(ctx, isOpenAIImageExecutionOptions(opts) || IsCodexClientRequest(ctx, opts.Headers))
 	currentAuth := func() *Auth {
 		if resolveAuth != nil {
@@ -427,6 +427,11 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 			}
 		}()
 		defer close(out)
+		if len(settlement) != 0 {
+			defer func() {
+				cliproxyexecutor.ProvimuxFinishDispatch(settlement[0], !failed && sawCompleted && !sawIncomplete && (ctx == nil || ctx.Err() == nil))
+			}()
+		}
 		if cancelAttempt != nil {
 			defer cancelAttempt()
 		}
@@ -1075,6 +1080,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 			}
 		}
 
+		var attemptCtx context.Context
 		var cancelAttempt context.CancelFunc
 		var attemptCleaned bool
 		startAttempt := func(parent context.Context) context.Context {
@@ -1104,6 +1110,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 		}
 		abandonAttempt := func(res *cliproxyexecutor.StreamResult) {
 			cancelCurrentAttempt()
+			cliproxyexecutor.ProvimuxFinishDispatch(attemptCtx, false)
 			if attemptCleaned {
 				return
 			}
@@ -1141,12 +1148,12 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 			onUpstreamAttempt(auth)
 		}
 		var preRefreshStreamErr error
-		attemptCtx := startAttempt(execCtx)
+		attemptCtx = startAttempt(execCtx)
 		startStream := time.Now()
 		var streamResult *cliproxyexecutor.StreamResult
 		errStream := errIntercept
 		if errStream == nil {
-			streamResult, errStream = provimuxSameAccountOnce(m, attemptCtx, &auth, execReq, execOpts, syncActiveAuth, executor.ExecuteStream) // Provimux: one second try after an overload refusal
+			streamResult, errStream = provimuxSameAccountOnce(m, &attemptCtx, &auth, executor, execReq, execOpts, syncActiveAuth, executor.ExecuteStream) // Provimux: one second try after an overload refusal
 		}
 		syncActiveAuth()
 		errStream = markUpstreamExecutionAttemptFromContext(attemptCtx, errStream)
@@ -1179,6 +1186,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					accessToken = authAccessTokenForRequest(execCtx, auth, execOpts.Headers)
 					attemptCtx = startAttempt(execCtx)
 					startRetry := time.Now()
+					attemptCtx = m.provimuxDispatch(attemptCtx, auth, executor, execReq.Model)
 					streamResult, errStream = executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)
 					syncActiveAuth()
 					errStream = markUpstreamExecutionAttemptFromContext(attemptCtx, errStream)
@@ -1286,6 +1294,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					accessToken = authAccessTokenForRequest(execCtx, auth, execOpts.Headers)
 					attemptCtx = startAttempt(execCtx)
 					startRetry := time.Now()
+					attemptCtx = m.provimuxDispatch(attemptCtx, auth, executor, execReq.Model)
 					retryStream, retryErr := executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)
 					syncActiveAuth()
 					retryErr = markUpstreamExecutionAttemptFromContext(attemptCtx, retryErr)
@@ -1427,6 +1436,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 
 		if closed || len(buffered) == 0 {
 			cancelCurrentAttempt()
+			cliproxyexecutor.ProvimuxFinishDispatch(attemptCtx, false)
 			if !closed && !attemptCleaned {
 				attemptCleaned = true
 				discardStreamChunks(streamResult.Chunks)
@@ -1453,11 +1463,11 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 
 		syncActiveAuth()
 		attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, execModel, aliasResult)
-		publishAnsweredAuthMetadata(execCtx, execOpts.Metadata, auth)
+		publishAnsweredAuthMetadata(attemptCtx, execOpts.Metadata, auth)
 		handoffCancel := cancelAttempt
 		cancelAttempt = nil
 		handoffAuth := auth.Clone()
-		return m.wrapStreamResultWithCancelAndAuthResolver(execCtx, handoffAuth, authResolverFor(activeAuth, handoffAuth), provider, resultModel, routeModel, streamResult.Headers, buffered, streamResult.Chunks, attemptAliasResult, ephemeralResult, execOpts, executionSeq, handoffCancel), nil
+		return m.wrapStreamResultWithCancelAndAuthResolver(execCtx, handoffAuth, authResolverFor(activeAuth, handoffAuth), provider, resultModel, routeModel, streamResult.Headers, buffered, streamResult.Chunks, attemptAliasResult, ephemeralResult, execOpts, executionSeq, handoffCancel, attemptCtx), nil
 	}
 	if lastErr == nil {
 		lastErr = &Error{Code: "auth_not_found", Message: "no upstream model available"}

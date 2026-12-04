@@ -449,6 +449,9 @@ func (m *Manager) executeHomeOnce(ctx context.Context, providers []string, req c
 				executorCtx = withAccessTokenFingerprintObserver(execCtx, setEffectiveAuth)
 			}
 			executor := executorForAuth(selection.Executor, preparedAuth)
+			if !countTokens {
+				execCtx = m.provimuxDispatch(execCtx, preparedAuth, executor, execReq.Model)
+			}
 			execute := func() (cliproxyexecutor.Response, error) {
 				if countTokens {
 					return executor.CountTokens(executorCtx, preparedAuth, execReq, execOpts)
@@ -471,6 +474,7 @@ func (m *Manager) executeHomeOnce(ctx context.Context, providers []string, req c
 			if currentAuth := activeAuth.Load(); currentAuth != nil && currentAuth != preparedAuth {
 				preparedAuth = currentAuth
 			}
+			cliproxyexecutor.ProvimuxFinishDispatch(execCtx, errExecute == nil && execCtx.Err() == nil && !response.Incomplete)
 			errExecute = markUpstreamExecutionAttemptFromContext(execCtx, errExecute)
 			durationHomeExec := time.Since(startHomeExec)
 			if errCtx := execCtx.Err(); errCtx != nil {

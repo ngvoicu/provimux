@@ -9,6 +9,11 @@
     "to": "2026-11-20"
   },
   "recording": {
+    "pending_receipts": 0,
+    "rejected_submissions": 0,
+    "coverage_gap": null,
+    "partial": false,
+    "integrity_error": false,
     "since": null,
     "persistent": true,
     "saved_at": null,
@@ -16,7 +21,7 @@
   },
   "prices": {
     "currency": "USD",
-    "rates": "base",
+    "rates": "conditional",
     "providers_dev": {
       "url": "https://providers.dev",
       "dataset_version": null,
@@ -54,6 +59,13 @@
       "unclassified": 0
     },
     "cache_hit_rate": null,
+    "receipts": 0,
+    "unknown_reasons": {},
+    "valuations": {
+      "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+      "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+      "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+    },
     "estimate": {
       "cost_usd": 0.0,
       "cost_without_cache_usd": 0.0,
@@ -64,7 +76,9 @@
       "floating_requests": 0
     },
     "reported_cost": {
+      "charge_nanodollars": 0,
       "usd": 0.0,
+      "byok_upstream_nanodollars": 0,
       "byok_upstream_usd": 0.0,
       "requests": 0
     }
