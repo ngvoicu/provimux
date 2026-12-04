@@ -261,3 +261,179 @@ func TestReceiptBusyMonth(t *testing.T) {
 	}
 	t.Logf("%d receipts, %d JSON bytes, %.1f bytes/receipt, query %s", count, bytes, float64(bytes)/float64(count), elapsed)
 }
+
+func TestReceiptCrossDayUUIDConflictLostAckAndReopen(t *testing.T) {
+	// date-safe: fixed two consecutive UTC days for cross-day UUID conflict checks.
+	day1Time := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	day2Time := day1Time.AddDate(0, 0, 1)
+	now := day1Time
+	day1 := day1Time.Format(time.DateOnly)
+	day2 := day2Time.Format(time.DateOnly)
+
+	path := filepath.Join(t.TempDir(), "conflict.db")
+	bolt, err := kvstore.OpenBoltStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := &faultReceiptStore{BoltStore: bolt}
+	r := newRecorder(options{
+		useReceipts: true,
+		now:         func() time.Time { return now },
+		location:    time.UTC,
+		store:       func() (localStore, error) { return wrapper, nil },
+	})
+	r.changeScopeLocked(true, path)
+
+	// 1. Persist and acknowledge a $1 receipt on day 1, exercising lost ack on the receipt write.
+	first := testReceipt(day1, "first-model")
+	r.admitReceipt(first, "")
+	// Lose ack on anchor write first, then retry cleanly.
+	wrapper.loseAck = true
+	r.saveReceipts(t.Context())
+	a := receiptQuery(t, r, "all")
+	if a.Totals.Requests != 1 || a.Totals.Valuations.Charged.Total.USD != 1 || a.Recording.IntegrityError || a.Recording.PendingReceipts != 1 {
+		t.Fatalf("after lost anchor ack: totals=%+v recording=%+v", a.Totals, a.Recording)
+	}
+	// Lose ack on the receipt key write itself, then retry cleanly.
+	wrapper.loseAck = true
+	r.saveReceipts(t.Context())
+	a = receiptQuery(t, r, "all")
+	if a.Totals.Requests != 1 || a.Totals.Valuations.Charged.Total.USD != 1 || a.Recording.IntegrityError || a.Recording.PendingReceipts != 1 {
+		t.Fatalf("after lost receipt ack: totals=%+v recording=%+v", a.Totals, a.Recording)
+	}
+	r.saveReceipts(t.Context())
+	a = receiptQuery(t, r, "all")
+	if a.Totals.Requests != 1 || a.Totals.Valuations.Charged.Total.USD != 1 || a.Recording.IntegrityError || a.Recording.PendingReceipts != 0 {
+		t.Fatalf("after day-1 ack: totals=%+v recording=%+v", a.Totals, a.Recording)
+	}
+
+	// 2. Same-day identical redelivery after acknowledgement stays idempotent with integrity_error=false.
+	r.admitReceipt(first, "")
+	r.saveReceipts(t.Context())
+	a = receiptQuery(t, r, "all")
+	if a.Totals.Requests != 1 || a.Totals.Valuations.Charged.Total.USD != 1 || a.Recording.IntegrityError || a.Recording.PendingReceipts != 0 {
+		t.Fatalf("same-day identical redelivery: totals=%+v recording=%+v", a.Totals, a.Recording)
+	}
+
+	// 3. Submit the SAME UUID with a conflicting model and day 2 (exact T-1516 reproducer).
+	now = day2Time
+	other := first
+	other.Day = day2
+	other.Model = "different-model"
+	r.admitReceipt(other, "")
+
+	// Even before saveReceipts runs, a day-2-only query must not fold the conflicting receipt.
+	day2BeforeSave := receiptQuery(t, r, "today")
+	if day2BeforeSave.Totals.Requests != 0 || day2BeforeSave.Totals.Valuations.Charged.Total.USD != 0 || !day2BeforeSave.Recording.IntegrityError {
+		t.Fatalf("day-2 query before save: totals=%+v recording=%+v", day2BeforeSave.Totals, day2BeforeSave.Recording)
+	}
+
+	r.saveReceipts(t.Context())
+
+	// No day-2 receipt key may be written to Bolt.
+	if _, found, err := bolt.KVGet(t.Context(), receiptPrefix+day2+":"+first.ID); err != nil || found {
+		t.Fatalf("conflicting day-2 receipt was persisted: found=%v err=%v", found, err)
+	}
+	// All-time query must report 1 request, $1, integrity_error=true, pending_receipts=1.
+	all := receiptQuery(t, r, "all")
+	if all.Totals.Requests != 1 || all.Totals.Valuations.Charged.Total.USD != 1 || !all.Recording.IntegrityError || !all.Recording.Partial || all.Recording.PendingReceipts != 1 {
+		t.Fatalf("all-time after cross-day conflict: totals=%+v recording=%+v", all.Totals, all.Recording)
+	}
+	// Day-2 query must report 0 requests, $0, integrity_error=true.
+	today := receiptQuery(t, r, "today")
+	if today.Totals.Requests != 0 || today.Totals.Valuations.Charged.Total.USD != 0 || !today.Recording.IntegrityError {
+		t.Fatalf("day-2 after cross-day conflict: totals=%+v recording=%+v", today.Totals, today.Recording)
+	}
+
+	// 4. Reopening the Bolt store preserves integrity_error=true and single-count / $1 invariants.
+	if err := bolt.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := kvstore.OpenBoltStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	r2 := newRecorder(options{
+		useReceipts: true,
+		now:         func() time.Time { return now },
+		location:    time.UTC,
+		store:       func() (localStore, error) { return reopened, nil },
+	})
+	r2.changeScopeLocked(true, path)
+	afterReopen := receiptQuery(t, r2, "all")
+	if afterReopen.Totals.Requests != 1 || afterReopen.Totals.Valuations.Charged.Total.USD != 1 ||
+		!afterReopen.Recording.IntegrityError || !afterReopen.Recording.Partial || afterReopen.Recording.PendingReceipts != 0 {
+		t.Fatalf("after reopen: totals=%+v recording=%+v", afterReopen.Totals, afterReopen.Recording)
+	}
+	// Verify retired prices.openrouter and prices.provimux placeholders are absent on v2 responses.
+	rawResp, err := json.Marshal(afterReopen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var respObj map[string]any
+	if err := json.Unmarshal(rawResp, &respObj); err != nil {
+		t.Fatal(err)
+	}
+	pricesObj, _ := respObj["prices"].(map[string]any)
+	for _, retired := range []string{"openrouter", "provimux"} {
+		if _, exists := pricesObj[retired]; exists {
+			t.Fatalf("v2 response still includes retired prices.%s: %s", retired, rawResp)
+		}
+	}
+	if pricesObj["currency"] != "USD" || pricesObj["rates"] != "conditional" || pricesObj["providers_dev"] == nil {
+		t.Fatalf("v2 response prices object malformed: %v", pricesObj)
+	}
+	count := 0
+	if err := reopened.ProvimuxRange(t.Context(), receiptPrefix, "", "", func(_ string, _ []byte) bool { count++; return true }); err != nil || count != 1 {
+		t.Fatalf("stored receipt count after reopen = %d, err=%v", count, err)
+	}
+}
+
+func TestReceiptQueryDefenseInDepthDeduplicatesStoredCrossDayIDs(t *testing.T) {
+	// date-safe: fixed consecutive UTC days for query-time duplicate-ID deduplication.
+	day1Time := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	day2Time := day1Time.AddDate(0, 0, 1)
+	day1 := day1Time.Format(time.DateOnly)
+	day2 := day2Time.Format(time.DateOnly)
+
+	bolt, err := kvstore.OpenBoltStore(filepath.Join(t.TempDir(), "dup.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bolt.Close() })
+
+	first := testReceipt(day1, "earliest-model")
+	second := first
+	second.Day = day2
+	second.Model = "duplicate-later-model"
+	raw1, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw2, err := json.Marshal(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bolt.KVSetNX(t.Context(), receiptPrefix+day1+":"+first.ID, raw1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bolt.KVSetNX(t.Context(), receiptPrefix+day2+":"+second.ID, raw2, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	r := newRecorder(options{
+		useReceipts: true,
+		now:         func() time.Time { return day2Time },
+		location:    time.UTC,
+		store:       func() (localStore, error) { return bolt, nil },
+	})
+	r.changeScopeLocked(true, "")
+	got := receiptQuery(t, r, "all")
+	if got.Totals.Requests != 1 || got.Totals.Valuations.Charged.Total.USD != 1 || !got.Recording.IntegrityError || !got.Recording.Partial {
+		t.Fatalf("query-time dedup: totals=%+v recording=%+v", got.Totals, got.Recording)
+	}
+	if len(got.Models) != 1 || got.Models[0].Model != "earliest-model" {
+		t.Fatalf("query-time dedup kept wrong receipt: models=%+v", got.Models)
+	}
+}
