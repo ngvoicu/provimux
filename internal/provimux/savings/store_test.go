@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	log "github.com/sirupsen/logrus"
 )
@@ -164,12 +163,12 @@ func (c *testClock) Set(t time.Time) {
 // testPrices is a settable set of entry prices, as the held providers.dev summaries would give them.
 type testPrices struct {
 	mu    sync.Mutex
-	list  map[string]modellists.PublishedPrice
+	list  map[string]publishedPrice
 	since time.Time // the dataset's date
 	calls atomic.Int32
 }
 
-func (p *testPrices) get(ref string, _ time.Time) (modellists.PublishedPrice, bool) {
+func (p *testPrices) get(ref string, _ time.Time) (publishedPrice, bool) {
 	p.calls.Add(1)
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -186,15 +185,15 @@ func (p *testPrices) dataset() (string, time.Time) {
 	return "ds-test", p.since
 }
 
-func (p *testPrices) set(list map[string]modellists.PublishedPrice, at time.Time) {
+func (p *testPrices) set(list map[string]publishedPrice, at time.Time) {
 	p.mu.Lock()
 	p.list, p.since = list, at
 	p.mu.Unlock()
 }
 
 // pp is an entry's price in effect: input, output and, when not nil, cache read.
-func pp(in, out float64, cacheRead *float64) modellists.PublishedPrice {
-	return modellists.PublishedPrice{Input: fptr(in), Output: fptr(out), CacheRead: cacheRead}
+func pp(in, out float64, cacheRead *float64) publishedPrice {
+	return publishedPrice{Input: fptr(in), Output: fptr(out), CacheRead: cacheRead}
 }
 
 // testEntryOf is the entry a test record's answer named: "anthropic/<model>", or none for a model named "no-entry".

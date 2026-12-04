@@ -22,21 +22,11 @@ import (
 // provimuxManagementPaths are Provimux's own management endpoints.
 var provimuxManagementPaths = []string{
 	"/v8/management/provimux/model-routes",
-	"/v8/management/provimux/live-lists",
 	"/v8/management/provimux/model-lists",
+	"/v8/management/provimux/virtual-models",
 	"/v8/management/provimux/savings",
 	"/v8/management/provimux/restart-drain",
 	"/v8/management/provimux/session-return",
-}
-
-// provimuxTestLiveSource stands in for sdk/cliproxy, which registers the real one and which this
-// test binary does not link.
-type provimuxTestLiveSource struct{}
-
-func (provimuxTestLiveSource) Providers() []string { return []string{"claude"} }
-
-func (provimuxTestLiveSource) State(*coreauth.Auth) management.ProvimuxLiveListState {
-	return management.ProvimuxLiveListState{}
 }
 
 type provimuxTestModelListSource struct{}
@@ -49,10 +39,8 @@ func (provimuxTestModelListSource) ModelListLogin(*coreauth.Auth, bool, bool, bo
 
 func provimuxTestServer(t *testing.T, enabled, home bool) *Server {
 	t.Helper()
-	management.SetProvimuxLiveListSource(provimuxTestLiveSource{})
 	management.SetProvimuxModelListSource(provimuxTestModelListSource{})
 	t.Cleanup(func() {
-		management.SetProvimuxLiveListSource(nil)
 		management.SetProvimuxModelListSource(nil)
 	})
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -109,11 +97,89 @@ func TestProvimuxManagementRoutesShareAccessControl(t *testing.T) {
 	}
 }
 
-func TestProvimuxManagementUnknownRouteIsNotFound(t *testing.T) {
+func TestProvimuxManagementUnknownAndRetiredRoutesAreNotFound(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	s := provimuxTestServer(t, true, false)
-	if recorder := provimuxServe(s, "/v8/management/provimux/nope", true); recorder.Code != http.StatusNotFound {
-		t.Fatalf("status=%d want=404 body=%s", recorder.Code, recorder.Body.String())
+	for _, path := range []string{
+		"/v8/management/provimux/nope",
+		"/v8/management/provimux/live-lists",
+		"/v8/management/provimux/names",
+	} {
+		if recorder := provimuxServe(s, path, true); recorder.Code != http.StatusNotFound {
+			t.Fatalf("%s: status=%d want=404 body=%s", path, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestProvimuxManagementConfigVirtualModelsAndRetiredKey(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s := provimuxTestServer(t, true, false)
+	doReq := func(method, path, body, ifMatch string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set("Authorization", "Bearer test-password")
+		if ifMatch != "" {
+			req.Header.Set("If-Match", ifMatch)
+		}
+		if strings.HasSuffix(path, ".yaml") {
+			req.Header.Set("Content-Type", "application/yaml")
+		} else if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		s.engine.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Read current config and ETag.
+	getRec := doReq(http.MethodGet, "/v8/management/config", "", "")
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET config status=%d body=%s", getRec.Code, getRec.Body.String())
+	}
+	etag := getRec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatalf("GET config missing ETag")
+	}
+
+	// GET and DELETE of retired key return 404.
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		rec := doReq(method, "/v8/management/config/models/only-my-names", "", etag)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s retired key: status=%d want=404 body=%s", method, rec.Code, rec.Body.String())
+		}
+	}
+
+	// PUT of retired key returns 422 before persistence, naming models.only-virtual-models.
+	cfgPath := filepath.Join(s.cfg.Plugins.Dir, "config.yaml")
+	beforeBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putOld := doReq(http.MethodPut, "/v8/management/config/models/only-my-names", `{"enabled":true,"keep":[]}`, etag)
+	if putOld.Code != http.StatusUnprocessableEntity || !strings.Contains(putOld.Body.String(), "models.only-virtual-models") {
+		t.Fatalf("PUT retired key: status=%d body=%s", putOld.Code, putOld.Body.String())
+	}
+	// PUT of YAML containing retired key returns 422 before persistence.
+	putYAML := doReq(http.MethodPut, "/v8/management/config.yaml", "port: 8317\nmodels:\n  only-my-names:\n    enabled: true\n", etag)
+	if putYAML.Code != http.StatusUnprocessableEntity || !strings.Contains(putYAML.Body.String(), "models.only-virtual-models") {
+		t.Fatalf("PUT config.yaml with retired key: status=%d body=%s", putYAML.Code, putYAML.Body.String())
+	}
+	afterBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterBytes) != string(beforeBytes) {
+		t.Fatalf("config file changed after rejected writes")
+	}
+
+	// PUT of new key with If-Match succeeds.
+	putNew := doReq(http.MethodPut, "/v8/management/config/models/only-virtual-models", `{"enabled":true,"keep":["claude-opus-5-5"]}`, etag)
+	if putNew.Code != http.StatusOK {
+		t.Fatalf("PUT only-virtual-models: status=%d body=%s", putNew.Code, putNew.Body.String())
+	}
+	getNew := doReq(http.MethodGet, "/v8/management/config/models/only-virtual-models", "", "")
+	if getNew.Code != http.StatusOK || !strings.Contains(getNew.Body.String(), `"claude-opus-5-5"`) {
+		t.Fatalf("GET only-virtual-models: status=%d body=%s", getNew.Code, getNew.Body.String())
 	}
 }
 

@@ -2,13 +2,13 @@ package musecode
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 )
 
 // ProvimuxValuesLoader returns, for the caller of c, the values of the entries a model's routes name
 // (sdk/api/handlers, ProvimuxModelValues; prices-and-cache.md 4.0).
-type ProvimuxValuesLoader func(c *gin.Context) func(modelID string) modellists.ModelValues
+type ProvimuxValuesLoader func(c *gin.Context) func(modelID string) readings.ModelValues
 
 // SetProvimuxValues sets the reader of a model's values. Without one every value is unknown.
 func (h *Handler) SetProvimuxValues(loader ProvimuxValuesLoader) {
@@ -24,9 +24,9 @@ func (h *Handler) SetProvimuxValues(loader ProvimuxValuesLoader) {
 // reasoning levels and kinds of input of the entries its routes name, in place of the registry's, Home's or the static
 // catalog's: no limit, no reasoning level and text alone where unknown. What the gateway sends is shaped elsewhere
 // and is not changed.
-func provimuxApplyValues(inputs []ModelInput, values func(string) modellists.ModelValues) {
+func provimuxApplyValues(inputs []ModelInput, values func(string) readings.ModelValues) {
 	for i := range inputs {
-		var v modellists.ModelValues
+		var v readings.ModelValues
 		if values != nil {
 			v = values(inputs[i].ID)
 		}

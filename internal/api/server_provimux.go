@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/onlymynames"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/virtualmodels"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/savings"
 )
 
@@ -15,10 +15,9 @@ import (
 func (s *Server) registerProvimuxRoutes(v8 *gin.RouterGroup) {
 	savings.Start()
 	v8.GET("/provimux/model-routes", s.mgmt.ProvimuxModelRoutes)
-	v8.GET("/provimux/live-lists", s.mgmt.ProvimuxLiveLists)
 	v8.GET("/provimux/model-lists", s.mgmt.ProvimuxModelLists)
 	v8.GET("/provimux/savings", s.mgmt.ProvimuxSavings)
-	v8.GET("/provimux/names", s.mgmt.ProvimuxNames)
+	v8.GET("/provimux/virtual-models", s.mgmt.ProvimuxVirtualModels)
 	v8.GET("/provimux/session-affinity-persist", s.mgmt.ProvimuxAffinityPersist)
 	// The wait a stop now uses: the server's own configuration, which upstream's stop reads (a refused reload left it).
 	v8.GET("/provimux/restart-drain", func(c *gin.Context) { s.mgmt.ProvimuxRestartDrainOf(c, s.getConfig()) })
@@ -27,7 +26,7 @@ func (s *Server) registerProvimuxRoutes(v8 *gin.RouterGroup) {
 }
 
 // ProvimuxRoutes lists the method and path of every route the server registered, for Provimux's tests
-// that must notice a route upstream adds (only-my-names test D2).
+// that must notice a route upstream adds (only-virtual-models test D2).
 func (s *Server) ProvimuxRoutes() []string {
 	if s == nil || s.engine == nil {
 		return nil
@@ -40,13 +39,14 @@ func (s *Server) ProvimuxRoutes() []string {
 	return out
 }
 
-// provimuxRefused is models.only-my-names for alpha search (G4 of only-my-names.md 16.3), which chooses a
-// login for a named model by itself: the requested model and the model its router chose must be served, both
-// judged under the one rule value loaded here. The route asks its router first (upstream's order), so the router
-// sees the name before the check. Otherwise it answers 400 in the route's own error shape with the setting's
-// message (counted). An empty name names no model and passes. With the rule not applying it is one atomic load.
+// provimuxRefused is models.only-virtual-models for alpha search (G4 of only-virtual-models.md 16.3), which
+// chooses a login for a named model by itself: the requested model and the model its router chose must be served,
+// both judged under the one rule value loaded here. The route asks its router first (upstream's order), so the
+// router sees the name before the check. Otherwise it answers 400 in the route's own error shape with the
+// setting's message (counted). An empty name names no model and passes. With the rule not applying it is one
+// atomic load.
 func (s *Server) provimuxRefused(c *gin.Context, requested, selectionModel string) bool {
-	rule := onlymynames.Current()
+	rule := virtualmodels.Current()
 	if !rule.Applies() {
 		return false
 	}
@@ -54,8 +54,8 @@ func (s *Server) provimuxRefused(c *gin.Context, requested, selectionModel strin
 		if name == "" || !rule.Refuses(name) {
 			continue
 		}
-		onlymynames.Count(rule, name)
-		c.JSON(http.StatusBadRequest, gin.H{"error": onlymynames.NotServedMessage(name)})
+		virtualmodels.Count(rule, name)
+		c.JSON(http.StatusBadRequest, gin.H{"error": virtualmodels.NotServedMessage(name)})
 		return true
 	}
 	return false

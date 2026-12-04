@@ -3,8 +3,6 @@ package savings
 import (
 	"testing"
 	"time"
-
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 )
 
 var opusPrice = price{Src: sourceProvidersDev, In: 4, Out: 20, Cr: fptr(0.2), Cw: fptr(5), Cw1h: fptr(8)}
@@ -89,7 +87,7 @@ func TestRoundingAtTheEnd(t *testing.T) {
 // A row is priced by its entry and by nothing else: no entry, no price; a price recorded before prices came from
 // providers.dev is not used.
 func TestPricesByTheEntry(t *testing.T) {
-	priceOf := (&testPrices{list: map[string]modellists.PublishedPrice{
+	priceOf := (&testPrices{list: map[string]publishedPrice{
 		"anthropic/claude-opus-5-5": pp(4, 20, fptr(0.4)),
 		"devin/swe-2":               {Input: fptr(1.5)}, // no output price
 	}}).get

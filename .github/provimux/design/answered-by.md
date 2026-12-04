@@ -275,7 +275,7 @@ A measurement that needs every answer named runs with the keep-alives off, or co
 ## 6. Who may see it, and the switch
 
 - **Every holder of a client key, on the answers to his own requests and in the list he may read.** There is no narrower audience to give it to: the gateway has no rule per client key, and a holder who can ask can also be answered.
-- **Under "serve only my names" nothing differs.** The rule decides which names are served and listed (`only-my-names.md` section 18). An answer is always for a served name, its account is in the list under that name, and the list shows only served names. The model behind his name is shown, on the answer and in the list's `answered`: the rule was never a promise to hide it. The switch below hides both, since the list's record is made of the answers' statements; it is the one setting over both.
+- **Under "serve only virtual models" nothing differs.** The rule decides which names are served and listed (`only-virtual-models.md` section 18). An answer is always for a served model, its account is in the list under that name, and the list shows only served models. The provider model behind a virtual model is shown, on the answer and in the list's `answered`: the rule was never a promise to hide it. The switch below hides both, since the list's record is made of the answers' statements; it is the one setting over both.
 - **Always on, not asked for per request.** Asking protects nothing: the one who asks is the one who would be refused. Vendor clients send no header of ours, and the tools that need it most (a probe, a footer) would each have to add one to every request.
 - **The switch.** `models.answered-by`, beside `live-lists` and `published-lists` (`internal/registry/catalog_config.go:16-28`):
 

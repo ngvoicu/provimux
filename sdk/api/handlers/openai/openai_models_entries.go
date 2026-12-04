@@ -3,7 +3,6 @@ package openai
 import (
 	"github.com/gin-gonic/gin"
 	codexmodels "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/models"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -100,7 +99,7 @@ func provimuxAdditionsFromMap(adds map[string]string) *readings.Additions {
 // provimuxCodexLimits writes, on each model of a Codex client catalog, the window, output limit, reasoning levels and
 // kinds of input of the entries its routes name (codexmodels.ProvimuxApplyPublished), never the template's or the
 // registry's.
-func provimuxCodexLimits(response map[string]any, values func(string) modellists.ModelValues, clientVersion string) {
+func provimuxCodexLimits(response map[string]any, values func(string) readings.ModelValues, clientVersion string) {
 	models, _ := response["models"].([]map[string]any)
 	for _, entry := range models {
 		slug, _ := entry["slug"].(string)

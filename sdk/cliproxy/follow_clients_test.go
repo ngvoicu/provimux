@@ -83,7 +83,7 @@ func TestFollowClientsAndIncludes(t *testing.T) {
 	includes := []string{"/v1/models", "/v1/models?include=accounts", "/v1/models?include=entries", "/v1/models?include=accounts,entries", "/v1/models?include=entries&include=accounts", "/v1/models?client_version=1&include=entries", "/v1/models/review-public", "/v1beta/models", "/v1beta/models/review-public"}
 	for _, restricted := range []bool{false, true} {
 		t.Run(fmt.Sprint(restricted), func(t *testing.T) {
-			h := newSentHarness(t, reviewRouter+fmt.Sprintf("models:\n  only-my-names:\n    enabled: %v\n", restricted))
+			h := newSentHarness(t, reviewRouter+fmt.Sprintf("models:\n  only-virtual-models:\n    enabled: %v\n", restricted))
 			useAnsweredBook(t, newSentClock())
 			type view struct {
 				raw    []byte

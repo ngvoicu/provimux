@@ -25,10 +25,10 @@ type CatalogSources struct {
 	// AnsweredBy names, on each answer, the account that gave it by an opaque marker, and gives the account lists
 	// the marker. On unless set to false; off in a test binary unless a test turns it on (Provimux, answered-by.md 6).
 	AnsweredBy *bool `yaml:"answered-by,omitempty" json:"answered-by,omitempty"`
-	// OnlyMyNames serves only the names the owner set: the aliases on his keys and logins, plus the
-	// names under keep. Every other name is treated as excluded. Off when absent (Provimux,
-	// only-my-names.md).
-	OnlyMyNames *OnlyMyNames `yaml:"only-my-names,omitempty" json:"only-my-names,omitempty"`
+	// OnlyVirtualModels serves only the virtual models the owner set: the aliases on keys and logins, plus the
+	// models under keep. Every other model is treated as excluded. Off when absent (Provimux,
+	// only-virtual-models.md).
+	OnlyVirtualModels *OnlyVirtualModels `yaml:"only-virtual-models,omitempty" json:"only-virtual-models,omitempty"`
 }
 
 // provimuxLiveListsDefault is the value of an unset models.live-lists: on, except in a test binary.

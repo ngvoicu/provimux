@@ -52,7 +52,7 @@ const rowConfig = `api-keys:
 func TestProvimuxAnsweredAliasesAndPrivacy(t *testing.T) {
 	for _, only := range []bool{false, true} {
 		t.Run(fmt.Sprint(only), func(t *testing.T) {
-			cfg := rowConfig + fmt.Sprintf("models:\n  only-my-names:\n    enabled: %v\n", only)
+			cfg := rowConfig + fmt.Sprintf("models:\n  only-virtual-models:\n    enabled: %v\n", only)
 			h := newSentHarness(t, cfg)
 			clock := newSentClock()
 			useAnsweredBook(t, clock)
@@ -131,7 +131,7 @@ func TestProvimuxAnsweredHiddenOldName(t *testing.T) {
 	// Ported (per client key): the answer was to the other key; its list and the management list have it.
 	h.wantAnswered(sentOtherClientKey, model, marker, []time.Time{clock.Now()}, "openrouter/"+model)
 	credential := sentKeyFor(t, h, model).ID
-	h.put("models/only-my-names", `{"enabled":true,"keep":[]}`)
+	h.put("models/only-virtual-models", `{"enabled":true,"keep":[]}`)
 	h.await("on", map[string][]string{"review-router": {"review-public"}})
 	if len(ca.ProvimuxAnswered(ca.ProvimuxClientRef(sentOtherClientKey), credential, marker, model)) == 0 {
 		t.Fatal("fixture history was erased")
@@ -459,7 +459,7 @@ func TestProvimuxAnsweredHiddenCaseTwin(t *testing.T) {
 	if a.status != 200 || a.get(logging.ProvimuxEntryHeader) != "openrouter/Lab/Model" {
 		t.Fatalf("fixture before %d %v", a.status, a.header)
 	}
-	h.put("models/only-my-names", `{"enabled":true,"keep":["lab/model"]}`)
+	h.put("models/only-virtual-models", `{"enabled":true,"keep":["lab/model"]}`)
 	h.await("on", map[string][]string{"review-router": {"lab/model", "review-public"}})
 	refused := h.post("/v1/chat/completions", chatBody("Lab/Model", false, ""), nil)
 	if refused.status == 200 {

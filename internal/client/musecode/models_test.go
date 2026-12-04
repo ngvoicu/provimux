@@ -11,7 +11,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -691,8 +691,8 @@ func TestProvimuxMuseCodeCatalogTellsTheEntrysValues(t *testing.T) {
 	inputs := []ModelInput{{ID: "claude-opus-4-6", OwnedBy: "anthropic", Type: "claude", ContextLength: 999,
 		Routes: []ModelRoute{{Provider: "claude", ContextLength: 999, MaxCompletionTokens: 9,
 			Thinking: &registry.ThinkingSupport{Levels: []string{"high"}}, SupportedInputModalities: []string{"text", "image"}}}}}
-	provimuxApplyValues(inputs, func(string) modellists.ModelValues {
-		return modellists.ModelValues{Window: &window, MaxOutput: &output, Levels: []string{"low", "medium"}, LevelsKnown: true,
+	provimuxApplyValues(inputs, func(string) readings.ModelValues {
+		return readings.ModelValues{Window: &window, MaxOutput: &output, Levels: []string{"low", "medium"}, LevelsKnown: true,
 			InputKinds: []string{"text"}, InputKindsKnown: true}
 	})
 	entry := BuildModelsResponse(inputs).Data[0].Metadata.MuseCode

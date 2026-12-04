@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -13,7 +12,7 @@ import (
 
 // Provimux: what a model list tells a client of a model's window, output limit, reasoning levels and kinds of input
 // (rows 12, 13, 19 and 20 of providers.dev's reading rules). They are the values of the entries the model's routes
-// name, read as providers.dev publishes them (modellists.ValuesOf: R2, R7, R8), and unknown otherwise: never the
+// name, read as providers.dev publishes them (readings.Catalog.ValuesOf: R2, R7, R8), and unknown otherwise: never the
 // catalog's, the vendor's list's or a default. The catalog and the vendor's list still shape the requests the gateway
 // sends; they are not told to a client as the model's.
 //
@@ -24,8 +23,8 @@ import (
 // providers.dev off (models.published-lists false, Home mode) every value is unknown.
 
 // ProvimuxModelValues returns the reader of a model's values for the caller of c.
-func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string) modellists.ModelValues {
-	unknown := func(string) modellists.ModelValues { return modellists.ModelValues{} }
+func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string) readings.ModelValues {
+	unknown := func(string) readings.ModelValues { return readings.ModelValues{} }
 	if h == nil || h.AuthManager == nil || !registry.ProvimuxPublishedListsInForce() {
 		return unknown
 	}
@@ -55,7 +54,7 @@ func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string
 	}
 	recordOn := coreauth.ProvimuxRecordOn()
 	manager := h.AuthManager
-	return func(modelID string) modellists.ModelValues {
+	return func(modelID string) readings.ModelValues {
 		list := routes[modelID]
 		// The order the accounts are tried in, as include=entries lists them.
 		sort.SliceStable(list, func(i, j int) bool {
@@ -71,7 +70,7 @@ func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string
 		for _, one := range list {
 			marker := one.auth.ProvimuxAccountMarker()
 			if marker == "" {
-				return modellists.ModelValues{} // the gateway names nothing for this account (models.answered-by off)
+				return readings.ModelValues{} // the gateway names nothing for this account (models.answered-by off)
 			}
 			var named []string
 			if recordOn {
@@ -88,28 +87,17 @@ func (h *BaseAPIHandler) ProvimuxModelValues(c *gin.Context) func(modelID string
 			}
 			if len(named) == 0 {
 				// R8: an account the name may be served by that names no entry makes every value of the name unknown.
-				return modellists.ModelValues{}
+				return readings.ModelValues{}
 			}
 			refs = append(refs, named...)
 		}
-		return provimuxModelValuesFromReadings(manager.ProvimuxCatalog().ValuesOf(refs))
-	}
-}
-
-func provimuxModelValuesFromReadings(v readings.ModelValues) modellists.ModelValues {
-	return modellists.ModelValues{
-		Window:          v.Window,
-		MaxOutput:       v.MaxOutput,
-		Levels:          v.Levels,
-		LevelsKnown:     v.LevelsKnown,
-		InputKinds:      v.InputKinds,
-		InputKindsKnown: v.InputKindsKnown,
+		return manager.ProvimuxCatalog().ValuesOf(refs)
 	}
 }
 
 // ProvimuxWithClaudeLimits returns a Claude-format list whose models carry max_input_tokens and max_tokens as the
 // model's entries give them, null where unknown. The registry's maps are not changed: each model is a shallow copy.
-func ProvimuxWithClaudeLimits(data []map[string]any, values func(string) modellists.ModelValues) []map[string]any {
+func ProvimuxWithClaudeLimits(data []map[string]any, values func(string) readings.ModelValues) []map[string]any {
 	out := make([]map[string]any, len(data))
 	for i, model := range data {
 		copied := make(map[string]any, len(model)+2)
@@ -128,7 +116,7 @@ func ProvimuxWithClaudeLimits(data []map[string]any, values func(string) modelli
 // ProvimuxWithGeminiValues returns a Gemini-format list whose models carry inputTokenLimit, outputTokenLimit and
 // supportedInputModalities as the model's entries give them, each left out where unknown (the format has no null).
 // The registry's maps are not changed.
-func ProvimuxWithGeminiValues(data []map[string]any, values func(string) modellists.ModelValues) []map[string]any {
+func ProvimuxWithGeminiValues(data []map[string]any, values func(string) readings.ModelValues) []map[string]any {
 	out := make([]map[string]any, len(data))
 	for i, model := range data {
 		copied := make(map[string]any, len(model))

@@ -19,7 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	proxyconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/onlymynames"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/virtualmodels"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/sessionroute"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
@@ -465,14 +465,14 @@ func TestProvimuxSessionRouteRequests(t *testing.T) {
 		contract.check(t, "Error", code, c.want, body)
 	}
 
-	registry.ResetProvimuxNames()
-	t.Cleanup(registry.ResetProvimuxNames)
-	rule := onlymynames.NewRule(true, false)
-	rule.AddName("a-served-name", onlymynames.SetByAlias)
-	registry.SetProvimuxNamesRule(rule)
+	registry.ResetProvimuxVirtualModels()
+	t.Cleanup(registry.ResetProvimuxVirtualModels)
+	rule := virtualmodels.NewRule(true, false)
+	rule.AddVirtualModel("a-served-name", virtualmodels.SetByAlias)
+	registry.SetProvimuxVirtualModelsRule(rule)
 	code, body := f.show("sk-sr-one", nil, `{"model":"`+srAPIModel+`"}`)
 	contract.check(t, "Error", code, http.StatusBadRequest, body)
-	if !bytes.Contains(body, []byte("models.only-my-names")) {
+	if !bytes.Contains(body, []byte("models.only-virtual-models")) {
 		t.Fatalf("not served: %s", body)
 	}
 }

@@ -14,8 +14,6 @@ import (
 
 	moejson "github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/regexp"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists/pdentries"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -23,10 +21,10 @@ import (
 )
 
 // prices-and-cache.md 5: the contract, strictly, and a gateway for the tests of GET /v1/models?include=entries on the
-// wire, through the real server: real answers from the stand-in vendor make the rows' `answered`, providers.dev's
-// stand-in (pdentries, loopback) gives the held summaries, and answers are checked against
-// .github/provimux/design/prices-and-cache/openapi.yaml with unknown properties forbidden. Nothing leaves the process
-// but loopback; every key, login, id and invented model is the test's own.
+// wire, through the real server: real answers from the stand-in vendor make the rows' `answered`, a synthetic readings
+// catalog gives the held model values, and answers are checked against .github/provimux/design/prices-and-cache/openapi.yaml
+// with unknown properties forbidden. Nothing leaves the process but loopback; every key, login, id and invented model is
+// the test's own.
 
 // ---- the contract, strictly ---------------------------------------------------------------------------------------
 
@@ -318,15 +316,13 @@ models:
   published-lists: true
 `
 
-// The entries providers.dev's stand-in has: the twelve real summaries of testdata, and three made from the first for
-// the invented models. github-copilot/provimux-test-alternate is not among them.
+// The entries held in the gateway's test readings catalog. github-copilot/provimux-test-alternate is not among them.
 var figuresContractMade = []string{"anthropic/provimux-test-claude-sent", "anthropic/provimux-test-claude-other", "github-copilot/" + figuresNative}
 
 type figuresGateway struct {
 	*sentHarness
 	t       *testing.T
 	schemas map[string]any
-	pd      *pdentries.Server
 	clock   *sentClock
 }
 
@@ -341,19 +337,8 @@ func newFiguresGatewayWith(t *testing.T, configBody string) *figuresGateway {
 	h := newSentHarness(t, configBody)
 	clock := newSentClock()
 	useAnsweredBook(t, clock)
-	provimuxFiguresReset(t)
 	t.Cleanup(func() { registry.UpdateModelCatalogSources(registry.CatalogSources{}, false) })
-	version, generated, entries := provimuxFiguresEntries(t, 0)
-	for _, ref := range figuresContractMade {
-		provider, model, _ := strings.Cut(ref, "/")
-		entries = append(entries, pdentries.Edit(entries[0], func(entry map[string]any) {
-			entry["provider"], entry["model"], entry["ref"] = provider, model, ref
-		}))
-	}
-	pd := pdentries.New(entries, version, generated)
-	t.Cleanup(pd.Close)
-	provimuxFiguresBase = pd.EntriesURL()
-	g := &figuresGateway{sentHarness: h, t: t, schemas: figuresContractSchemas(t), pd: pd, clock: clock}
+	g := &figuresGateway{sentHarness: h, t: t, schemas: figuresContractSchemas(t), clock: clock}
 	g.apply(func(*config.ModelCatalogs) {}) // the config's policy in force, as a start puts it
 	return g
 }
@@ -367,28 +352,19 @@ func (g *figuresGateway) apply(edit func(*config.ModelCatalogs)) {
 	g.service.applyWatcherConfigUpdate(next)
 }
 
-// hold runs the summaries' part of the round once and loads the matching readings catalog into the manager.
+// hold loads a synthetic readings catalog containing figuresContractMade into the manager.
 func (g *figuresGateway) hold() {
 	g.t.Helper()
-	g.service.provimuxFiguresRound(g.t.Context(), g.service.currentConfig())
-	doc := provimuxFiguresHeld()
-	if doc == nil || len(doc.Summaries) != 12+len(figuresContractMade) {
-		g.t.Fatalf("fixture: held %+v, requests %d", doc, len(g.pd.Requests()))
-	}
+	window, maxOutput := 200000, 64000
 	byProvider := map[string][]readings.Reading{}
-	for ref := range doc.Summaries {
+	for _, ref := range figuresContractMade {
 		provider, model, ok := strings.Cut(ref, "/")
 		if !ok {
 			continue
 		}
-		v := modellists.ValuesOf([]string{ref})
-		r := provimuxTestReading(provider, model, v.Window, v.MaxOutput)
-		if v.LevelsKnown {
-			r.APIs = map[string]readings.API{"responses": {EffortLevels: append([]string(nil), v.Levels...)}}
-		}
-		if v.InputKindsKnown {
-			r.Modalities.Input = append([]string(nil), v.InputKinds...)
-		}
+		r := provimuxTestReading(provider, model, &window, &maxOutput)
+		r.APIs = map[string]readings.API{"responses": {EffortLevels: []string{"low", "medium", "high"}}}
+		r.Modalities.Input = []string{"text", "image"}
 		byProvider[provider] = append(byProvider[provider], r)
 	}
 	providers := make([]readings.ProviderReadings, 0, len(byProvider))

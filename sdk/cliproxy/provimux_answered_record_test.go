@@ -451,8 +451,8 @@ func TestProvimuxAnsweredAnotherMarkerStartsEmpty(t *testing.T) {
 // their own.
 func TestProvimuxAnsweredPerClientKey(t *testing.T) {
 	for _, only := range []bool{false, true} {
-		t.Run(fmt.Sprint("only my names ", only), func(t *testing.T) {
-			h := newSentHarness(t, answeredClaudeConfig+fmt.Sprintf("models:\n  only-my-names:\n    enabled: %v\n", only))
+		t.Run(fmt.Sprint("only virtual models ", only), func(t *testing.T) {
+			h := newSentHarness(t, answeredClaudeConfig+fmt.Sprintf("models:\n  only-virtual-models:\n    enabled: %v\n", only))
 			clock := newSentClock()
 			useAnsweredBook(t, clock)
 			key := sentKeyFor(t, h, "provimux-test-claude-key")
