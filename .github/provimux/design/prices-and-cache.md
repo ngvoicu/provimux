@@ -91,8 +91,9 @@ GET /v1/models?include=entries          (a client key, as for every /v1 request)
 
   The entry is then the map's (6.1) for that host, kind and signer, and the model as an answer's would be read. `TestProvimuxExpectedEntryIsWhatTheAnswerNames` sends every route of the executor matrix, and `TestProvimuxExpectedEntryReviewCases` a second signer, a wildcard payload rule on the model, a `Host` override and xAI speech; both fail where an expected entry differs from the one the answer names, or is stated where the answer names none.
 - **`adds`** gives the executor's cache default for an ordinary conversation turn. A cloaked account gets
-  `{"cache.retention": "1h"}` when `cloak.cache-ttl` is `1h`, or when that setting is unset and the account uses the
-  Claude Code fingerprint. Cloaking off, a `5m` setting, or confirmed usage credits produce `{}`. The account
+  `{"cache.retention": "1h"}` when `cloak.cache-ttl` is `1h`, including on usage credits. With the setting unset,
+  the Claude Code fingerprint gets the one-hour default until usage credits are confirmed. The listing shows `{}`
+  when cloaking is off, the setting is `5m`, or usage credits are confirmed with the setting unset. The account
   listing calls the same executor policy used for streamed and non-streamed requests. It covers Claude accounts
   and Kimi requests in Claude's Messages format. A payload rule that can reach the cache fields makes the value
   `null` as described below.
@@ -106,8 +107,9 @@ GET /v1/models?include=entries          (a client key, as for every /v1 request)
   `Anthropic-Ratelimit-Unified-Overage-Status: allowed` or `allowed_warning` puts an account on credits. A unified
   status of `allowed` or `allowed_warning` restores the configured default. Responses to Messages and
   `count_tokens` can update this state. Other responses leave it as it was. The gateway applies the change to
-  the next request, defaults to five minutes on credits, and leaves explicit caller markers to the upstream
-  policy. On cloaked requests with no final one-hour marker, upstream omits its extended-cache-ttl beta.
+  the next request. On credits it defaults to five minutes when `cloak.cache-ttl` is unset, honors explicit `1h`
+  and `5m` settings, and leaves explicit caller markers to the upstream policy. On cloaked requests with no final
+  one-hour marker, upstream omits its extended-cache-ttl beta.
 
   The state is in memory and keyed by the SHA-256 fingerprint of the outbound bearer. Credentials sending the
   same bearer share the state, while a replacement bearer starts unknown. A route configured to override its
