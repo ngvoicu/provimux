@@ -95,7 +95,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	var handshake *http.Response
 	var rebuiltRetry bool
 prepare:
-	prepared, err := e.prepareCodexWebsocketStream(ctx, auth, req, opts, sess)
+	prepared, err := e.prepareCodexWebsocketStream(ctx, auth, req, opts, codexWebsocketContinuation{session: sess})
 	if err != nil {
 		unlockStreamSession()
 		return nil, codexWebsocketTurnEventID(err, req.Payload)
@@ -475,6 +475,7 @@ prepare:
 			}
 			observeCodexTokenEvent(reporter, payload)
 			helps.AppendCodexAPIWebsocketResponse(ctx, e.cfg, payload)
+			sess.effortHistory.Observe(conn, prepared.effort, payload)
 			helps.EmitWebSocketResponseEvent(ctx, opts, auth, e.Identifier(), req.Model, payload)
 			payload = helps.RestoreCodexMultiAgentV2Response(payload, restoreMultiAgentV2)
 
@@ -574,7 +575,6 @@ prepare:
 				break
 			}
 
-			sess.effortHistory.Observe(conn, prepared.effort, payload)
 			prepared.sessionReceipt.Observe(payload)
 			eventType := ojson.GetBytesNoCopy(payload, "type").String()
 			isTerminalEvent := eventType == "response.completed" || eventType == "response.done" || eventType == "response.incomplete" || eventType == "response.failed" || eventType == "error"
@@ -808,6 +808,7 @@ prepare:
 			}
 			observeCodexTokenEvent(reporter, payload)
 			helps.AppendCodexAPIWebsocketResponse(ctx, e.cfg, payload)
+			sess.effortHistory.Observe(conn, prepared.effort, payload)
 			helps.EmitWebSocketResponseEvent(ctx, opts, auth, e.Identifier(), req.Model, payload)
 			payload = helps.RestoreCodexMultiAgentV2Response(payload, restoreMultiAgentV2)
 
@@ -871,7 +872,6 @@ prepare:
 				return
 			}
 
-			sess.effortHistory.Observe(conn, prepared.effort, payload)
 			prepared.sessionReceipt.Observe(payload)
 			eventType := ojson.GetBytesNoCopy(payload, "type").String()
 			isTerminalEvent := eventType == "response.completed" || eventType == "response.done" || eventType == "response.incomplete" || eventType == "response.failed" || eventType == "error"
@@ -986,7 +986,12 @@ type codexWebsocketPrepared struct {
 	unconfiguredInstructions string
 }
 
-func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, sessions ...*codexWebsocketSession) (*codexWebsocketPrepared, error) {
+type codexWebsocketContinuation struct {
+	session *codexWebsocketSession
+	steer   helps.CodexEffortUpdate
+}
+
+func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, continuations ...codexWebsocketContinuation) (*codexWebsocketPrepared, error) {
 	if errPrev := rejectSyntheticCompactionPreviousResponseID(ctx, req.Payload); errPrev != nil {
 		return nil, errPrev
 	}
@@ -1016,12 +1021,22 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	if len(opts.OriginalRequest) > 0 {
 		originalPayloadSource = opts.OriginalRequest
 	}
-	originalPayload := originalPayloadSource
-	var sess *codexWebsocketSession
-	if len(sessions) > 0 {
-		sess = sessions[0]
+	var continuation codexWebsocketContinuation
+	if len(continuations) > 0 {
+		continuation = continuations[0]
 	}
-	effort := e.prepareWebsocketEffort(ctx, sess, auth, baseURL, useSIWC, &req, &opts)
+	sess := continuation.session
+	unmodifiedReq, unmodifiedOpts := req, opts
+	var skipRestore bool
+preparePayload:
+	req, opts = unmodifiedReq, unmodifiedOpts
+	originalPayload := originalPayloadSource
+	var effort helps.CodexEffortTurn
+	if skipRestore {
+		effort = (*helps.CodexEffortHistory)(nil).Prepare(nil, &req, &opts, helps.CodexEffortUpdate{})
+	} else {
+		effort = e.prepareWebsocketEffort(ctx, sess, auth, baseURL, useSIWC, &req, &opts, continuation.steer)
+	}
 	if len(opts.OriginalRequest) > 0 {
 		originalPayload = opts.OriginalRequest
 	} else {
@@ -1049,6 +1064,11 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
 
 	if err = helps.ApplyRequestThinkingDoc(doc, req, opts, from.String(), to.String(), e.Identifier(), updatesChanged); err != nil {
+		if effort.Restored() {
+			// Rebuild from both original bodies before applying payload rules.
+			skipRestore = true
+			goto preparePayload
+		}
 		return nil, err
 	}
 

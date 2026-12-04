@@ -37,7 +37,7 @@ func (h *CodexEffortHistory) Bind(conn *websocket.Conn) {
 	}
 }
 
-func (h *CodexEffortHistory) parent(conn *websocket.Conn, id string, implicitAppend bool) CodexEffortTurn {
+func (h *CodexEffortHistory) parent(conn *websocket.Conn, id string, implicitAppend bool, steer CodexEffortUpdate) CodexEffortTurn {
 	if h == nil || conn == nil || (id == "" && !implicitAppend) {
 		return CodexEffortTurn{}
 	}
@@ -47,13 +47,13 @@ func (h *CodexEffortHistory) parent(conn *websocket.Conn, id string, implicitApp
 		if id == "" {
 			last := h.answers[(h.next+len(h.answers)-1)%len(h.answers)]
 			if last.id != "" {
-				return last.turn
+				return last.turn.WithSteer(steer)
 			}
 			return CodexEffortTurn{}
 		}
 		for _, answer := range h.answers {
 			if answer.id == id {
-				return answer.turn
+				return answer.turn.WithSteer(steer)
 			}
 		}
 	}
@@ -71,14 +71,14 @@ type CodexEffortTurn struct {
 
 // Prepare restores a missing update before translation. Both request copies
 // receive the same edit, or both keep their original bytes.
-func (h *CodexEffortHistory) Prepare(conn *websocket.Conn, req *executor.Request, opts *executor.Options) CodexEffortTurn {
+func (h *CodexEffortHistory) Prepare(conn *websocket.Conn, req *executor.Request, opts *executor.Options, steer CodexEffortUpdate) CodexEffortTurn {
 	if opts.SourceFormat != translator.FormatOpenAIResponse && opts.SourceFormat != translator.FormatCodex {
 		return CodexEffortTurn{}
 	}
 	body := ojson.GetBytesNoCopy(req.Payload, "@this")
 	baseline, stated := codexEffortField(body.Get("reasoning.effort"))
 	update, own, _ := codexLastEffortUpdate(body.Get("input"))
-	parent := h.parent(conn, strings.TrimSpace(body.Get("previous_response_id").String()), body.Get("type").String() == "response.append")
+	parent := h.parent(conn, strings.TrimSpace(body.Get("previous_response_id").String()), body.Get("type").String() == "response.append", steer)
 	turn := CodexEffortTurn{baseline: baseline, update: CodexEffortUpdate{level: update}}
 	if !stated {
 		turn.baseline = parent.baseline
@@ -100,18 +100,20 @@ func (h *CodexEffortHistory) Prepare(conn *websocket.Conn, req *executor.Request
 	return turn
 }
 
-// ObserveNormalized records an update supplied by a request normalizer before
-// the thinking pipeline can promote it and strip the item.
+// ObserveNormalized records the normalizer's final choice of update, including
+// deletion, before the thinking pipeline can promote and strip the item.
 func (t *CodexEffortTurn) ObserveNormalized(doc *ojson.Doc, changed bool) {
 	if changed {
-		if level, stated, _ := codexLastEffortUpdate(doc.Get("input")); stated {
-			t.update = CodexEffortUpdate{level: level}
-			if !t.restored {
-				t.inherited = nil
-			}
+		level, _, _ := codexLastEffortUpdate(doc.Get("input"))
+		t.update = CodexEffortUpdate{level: level}
+		if !t.restored {
+			t.inherited = nil
 		}
 	}
 }
+
+// Restored reports whether preparation appended an inherited update.
+func (t CodexEffortTurn) Restored() bool { return t.restored }
 
 // Seal observes the final payload, including any operator rewrite.
 func (t *CodexEffortTurn) Seal(doc *ojson.Doc) {
@@ -191,11 +193,11 @@ func codexEffortField(field ojson.Result) (string, bool) {
 	if field.Type != ojson.String {
 		return "", false
 	}
-	raw := field.String()
-	if len(raw) > codexEffortMaxLen {
+	trimmed := strings.TrimSpace(field.String())
+	if len(trimmed) > codexEffortMaxLen {
 		return "", true
 	}
-	level := strings.ToLower(strings.TrimSpace(raw))
+	level := strings.ToLower(trimmed)
 	if len(level) > codexEffortMaxLen {
 		return "", true
 	}
