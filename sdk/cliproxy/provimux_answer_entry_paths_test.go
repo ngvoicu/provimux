@@ -370,7 +370,7 @@ func TestProvimuxEntryOfAnswerVouchesForTheCredential(t *testing.T) {
 		{"no model", key(nil, nil), cliproxyexecutor.ProvimuxSentRequest{Scheme: "https", Host: "api.x.ai", Status: 200}, ""},
 		{"no credential", nil, sent, ""},
 	} {
-		if got := provimuxEntryOfAnswer(tc.auth, tc.sent); got != tc.want {
+		if got := provimuxEntryOfAnswer(nil, tc.auth, tc.sent); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}

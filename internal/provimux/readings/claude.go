@@ -20,6 +20,19 @@ type Additions struct {
 	Retention *TTL `json:"cache.retention,omitempty"`
 }
 
+// AccountForecast is the closed protocol-3 per-account forecast DTO carried on
+// negotiated GET /v1/models responses. Every required field is emitted even
+// when null.
+type AccountForecast struct {
+	GatewayProtocol int        `json:"gateway_protocol"`
+	Account         string     `json:"account"`
+	Model           string     `json:"model"`
+	Answered        []Ref      `json:"answered"`
+	Expected        *Ref       `json:"expected"`
+	Adds            *Additions `json:"adds"`
+	BillingMode     *string    `json:"billing_mode"`
+}
+
 type ForecastBlock struct {
 	TTL           *TTL    `json:"ttl"`
 	Preserved     bool    `json:"preserved"`

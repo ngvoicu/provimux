@@ -2,59 +2,44 @@ package openai
 
 import (
 	"sort"
-	"strings"
 
-	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-// includeAccountsParam is the /v1/models query value that adds, per model, the kinds of credential serving it.
-const includeAccountsParam = "accounts"
-
-// modelAccount describes one credential that serves a model, without anything that identifies it.
+// modelAccount describes one eligible credential row in the negotiated
+// protocol-3 GET /v1/models list. Every required field is emitted even when null.
 type modelAccount struct {
-	Provider string `json:"provider"`
-	// Kind is "oauth" for a subscription login and "apikey" for an API key.
-	Kind     string `json:"kind"`
-	Priority int    `json:"priority"`
-	// Account, Answered, Expected and Adds are Provimux's contract 2 (include=entries; prices-and-cache.md 5.2), on a
-	// row of that answer alone: include=accounts gives the plain row. Account is the account's marker (answered-by.md
-	// 2), X-Provimux-Account on every answer it gives; left out with models.answered-by off. Answered is what this
-	// credential's answers for this model to the caller's key named, by day; present wherever Account is.
-	Account  string           `json:"account,omitempty"`
-	Answered *[]modelAnswered `json:"answered,omitempty"`
-	// Host is the host of an API key's base URL, when it has one: an OpenAI-compatible entry's name is the operator's
-	// choice, so the host is what tells the upstream service. Only the host: no credentials, port, path or query.
-	Host string `json:"host,omitempty"`
-	// Expected: the entry the gateway expects for this model on this account where its routing leaves no doubt (null
-	// otherwise). Adds: what it adds to a request that selects a published value ({}: nothing; null: unknown, a payload
-	// rule can change it).
-	Expected *modellists.ExpectedEntry `json:"expected,omitempty"`
-	Adds     *map[string]string        `json:"adds,omitempty"`
-	auth     *coreauth.Auth            // the credential, never sent (Provimux: contract 2's rows)
+	Provider string                    `json:"provider"`
+	Kind     string                    `json:"kind"`
+	Priority int                       `json:"priority"`
+	Host     *string                   `json:"host"`
+	Forecast *readings.AccountForecast `json:"forecast"`
+	auth     *coreauth.Auth
 }
 
-// wantsAccounts reports whether the request asked for the accounts of each model (`?include=accounts`).
-func wantsAccounts(c *gin.Context) bool {
-	if c == nil || c.Request == nil {
-		return false
+func provimuxAccountKind(auth *coreauth.Auth) string {
+	switch auth.AuthKind() {
+	case "oauth":
+		return "oauth"
+	case "apikey":
+		return "apikey"
+	default:
+		return "unknown"
 	}
-	for _, value := range c.QueryArray("include") {
-		for _, part := range strings.Split(value, ",") {
-			if strings.EqualFold(strings.TrimSpace(part), includeAccountsParam) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
-// modelAccounts lists, per model ID, the enabled credentials that serve it, in the order CPA tries them: highest
-// priority first. A client uses it to tell whether a model is reached through a subscription login or an API key,
-// which can differ in limits, prompt-cache lifetime and price. Only provider, kind, priority and, for an API key with a
-// base URL, its host are given.
+func provimuxAccountHost(auth *coreauth.Auth) *string {
+	host := auth.BaseURLHost()
+	if host == "" {
+		return nil
+	}
+	return &host
+}
+
+// modelAccounts lists, per model ID, all eligible enabled credentials in
+// routing priority order with deterministic stable tie order.
 func (h *OpenAIAPIHandler) modelAccounts() map[string][]modelAccount {
 	if h == nil || h.BaseAPIHandler == nil || h.AuthManager == nil {
 		return nil
@@ -65,8 +50,13 @@ func (h *OpenAIAPIHandler) modelAccounts() map[string][]modelAccount {
 		if auth == nil || auth.Disabled {
 			continue
 		}
-		account := modelAccount{Provider: auth.Provider, Kind: auth.AuthKind(), Priority: auth.Priority(), Host: auth.BaseURLHost()}
-		account.auth = auth // Provimux: contract 2's row of this credential (never sent)
+		account := modelAccount{
+			Provider: auth.Provider,
+			Kind:     provimuxAccountKind(auth),
+			Priority: auth.Priority(),
+			Host:     provimuxAccountHost(auth),
+			auth:     auth,
+		}
 		for _, model := range modelRegistry.GetModelsForClient(auth.ID) {
 			if model == nil || model.ID == "" {
 				continue
@@ -82,7 +72,20 @@ func (h *OpenAIAPIHandler) modelAccounts() map[string][]modelAccount {
 			if list[i].Provider != list[j].Provider {
 				return list[i].Provider < list[j].Provider
 			}
-			return list[i].Kind < list[j].Kind
+			if list[i].Kind != list[j].Kind {
+				return list[i].Kind < list[j].Kind
+			}
+			hi, hj := "", ""
+			if list[i].Host != nil {
+				hi = *list[i].Host
+			}
+			if list[j].Host != nil {
+				hj = *list[j].Host
+			}
+			if hi != hj {
+				return hi < hj
+			}
+			return list[i].auth.ID < list[j].auth.ID
 		})
 	}
 	return accounts

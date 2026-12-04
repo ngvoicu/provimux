@@ -8,6 +8,7 @@ import (
 	cfgaccess "github.com/router-for-me/CLIProxyAPI/v8/internal/access/config_access"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	access "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	"io"
 	"net/http"
 	"strings"
@@ -15,6 +16,10 @@ import (
 )
 
 func followCall(t *testing.T, h *sentHarness, method, path, body, key, ua string) (int, []byte, http.Header) {
+	return followCallProto(t, h, method, path, body, key, ua, "")
+}
+
+func followCallProto(t *testing.T, h *sentHarness, method, path, body, key, ua, proto string) (int, []byte, http.Header) {
 	t.Helper()
 	r, _ := http.NewRequest(method, h.server.URL+path, strings.NewReader(body))
 	if key != "" {
@@ -22,6 +27,9 @@ func followCall(t *testing.T, h *sentHarness, method, path, body, key, ua string
 	}
 	if ua != "" {
 		r.Header.Set("User-Agent", ua)
+	}
+	if proto != "" {
+		r.Header.Set(handlers.ProvimuxProtocolHeader, proto)
 	}
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
@@ -44,14 +52,15 @@ func followConfigureKeys(h *sentHarness, keys ...string) {
 	h.service.accessManager.SetProviders(access.RegisteredProviders())
 }
 
-// followAnswered is every answered item of a model list, as JSON: what the caller's own answers named. The rest of
-// contract 2 (expected) is the routing's, the same for every caller.
+// followAnswered is every answered item of a protocol-3 model list, as JSON: what the caller's own answers named.
 func followAnswered(t *testing.T, body []byte) []byte {
 	t.Helper()
 	var list struct {
 		Data []struct {
 			Accounts []struct {
-				Answered []any `json:"answered"`
+				Forecast *struct {
+					Answered []any `json:"answered"`
+				} `json:"forecast"`
 			} `json:"accounts"`
 		} `json:"data"`
 	}
@@ -61,7 +70,9 @@ func followAnswered(t *testing.T, body []byte) []byte {
 	var items []any
 	for _, model := range list.Data {
 		for _, row := range model.Accounts {
-			items = append(items, row.Answered...)
+			if row.Forecast != nil {
+				items = append(items, row.Forecast.Answered...)
+			}
 		}
 	}
 	out, _ := moejson.Marshal(items)
@@ -102,37 +113,44 @@ func TestFollowClientsAndIncludes(t *testing.T) {
 					}
 				}
 			}
-			_, mine, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentOtherClientKey, "")
+			_, mine, _ := followCallProto(t, h, "GET", "/v1/models", "", sentOtherClientKey, "", "3")
 			if !bytes.Contains(followAnswered(t, mine), []byte(entry)) {
 				t.Fatal("missing own history")
+			}
+			// Legacy ?include=entries and ?include=accounts must NOT carry extension fields.
+			for _, legacy := range []string{"/v1/models?include=entries", "/v1/models?include=accounts"} {
+				_, rawLegacy, _ := followCall(t, h, "GET", legacy, "", sentOtherClientKey, "")
+				if bytes.Contains(rawLegacy, []byte(`"accounts"`)) || bytes.Contains(rawLegacy, []byte(`"gateway_protocol"`)) || bytes.Contains(rawLegacy, []byte(`"contract"`)) {
+					t.Fatalf("legacy %s leaked Provimux extension fields: %s", legacy, rawLegacy)
+				}
 			}
 			_, mg, _ := followCall(t, h, "GET", "/v8/management/provimux/model-routes", "", namesManagementKey, "")
 			if !bytes.Contains(mg, []byte(entry)) {
 				t.Fatal("management cannot see B")
 			}
 			followConfigureKeys(h, sentClientKey)
-			status, _, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentOtherClientKey, "")
+			status, _, _ := followCallProto(t, h, "GET", "/v1/models", "", sentOtherClientKey, "", "3")
 			if status != 401 {
 				t.Fatalf("removed key got %d", status)
 			}
 			followConfigureKeys(h, sentClientKey, sentOtherClientKey, "fixture-fresh")
-			_, again, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentOtherClientKey, "")
-			_, fresh, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", "fixture-fresh", "")
+			_, again, _ := followCallProto(t, h, "GET", "/v1/models", "", sentOtherClientKey, "", "3")
+			_, fresh, _ := followCallProto(t, h, "GET", "/v1/models", "", "fixture-fresh", "", "3")
 			if !bytes.Contains(followAnswered(t, again), []byte(entry)) || bytes.Contains(followAnswered(t, fresh), []byte(entry)) {
 				t.Error("key removal/re-add semantics")
 			}
 			followConfigureKeys(h)
-			status, anon, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", "", "")
+			status, anon, _ := followCallProto(t, h, "GET", "/v1/models", "", "", "", "3")
 			if status != 200 || bytes.Contains(followAnswered(t, anon), []byte(entry)) {
 				t.Fatalf("keyless view before anonymous answer %d", status)
 			}
 			status, _, _ = followCall(t, h, "POST", "/v1/chat/completions", chatBody("review-public", false, ""), "", "")
-			_, anon, _ = followCall(t, h, "GET", "/v1/models?include=entries", "", "", "second-keyless-caller")
+			_, anon, _ = followCallProto(t, h, "GET", "/v1/models", "", "", "second-keyless-caller", "3")
 			if status != 200 || !bytes.Contains(followAnswered(t, anon), []byte(entry)) {
 				t.Error("two keyless callers did not share")
 			}
 			followConfigureKeys(h, sentClientKey, sentOtherClientKey)
-			_, a, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentClientKey, "")
+			_, a, _ := followCallProto(t, h, "GET", "/v1/models", "", sentClientKey, "", "3")
 			if bytes.Contains(followAnswered(t, a), []byte(entry)) {
 				t.Error("key A saw anonymous history")
 			}
@@ -158,10 +176,10 @@ func TestFollowTwoKeysSamePrincipal(t *testing.T) {
 	h := newSentHarness(t, reviewRouter)
 	useAnsweredBook(t, newSentClock())
 	h.service.accessManager.SetProviders([]access.Provider{followTeamAccess{}})
-	_, before, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentClientKey, "")
+	_, before, _ := followCallProto(t, h, "GET", "/v1/models", "", sentClientKey, "", "3")
 	s, _, headers := followCall(t, h, "POST", "/v1/chat/completions", chatBody("review-public", false, ""), sentOtherClientKey, "")
 	entry := headers.Get(logging.ProvimuxEntryHeader)
-	a, after, _ := followCall(t, h, "GET", "/v1/models?include=entries", "", sentClientKey, "")
+	a, after, _ := followCallProto(t, h, "GET", "/v1/models", "", sentClientKey, "", "3")
 	if a != 200 || s != 200 || entry != "openrouter/lab/native" || bytes.Contains(followAnswered(t, before), []byte(entry)) {
 		t.Fatal("fixture", a, s, entry)
 	}
