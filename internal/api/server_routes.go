@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"io"
 	"net/http"
 	"sort"
@@ -65,12 +64,6 @@ func (s *Server) setupRoutes() {
 	s.codexLiveHandler = codexlive.NewHandler(s.handlers.AuthManager, s.cfg)
 	s.museCodeHandler = musecode.NewHandler(s.handlers.AuthManager, s.cfg)
 	s.museCodeHandler.SetModelListHooks(s.loadMuseCodeHomeModels, s.writeModelListResponse)
-	s.museCodeHandler.SetProvimuxValues(func(c *gin.Context) func(string) readings.ModelValues { // Provimux: prices-and-cache.md 4.0
-		if s.handlers == nil {
-			return nil
-		}
-		return s.handlers.ProvimuxModelValues(c)
-	})
 
 	// OpenAI compatible API routes
 	v1 := s.engine.Group("/v1")
@@ -741,38 +734,31 @@ func (s *Server) unifiedModelsHandler(openaiHandler *openai.OpenAIAPIHandler, cl
 	}
 }
 
-// Provimux: Home holds no providers.dev entry, so a Home list tells no window and no levels (prices-and-cache.md 4.0).
 func grokModelsFromHomeEntries(entries []homeModelEntry) []grokbuild.ModelInfo {
 	models := make([]grokbuild.ModelInfo, 0, len(entries))
 	for _, entry := range entries {
 		models = append(models, grokbuild.ModelInfo{
-			ID:          entry.id,
-			DisplayName: entry.displayName,
+			ID:            entry.id,
+			DisplayName:   entry.displayName,
+			ContextLength: entry.contextLength,
 		})
 	}
 	return models
 }
 
-// grokModelsFromRegistryInfos lists the registry's models with the window and reasoning levels of the entries each
-// model's routes name (values), never the registry's: left out where unknown.
-func grokModelsFromRegistryInfos(infos []*registry.ModelInfo, values func(string) readings.ModelValues) []grokbuild.ModelInfo {
+func grokModelsFromRegistryInfos(infos []*registry.ModelInfo) []grokbuild.ModelInfo {
 	models := make([]grokbuild.ModelInfo, 0, len(infos))
 	for _, info := range infos {
 		if info == nil {
 			continue
 		}
 		model := grokbuild.ModelInfo{
-			ID:          info.ID,
-			DisplayName: info.DisplayName,
+			ID:            info.ID,
+			DisplayName:   info.DisplayName,
+			ContextLength: info.ContextLength,
 		}
-		if values != nil {
-			v := values(info.ID)
-			if v.Window != nil {
-				model.ContextLength = *v.Window
-			}
-			if v.LevelsKnown {
-				model.ReasoningLevels = append([]string(nil), v.Levels...)
-			}
+		if info.Thinking != nil {
+			model.ReasoningLevels = append([]string(nil), info.Thinking.Levels...)
 		}
 		models = append(models, model)
 	}
@@ -788,11 +774,7 @@ func (s *Server) handleGrokModels(c *gin.Context) {
 		}
 		models = grokModelsFromHomeEntries(entries)
 	} else {
-		var values func(string) readings.ModelValues
-		if s.handlers != nil {
-			values = s.handlers.ProvimuxModelValues(c)
-		}
-		models = grokModelsFromRegistryInfos(registry.GetGlobalRegistry().GetAvailableModelInfos(), values)
+		models = grokModelsFromRegistryInfos(registry.GetGlobalRegistry().GetAvailableModelInfos())
 	}
 	s.writeModelListResponse(c, "openai", grokbuild.BuildResponse(models))
 }
@@ -846,12 +828,6 @@ func (s *Server) handleHomeCodexClientModels(c *gin.Context, clientVersion strin
 	}
 	if len(decisions) != 0 && home.Current().SupportsDecisions() {
 		s.handlers.ApplyDecisionsModelCapabilities(c, payload, decisions)
-	}
-	// Provimux: no window, output limit, level or kind of input from Home or the templates (prices-and-cache.md 4.0).
-	if list, okList := payload["models"].([]map[string]any); okList {
-		for _, model := range list {
-			codexmodels.ProvimuxApplyPublished(model, codexmodels.ProvimuxPublishedLimits{}, clientVersion)
-		}
 	}
 	body, errMarshal := codexmodels.MarshalCompact(payload)
 	if errMarshal != nil {
@@ -947,13 +923,27 @@ func formatHomeCodexModel(entry homeModelEntry) map[string]any {
 		model["display_name"] = entry.displayName
 		model["description"] = entry.displayName
 	}
-	// Provimux: Home's window, output limit and levels are not told (Home holds no providers.dev entry);
-	// handleHomeCodexClientModels writes them unknown on the catalog.
+	if entry.contextLength > 0 {
+		model["context_length"] = entry.contextLength
+	}
+	if entry.maxContextLength > 0 {
+		model["max_context_length"] = entry.maxContextLength
+	}
+	if entry.maxCompletionTokens > 0 {
+		model["max_completion_tokens"] = entry.maxCompletionTokens
+	}
+	if entry.thinking != nil {
+		model["thinking"] = entry.thinking
+	}
 	return model
 }
 
-func formatHomeCodexModelWithSettings(entry homeModelEntry, _ *config.Config) map[string]any {
-	return formatHomeCodexModel(entry)
+func formatHomeCodexModelWithSettings(entry homeModelEntry, cfg *config.Config) map[string]any {
+	model := formatHomeCodexModel(entry)
+	if maxCtx := resolveHomeModelMaxContextLength(entry, cfg); maxCtx > 0 && maxCtx != entry.maxContextLength {
+		model["max_context_length"] = maxCtx
+	}
+	return model
 }
 
 func normalizeHomeProviderChannel(provider string) string {
@@ -1204,8 +1194,14 @@ func formatHomeClaudeModel(entry homeModelEntry) map[string]any {
 	if displayName == "" {
 		displayName = entry.id
 	}
-	// Provimux: Home holds no providers.dev entry, so no limit is told: null, never Home's value or a default.
-	var maxInput, maxOutput any
+	maxInput := entry.contextLength
+	if maxInput <= 0 {
+		maxInput = registry.DefaultClaudeMaxInputTokens
+	}
+	maxOutput := entry.maxCompletionTokens
+	if maxOutput <= 0 {
+		maxOutput = registry.DefaultClaudeMaxOutputTokens
+	}
 	model := map[string]any{
 		"id":               entry.id,
 		"object":           "model",
@@ -1328,7 +1324,12 @@ func formatHomeGeminiModel(entry homeModelEntry) map[string]any {
 		"description":                displayName,
 		"supportedGenerationMethods": []string{"generateContent"},
 	}
-	// Provimux: no token limit from Home (it holds no providers.dev entry); the format has no null, so it is left out.
+	if entry.contextLength > 0 {
+		model["inputTokenLimit"] = entry.contextLength
+	}
+	if entry.maxCompletionTokens > 0 {
+		model["outputTokenLimit"] = entry.maxCompletionTokens
+	}
 	return model
 }
 
