@@ -31,6 +31,7 @@ const (
 	ProvimuxModelSentHeader  = "X-Provimux-Model-Sent"
 	ProvimuxEffortHeader     = "X-Provimux-Effort"
 	ProvimuxEntryHeader      = "X-Provimux-Entry"
+	ProvimuxRequestIDHeader  = "X-Provimux-Request-Id"
 )
 
 // The fields of response.created on the Responses WebSocket, the same values as the headers above.
@@ -156,6 +157,24 @@ func SetProvimuxAnswerHeaders(header http.Header, statement AuthStatement) {
 		} else {
 			header.Del(name.Header)
 		}
+	}
+}
+
+// SetProvimuxNegotiatedHeaders clears the superseded X-Provimux-* credential
+// headers on a protocol-3 negotiated HTTP response and sets X-Provimux-Request-Id.
+func SetProvimuxNegotiatedHeaders(header http.Header, requestID string) {
+	if header == nil {
+		return
+	}
+	for _, name := range provimuxFieldNames {
+		header.Del(name.Header)
+	}
+	requestID = strings.TrimSpace(requestID)
+	if requestID != "" {
+		header.Set(ProvimuxRequestIDHeader, requestID)
+		provimuxExpose(header, []string{ProvimuxRequestIDHeader})
+	} else {
+		header.Del(ProvimuxRequestIDHeader)
 	}
 }
 

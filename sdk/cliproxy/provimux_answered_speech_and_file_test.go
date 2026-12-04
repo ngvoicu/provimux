@@ -27,7 +27,9 @@ func TestProvimuxAnsweredSpeechNames(t *testing.T) {
 			t.Fatal("missing fixture row", name)
 		}
 		t.Logf("asked tts-1, row %s public=%v management=%v, entry on answer=%q", name, c.items(), m.items(), ans.get(logging.ProvimuxEntryHeader))
-		if (name == "tts-1") != (len(c.items()) == 1) || (name == "tts-1") != (len(m.items()) == 1) {
+		// Speech sends no model so entry is null: management records the null outcome on tts-1 only, while protocol-3
+		// client forecast.answered carries only non-null entry refs.
+		if len(c.items()) != 0 || (name == "tts-1") != (len(m.items()) == 1) {
 			t.Error("note must land on the exact registered name the client asked for")
 		}
 	}

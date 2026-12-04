@@ -6,7 +6,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 )
+
+func provimuxProtocolIngress(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, handlers.ConsumeProvimuxProtocol(r))
+	})
+}
 
 const keeperBadHeader = `{"type":"error","error":{"type":"invalid_request_error","message":"Expected one valid X-Provimux-Keeper-Pin on the keeper Messages route."}}`
 

@@ -170,7 +170,7 @@ func provimuxCreditsFable(t *testing.T, stream bool, mode string, captures *stri
 		return response, err
 	}))
 
-	// listed reads both listings for account: every row of it in include=entries and model-routes, by list and model.
+	// listed reads both listings for account: every row of it in protocol-3 GET /v1/models and model-routes, by list and model.
 	// They must all state the same adds, which is returned with the rows for the captures.
 	listed := func(account *fableAccount) (map[string]string, []string) {
 		t.Helper()
@@ -178,12 +178,14 @@ func provimuxCreditsFable(t *testing.T, stream bool, mode string, captures *stri
 			Data []struct {
 				ID       string `json:"id"`
 				Accounts []struct {
-					Account string             `json:"account"`
-					Adds    *map[string]string `json:"adds"`
+					Forecast *struct {
+						Account string             `json:"account"`
+						Adds    *map[string]string `json:"adds"`
+					} `json:"forecast"`
 				} `json:"accounts"`
 			} `json:"data"`
 		}
-		if err := moejson.Unmarshal(reviewGet(t, h, "/v1/models?include=entries", sentClientKey), &entries); err != nil {
+		if err := moejson.Unmarshal(reviewGetV3(t, h, "/v1/models", sentClientKey), &entries); err != nil {
 			t.Fatal(err)
 		}
 		var routes struct {
@@ -215,8 +217,8 @@ func provimuxCreditsFable(t *testing.T, stream bool, mode string, captures *stri
 		}
 		for _, m := range entries.Data {
 			for _, row := range m.Accounts {
-				if row.Account == account.marker {
-					note("include=entries", m.ID, row.Adds)
+				if row.Forecast != nil && row.Forecast.Account == account.marker {
+					note("protocol-3", m.ID, row.Forecast.Adds)
 					inEntries = inEntries || m.ID == account.model
 				}
 			}
@@ -230,7 +232,7 @@ func provimuxCreditsFable(t *testing.T, stream bool, mode string, captures *stri
 			}
 		}
 		if !inEntries || !inRoutes {
-			t.Fatalf("%s under %s: in include=entries %v, in model-routes %v (%v)", account.name, account.model, inEntries, inRoutes, rows)
+			t.Fatalf("%s under %s: in protocol-3 %v, in model-routes %v (%v)", account.name, account.model, inEntries, inRoutes, rows)
 		}
 		var adds map[string]string
 		if err := moejson.Unmarshal([]byte(first), &adds); err != nil {
@@ -255,7 +257,7 @@ func provimuxCreditsFable(t *testing.T, stream bool, mode string, captures *stri
 		var addsOf map[string]string
 		for _, acc := range accounts {
 			adds, rows := listed(acc)
-			want := map[string]string{}
+			want := map[string]string{"cache.retention": "5m"}
 			if acc.hour || acc.overridden {
 				want["cache.retention"] = "1h"
 			}

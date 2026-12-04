@@ -681,6 +681,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 	log.Infof("responses websocket: client connected id=%s remote=%s", passthroughSessionID, clientIP)
 
 	var disconnectStop chan struct{}
+	provimuxNegotiated := handlers.ProvimuxProtocolNegotiated(c)
 	var disconnectWg sync.WaitGroup
 	var recordedDisconnectErr atomic.Pointer[interfaces.ErrorMessage]
 	var codexDuplexStream atomic.Bool
@@ -1271,6 +1272,8 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		var forwardErrMsg *interfaces.ErrorMessage
 
 		turnExecutionParent := coreauth.WithFreshRequestContinuitySession(executionParent)
+		turnExecutionParent = cliproxyexecutor.WithProvimuxRequest(turnExecutionParent)
+		turnProvimuxRequestID := cliproxyexecutor.ProvimuxRequestID(turnExecutionParent)
 		for {
 			lastAttemptedAuthID = pinnedAuthID
 			attemptedUpstreamMode = responsesWebsocketUpstreamModeUnknown
@@ -1526,9 +1529,15 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 						return attemptedUpstreamMode == responsesWebsocketUpstreamModeWS && !cliproxyexecutor.LocalWebsocketTurnExecuted(cliCtx)
 					},
 					canComplete: func() bool {
+						if provimuxNegotiated {
+							return false
+						}
 						return usage.StreamDeliverySupported(cliCtx)
 					},
 					clientDisconnected: clientDisconnected.Load,
+					provimuxNegotiated: provimuxNegotiated,
+					provimuxCtx:        cliCtx,
+					provimuxRequestID:  turnProvimuxRequestID,
 				},
 			)
 			if !replayedPinnedAuthFailure {
