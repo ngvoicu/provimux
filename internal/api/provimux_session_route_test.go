@@ -367,7 +367,7 @@ func TestProvimuxSessionRouteRevealsNoMore(t *testing.T) {
 			f.failHigh = false
 			f.recoverHigh() // the high account is a first route again
 
-			code, list := f.do(http.MethodGet, "/v1/models?include=entries", "sk-sr-one", nil, "")
+			code, list := f.do(http.MethodGet, "/v1/models", "sk-sr-one", http.Header{"X-Provimux-Protocol": {"3"}}, "")
 			if code != http.StatusOK {
 				t.Fatal(code)
 			}
@@ -386,10 +386,20 @@ func TestProvimuxSessionRouteRevealsNoMore(t *testing.T) {
 				for _, row := range model.Accounts {
 					var r map[string]any
 					mustUnmarshal(t, row, &r)
-					delete(r, "answered")
-					delete(r, "expected")
-					delete(r, "adds")
-					plain, _ := json.Marshal(r)
+					projected := map[string]any{
+						"provider": r["provider"],
+						"kind":     r["kind"],
+						"priority": r["priority"],
+					}
+					if host, ok := r["host"].(string); ok && host != "" {
+						projected["host"] = host
+					}
+					if forecast, ok := r["forecast"].(map[string]any); ok && forecast != nil {
+						if account, ok := forecast["account"].(string); ok && account != "" {
+							projected["account"] = account
+						}
+					}
+					plain, _ := json.Marshal(projected)
 					rows[int(r["priority"].(float64))] = string(plain)
 				}
 			}

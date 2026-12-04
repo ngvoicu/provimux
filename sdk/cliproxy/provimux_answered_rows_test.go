@@ -61,7 +61,7 @@ func TestProvimuxAnsweredAliasesAndPrivacy(t *testing.T) {
 			for _, name := range []string{"team/pool", "team/pool", "team/pool", "team/forced", "forced", "pool", "pool", "pool", "pool", "pool(high)"} {
 				// Reader A checks before and after a call by key B. No other synthetic traffic.
 				at := clock.Now()
-				old := reviewGet(t, h, "/v1/models?include=entries", sentClientKey)
+				old := reviewGetV3(t, h, "/v1/models", sentClientKey)
 				clock.add(2 * time.Second)
 				h.stand.reset()
 				a := h.post("/v1/chat/completions", chatBody(name, false, ""), sentHeader("Authorization", "Bearer "+sentOtherClientKey))
@@ -94,7 +94,7 @@ func TestProvimuxAnsweredAliasesAndPrivacy(t *testing.T) {
 				// Per client key: key B's list and the management
 				// list give B's answers; reader A's list does not change at all.
 				h.wantAnswered(sentOtherClientKey, row, a.get(logging.ProvimuxAccountHeader), ts, lst...)
-				after := reviewGet(t, h, "/v1/models?include=entries", sentClientKey)
+				after := reviewGetV3(t, h, "/v1/models", sentClientKey)
 				if !bytes.Equal(old, after) {
 					t.Fatal("reader A's list reflects key B's call")
 				}
@@ -142,6 +142,10 @@ func TestProvimuxAnsweredHiddenOldName(t *testing.T) {
 			if bytes.Contains(b, []byte(model)) {
 				t.Errorf("%s exposes the hidden row or entry: %s", tail, b)
 			}
+		}
+		b := reviewGetV3(t, h, "/v1/models", key)
+		if bytes.Contains(b, []byte(model)) {
+			t.Errorf("protocol 3 exposes the hidden row or entry: %s", b)
 		}
 	}
 	if b := reviewGet(t, h, "/v8/management/provimux/model-routes", namesManagementKey); bytes.Contains(b, []byte(model)) {
@@ -196,8 +200,16 @@ func TestProvimuxAnsweredSameMarkerRows(t *testing.T) {
 	if ans.status != 200 || len(r) != 1 || r[0].Host != "api.meta.ai" {
 		t.Fatalf("fixture %d %v", ans.status, r)
 	}
-	for _, p := range []struct{ path, key, keyRows string }{{"/v1/models?include=entries", sentClientKey, "data"}, {"/v8/management/provimux/model-routes", namesManagementKey, "models"}} {
-		raw := reviewGet(t, h, p.path, p.key)
+	for _, p := range []struct {
+		path, key, keyRows string
+		proto3             bool
+	}{{"/v1/models", sentClientKey, "data", true}, {"/v8/management/provimux/model-routes", namesManagementKey, "models", false}} {
+		var raw []byte
+		if p.proto3 {
+			raw = reviewGetV3(t, h, p.path, p.key)
+		} else {
+			raw = reviewGet(t, h, p.path, p.key)
+		}
 		matched := 0
 		for _, m := range ojson.GetBytes(raw, p.keyRows).Array() {
 			if m.Get("id").String() != "shared-fixture" {
@@ -209,8 +221,12 @@ func TestProvimuxAnsweredSameMarkerRows(t *testing.T) {
 			}
 			for _, row := range rows.Array() {
 				matched++
-				t.Logf("%s priority=%s entries=%s", p.keyRows, row.Get("priority").String(), row.Get("answered").Raw)
-				if row.Get("priority").Int() == 0 && len(row.Get("answered").Array()) != 0 {
+				answered := row.Get("answered")
+				if p.proto3 {
+					answered = row.Get("forecast.answered")
+				}
+				t.Logf("%s priority=%s entries=%s", p.keyRows, row.Get("priority").String(), answered.Raw)
+				if row.Get("priority").Int() == 0 && len(answered.Array()) != 0 {
 					t.Errorf("unused credential row carries the primary's entry")
 				}
 			}
@@ -323,10 +339,10 @@ func TestProvimuxAnsweredPluginOriginsAndNativeReplacement(t *testing.T) {
 					t.Fatal("missing native replacement")
 				}
 				sent := ex.ProvimuxSentRequest{Scheme: "https", Host: "chatgpt.com", Model: "fixture-native-codex"}
-				price := provimuxEntryOfAnswer(reloaded, sent)
+				price := provimuxEntryOfAnswer(nil, reloaded, sent)
 				clean := reloaded.Clone()
 				delete(clean.Metadata, ca.ProvimuxPluginCredentialMark)
-				control := provimuxEntryOfAnswer(clean, sent)
+				control := provimuxEntryOfAnswer(nil, clean, sent)
 				t.Logf("native Codex reload entry=%q; same reopened credential with only mark removed=%q", price, control)
 				if control != "openai-codex/fixture-native-codex" {
 					t.Fatal("fixture native control", control)
@@ -397,7 +413,7 @@ func TestProvimuxAnsweredOffHomeBytes(t *testing.T) {
 	take := func() map[string]string {
 		r := map[string]string{}
 		r["plain"] = string(reviewGet(t, h, "/v1/models", sentClientKey))
-		r["accounts"] = string(reviewGet(t, h, "/v1/models?include=entries", sentClientKey))
+		r["accounts"] = string(reviewGetV3(t, h, "/v1/models", sentClientKey))
 		r["management"] = string(reviewGet(t, h, "/v8/management/provimux/model-routes", namesManagementKey))
 		for _, stream := range []bool{false, true} {
 			ans := h.post("/v1/chat/completions", chatBody("review-public", stream, ""), nil)
