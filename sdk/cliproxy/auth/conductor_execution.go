@@ -431,6 +431,9 @@ func isOpenAIImageExecutionOptions(opts cliproxyexecutor.Options) bool {
 }
 
 func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	if m.provimuxUsage.Load() != nil {
+		ctx = cliproxyexecutor.WithProvimuxRequest(ctx)
+	}
 	scope := m.beginInFlight("")
 	defer func() { scope.end() }()
 	ctx = cliproxyexecutor.WithRequestProxyURL(ctx, opts.ProxyURL)
@@ -630,6 +633,9 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 
 // It supports multiple providers for the same model and round-robins the starting provider per model.
 func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	if m.provimuxUsage.Load() != nil {
+		ctx = cliproxyexecutor.WithProvimuxRequest(ctx)
+	}
 	scope := m.beginInFlight("")
 	defer func() { scope.end() }()
 	ctx = cliproxyexecutor.WithRequestProxyURL(ctx, opts.ProxyURL)
@@ -720,6 +726,9 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 // ExecuteStream performs a streaming execution using the configured selector and executor.
 // It supports multiple providers for the same model and round-robins the starting provider per model.
 func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (result *cliproxyexecutor.StreamResult, err error) {
+	if m.provimuxUsage.Load() != nil {
+		ctx = cliproxyexecutor.WithProvimuxRequest(ctx)
+	}
 	scope := m.beginInFlight("")
 	defer func() {
 		if scope != nil {
@@ -1876,13 +1885,14 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			var resp cliproxyexecutor.Response
 			errExec := errIntercept
 			if errExec == nil {
-				resp, errExec = provimuxSameAccountOnce(m, execCtx, &auth, execReq, execOpts, syncActiveAuth, executor.Execute) // Provimux: one second try after an overload refusal
+				resp, errExec = provimuxSameAccountOnce(m, &execCtx, &auth, executor, execReq, execOpts, syncActiveAuth, executor.Execute) // Provimux: one second try after an overload refusal
 			}
 			syncActiveAuth()
 			errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
 			errExec = markAttemptProvider(errExec, provider)
 			durationExec := time.Since(startExec)
 			if errExec != nil {
+				cliproxyexecutor.ProvimuxFinishDispatch(execCtx, false)
 				if errCtx := execCtx.Err(); errCtx != nil {
 					m.recordCanceledUpstreamCooldown(execCtx, auth, provider, resultModel, routeModel, execOpts, errExec, false, executionSeq)
 					return cliproxyexecutor.Response{}, errCtx
@@ -1900,12 +1910,14 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					execCtx = syncMetadataSessionToContext(execCtx, execOpts.Metadata)
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
+					execCtx = m.provimuxDispatch(execCtx, auth, executor, execReq.Model)
 					resp, errExec = executor.Execute(execCtx, auth, execReq, execOpts)
 					syncActiveAuth()
 					errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
 					errExec = markAttemptProvider(errExec, provider)
 					durationRetry := time.Since(startRetry)
 					if errExec != nil {
+						cliproxyexecutor.ProvimuxFinishDispatch(execCtx, false)
 						warnLogUpstreamFailure(execCtx, entry, provider, upstreamModel, auth, durationRetry, errExec)
 						if errCtx := execCtx.Err(); errCtx != nil {
 							m.recordCanceledUpstreamCooldown(execCtx, auth, provider, resultModel, routeModel, execOpts, errExec, false, executionSeq)
@@ -1917,6 +1929,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 				}
 			}
 			if errCancel := claudeOAuthRequestCancellation(execCtx, auth, errExec); errCancel != nil {
+				cliproxyexecutor.ProvimuxFinishDispatch(execCtx, false)
 				return cliproxyexecutor.Response{}, errCancel
 			}
 			result := Result{AuthID: auth.ID, Provider: provider, Model: resultModel, RouteModel: routeModel, Success: errExec == nil, CompletedResponse: errExec == nil && !resp.Incomplete && isCompletedExecutionPayload(resp.Payload), Options: execOpts, AccessToken: authAccessTokenForRequest(execCtx, auth, execOpts.Headers), RefreshToken: authRefreshToken(auth), CredentialVersion: auth.CredentialVersion, RegistrationEpoch: auth.RegistrationEpoch, ExecutionSeq: executionSeq}
@@ -1981,6 +1994,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			m.MarkResult(execCtx, result)
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
 			rewriteForceMappedResponse(&resp, attemptAliasResult)
+			cliproxyexecutor.ProvimuxFinishDispatch(execCtx, errExec == nil && execCtx.Err() == nil && !resp.Incomplete)
 			publishAnsweredAuthMetadata(execCtx, execOpts.Metadata, auth)
 			return resp, nil
 		}

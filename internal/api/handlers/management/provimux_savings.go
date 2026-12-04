@@ -8,8 +8,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/savings"
 )
 
-// ProvimuxSavings handles GET /v8/management/provimux/savings: recorded daily usage totals of a range,
-// valued at list prices (.github/provimux/design/savings/03-endpoint.md). Read-only: it writes
+// ProvimuxSavings handles GET /v8/management/provimux/savings: recorded usage and valuations over a range (.github/provimux/design/savings/03-endpoint.md). Read-only: it writes
 // nothing and starts no download. All logic is in internal/provimux/savings.
 func (h *Handler) ProvimuxSavings(c *gin.Context) {
 	request, errRequest := savings.ParseRequest(c.Request.URL.Query())
@@ -21,7 +20,11 @@ func (h *Handler) ProvimuxSavings(c *gin.Context) {
 	if errQuery != nil {
 		if errors.Is(errQuery, savings.ErrStoreUnavailable) {
 			// Not 404: the console must not take this for an absent endpoint.
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "savings store unavailable"})
+			var recording savings.Recording
+			if answer != nil {
+				recording = answer.Recording
+			}
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "savings store unavailable", "recording": recording})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "savings unavailable"})

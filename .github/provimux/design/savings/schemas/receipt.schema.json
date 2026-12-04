@@ -1,0 +1,598 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private Provimux Savings v2 receipt",
+  "type": "object",
+  "required": [
+    "v",
+    "id",
+    "request_id",
+    "attempt_id",
+    "day",
+    "tz",
+    "utc_offset",
+    "dispatched_at",
+    "outcome",
+    "primary",
+    "kind",
+    "provider",
+    "host",
+    "model",
+    "requested_model",
+    "key_id",
+    "key_tail",
+    "entry",
+    "account",
+    "snapshot",
+    "facts",
+    "attempt",
+    "counts",
+    "billing",
+    "basis",
+    "reference",
+    "stamp",
+    "rates",
+    "amounts",
+    "unknown_reasons",
+    "reported"
+  ],
+  "properties": {
+    "v": {
+      "const": 2
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "request_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "attempt_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "day": {
+      "type": "string",
+      "format": "date"
+    },
+    "tz": {
+      "type": "string"
+    },
+    "utc_offset": {
+      "type": "integer"
+    },
+    "dispatched_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "outcome": {
+      "enum": [
+        "success",
+        "failed",
+        "additional"
+      ]
+    },
+    "primary": {
+      "type": "boolean"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "provider": {
+      "type": "string"
+    },
+    "host": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "requested_model": {
+      "type": "string"
+    },
+    "key_id": {
+      "type": "string"
+    },
+    "key_tail": {
+      "type": "string"
+    },
+    "entry": {
+      "type": "string"
+    },
+    "account": {
+      "type": "string"
+    },
+    "snapshot": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/snapshot"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "facts": {
+      "type": "object"
+    },
+    "attempt": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "counts": {
+      "$ref": "#/$defs/counts"
+    },
+    "billing": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "basis": {
+      "type": "string"
+    },
+    "reference": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/reference"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "stamp": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/stamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "rates": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/rates"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "amounts": {
+      "type": "object",
+      "required": [
+        "listed",
+        "charged",
+        "reference"
+      ],
+      "properties": {
+        "listed": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/amounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "charged": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/amounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reference": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/amounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "native": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/native"
+          }
+        },
+        "reference_native": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/native"
+          }
+        }
+      }
+    },
+    "unknown_reasons": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "reported": {
+      "type": "object",
+      "required": [
+        "charge_nanodollars",
+        "byok_upstream_nanodollars"
+      ],
+      "properties": {
+        "charge_nanodollars": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "byok_upstream_nanodollars": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "snapshot": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "dataset_version",
+        "generated_at"
+      ],
+      "properties": {
+        "contract_version": {
+          "const": 2
+        },
+        "dataset_version": {
+          "type": "string"
+        },
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "rates": {
+      "type": "object",
+      "required": [
+        "input",
+        "output",
+        "cache_read",
+        "cache_write"
+      ],
+      "properties": {
+        "input": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "output": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cache_read": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cache_write": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "required": [
+        "ref",
+        "status",
+        "reason",
+        "rates"
+      ],
+      "properties": {
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "known",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rates": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/rates"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "stamp": {
+      "type": "object",
+      "required": [
+        "source",
+        "date"
+      ],
+      "properties": {
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "regime": {
+      "type": "object",
+      "required": [
+        "entry",
+        "snapshot",
+        "billing",
+        "billing_mode",
+        "basis",
+        "reference",
+        "rates",
+        "stamp"
+      ],
+      "properties": {
+        "entry": {
+          "type": "string"
+        },
+        "snapshot": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/snapshot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "billing": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "billing_mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "basis": {
+          "type": "string"
+        },
+        "reference": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/reference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rates": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/rates"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stamp": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/stamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "quality",
+        "total_tokens",
+        "input",
+        "output",
+        "unclassified_tokens",
+        "reported_cache_creation_tokens",
+        "write_tokens"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "integer"
+        },
+        "quality": {
+          "type": "string"
+        },
+        "total_tokens": {
+          "type": "integer"
+        },
+        "input": {
+          "type": "object"
+        },
+        "output": {
+          "type": "object"
+        },
+        "unclassified_tokens": {
+          "type": "integer"
+        },
+        "reported_cache_creation_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "write_tokens": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "amounts": {
+      "type": "object",
+      "required": [
+        "input_usd",
+        "output_usd",
+        "read_usd",
+        "write_usd",
+        "total_usd",
+        "without_cache_usd",
+        "saved_by_caching_usd"
+      ],
+      "properties": {
+        "input_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "output_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "read_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "write_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "total_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "without_cache_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "saved_by_caching_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "native": {
+      "type": "object",
+      "required": [
+        "meter",
+        "currency",
+        "unit",
+        "per",
+        "quantity",
+        "rate",
+        "amount"
+      ],
+      "properties": {
+        "meter": {
+          "type": "string"
+        },
+        "currency": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "per": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "rate": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "amount": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -771,6 +771,11 @@ func (m *Manager) Publish(ctx context.Context, record Record) {
 		}
 	}
 	ctx = WithCapturedIdentity(ctx, record.APIKey, record.AccessProvider, record.IsNativeKey)
+	if observe := executionObserver(ctx); observe != nil {
+		observed := record
+		observed.Detail = EnsureTokenBreakdownForProvider(record.Detail, record.Provider, record.ExecutorType)
+		observe(ctx, observed)
+	}
 	// ensure worker is running even if Start was not called explicitly
 	m.Start(context.Background())
 	m.mu.Lock()
