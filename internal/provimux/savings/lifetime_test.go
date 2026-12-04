@@ -2,41 +2,19 @@ package savings
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/MoeForge/moego/json"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
 
-// A cache write is priced at the lifetime the usage reports (the review's case): one million 12-hour write tokens on
-// openai/gpt-6.2-sol (testdata: its summary as providers.dev published it, 30 minutes at 2.50 and 12 hours at 5.00)
-// cost $5.00, and the same at 30 minutes $2.50.
+// A cache write is priced at the lifetime the usage reports (the review's case): one million 12-hour write tokens
+// at 30 minutes = 2.50 and 12 hours = 5.00 cost $5.00, and the same at 30 minutes $2.50.
 func TestACacheWriteIsPricedAtItsReportedLifetime(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "openai-gpt-6.2-sol.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const ref = "openai/gpt-6.2-sol"
-	modellists.SetFiguresHeld(func() *modellists.FiguresDocument {
-		return &modellists.FiguresDocument{Summaries: map[string]json.RawMessage{ref: raw}}
-	})
-	t.Cleanup(func() { modellists.SetFiguresHeld(nil) })
-	// date-safe: a fixed instant the summary's price is read at; nothing compares it with today.
+	// date-safe: fixed instant passed to sampleOf; nothing compares it with today.
 	at := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
-	found := priceAt(modellists.PriceOf, ref, at)
-	ok := found != nil
-	var p price
-	if ok {
-		p = *found
-	}
-	if !ok {
-		t.Fatal("the entry has a price")
-	}
+	p := price{Src: sourceProvidersDev, In: 2.5, Out: 15, Cw30m: fptr(2.5), Cw12h: fptr(5)}
 	for _, tc := range []struct {
 		lifetime string
 		want     float64
@@ -62,11 +40,11 @@ func TestACacheWriteIsPricedAtItsReportedLifetime(t *testing.T) {
 }
 
 // An unpriced model says why, per reason that applies: its answers named no entry; the entry it named publishes no
-// price for its tokens (here, no cache-read rate for its cache reads); no providers.dev summary was held when it was
-// answered. Each reason is the one of when the row's first answer was recorded: a later list changes none.
+// price for its tokens (here, no cache-read rate for its cache reads); no providers.dev schedule was held when it
+// was answered. Each reason is the one of when the row's first answer was recorded: a later list changes none.
 func TestUnpricedReasons(t *testing.T) {
 	env := newTestEnv(t, nil)
-	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-haiku-5-5": pp(1, 5, nil)}, testNow)
+	env.prices.set(map[string]publishedPrice{"anthropic/claude-haiku-5-5": pp(1, 5, nil)}, testNow)
 	env.record(claudeRecord("no-entry", "", 10, 0, 0, 1))
 	env.record(claudeRecord("claude-haiku-5-5", "", 10, 100, 0, 1)) // cache reads, no cache-read rate
 	env.record(claudeRecord("claude-haiku-5-5", "", 10, 0, 0, 1))   // priced
@@ -91,31 +69,13 @@ func TestUnpricedReasons(t *testing.T) {
 	}
 }
 
-// A write the usage reports at 5 minutes is priced only at the entry's 5-minute rate (keyed by 300 seconds, or by no
-// lifetime): the review's summary publishes only a 1-hour write rate, so one million 5-minute write tokens leave the row
-// unpriced, never valued at the hour's rate. Writes of no reported lifetime still take the default rate (here the
-// shortest lifetime's, R5), and 1-hour writes the hour's.
+// A write the usage reports at 5 minutes is priced only at the entry's 5-minute rate: an entry publishing only a
+// 1-hour write rate leaves 5-minute write tokens unpriced, never valued at the hour's rate. Writes of no reported
+// lifetime still take the default rate, and 1-hour writes the hour's.
 func TestAFiveMinuteWriteNeedsItsOwnRate(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "anthropic-only-1h-write.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const ref = "anthropic/claude-fable-5-2"
-	modellists.SetFiguresHeld(func() *modellists.FiguresDocument {
-		return &modellists.FiguresDocument{Summaries: map[string]json.RawMessage{ref: raw}}
-	})
-	t.Cleanup(func() { modellists.SetFiguresHeld(nil) })
-	// date-safe: a fixed instant the summary's price is read at; nothing compares it with today.
+	// date-safe: fixed instant passed to sampleOf; nothing compares it with today.
 	at := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
-	found := priceAt(modellists.PriceOf, ref, at)
-	ok := found != nil
-	var p price
-	if ok {
-		p = *found
-	}
-	if !ok || p.Cw1h == nil || *p.Cw1h != 16 || p.Cw5m != nil {
-		t.Fatalf("fixture: the entry publishes a 1-hour write rate of 16 and no 5-minute one: %+v", p)
-	}
+	p := price{Src: sourceProvidersDev, In: 10, Out: 30, Cw: fptr(16), Cw1h: fptr(16)}
 	write := func(usage string) counters {
 		t.Helper()
 		return sampleOf(t.Context(), coreusage.Record{Provider: "claude", Detail: helps.ParseClaudeUsage([]byte(usage))}, time.UTC, at).n

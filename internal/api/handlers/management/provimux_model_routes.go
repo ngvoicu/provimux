@@ -9,7 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/onlymynames"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/virtualmodels"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -129,9 +129,9 @@ func (h *Handler) provimuxAuthManager() *coreauth.Manager {
 func provimuxBuildModelRoutes(manager *coreauth.Manager, only map[string]struct{}, now time.Time) []provimuxModel {
 	modelRegistry := registry.GetGlobalRegistry()
 	routesByModel := make(map[string][]provimuxRoute)
-	// models.only-my-names (only-my-names.md 16.4): while the rule applies, only the names it serves. The rule
-	// is loaded once, and the whole answer is decided under it; with it not applying this is one atomic load.
-	rule := onlymynames.Current()
+	// models.only-virtual-models (only-virtual-models.md 16.4): while the rule applies, only the models it serves.
+	// The rule is loaded once, and the whole answer is decided under it; with it not applying this is one atomic load.
+	rule := virtualmodels.Current()
 	var served map[string]bool
 	if rule.Applies() {
 		served = make(map[string]bool)
@@ -367,7 +367,7 @@ func provimuxTime(t time.Time) string {
 
 // provimuxGated reports whether rule leaves id out; served (nil while the rule does not apply) remembers each
 // id's answer for one response.
-func provimuxGated(rule *onlymynames.Rule, served map[string]bool, id string) bool {
+func provimuxGated(rule *virtualmodels.Rule, served map[string]bool, id string) bool {
 	if served == nil {
 		return false
 	}

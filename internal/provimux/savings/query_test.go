@@ -15,7 +15,6 @@ import (
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 )
 
 func mustParse(t testing.TB, raw string) Request {
@@ -404,7 +403,7 @@ func TestFoldedDaysFollowFilters(t *testing.T) {
 func TestTheModelList(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
-	opus := map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}
+	opus := map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}
 	// A price is decided when a row's first answer is recorded: yesterday's opus row, answered with no summary held,
 	// stays unpriced, today's has the price of its answer (recorded); sonnet, answered with no summary held, stays
 	// unpriced though a later list prices it. No basis is current or mixed any more.
@@ -417,7 +416,7 @@ func TestTheModelList(t *testing.T) {
 	env.record(claudeRecord("claude-opus-5-5", "", 1000, 0, 0, 1))
 	env.record(claudeRecord("swe-2", "", 1, 0, 0, 0))
 	env.round()
-	env.prices.set(map[string]modellists.PublishedPrice{
+	env.prices.set(map[string]publishedPrice{
 		"anthropic/claude-opus-5-5":   pp(4, 20, nil),
 		"anthropic/claude-sonnet-5-5": pp(2, 10, nil),
 	}, testNow.Add(time.Minute))
@@ -451,12 +450,12 @@ func TestTheModelList(t *testing.T) {
 func (e *testEnv) refreshCache() {}
 
 // fullPrices are the entries' prices of the tests that sum every bucket: each with a rate for every bucket.
-func fullPrices() map[string]modellists.PublishedPrice {
-	full := func(in, out float64) modellists.PublishedPrice {
-		return modellists.PublishedPrice{Input: fptr(in), Output: fptr(out), CacheRead: fptr(in / 10), CacheWrite: fptr(in * 1.25),
+func fullPrices() map[string]publishedPrice {
+	full := func(in, out float64) publishedPrice {
+		return publishedPrice{Input: fptr(in), Output: fptr(out), CacheRead: fptr(in / 10), CacheWrite: fptr(in * 1.25),
 			CacheWrite1h: fptr(in * 2)}
 	}
-	return map[string]modellists.PublishedPrice{
+	return map[string]publishedPrice{
 		"anthropic/claude-opus-5-5":   full(4, 20),
 		"anthropic/claude-sonnet-5-5": full(2, 10),
 		"anthropic/claude-haiku-5-5":  full(1, 5),
@@ -471,7 +470,7 @@ func TestALaterListPricesNoRecordedRow(t *testing.T) {
 	env.record(claudeRecord("claude-opus-5-5", "", 1_000_000, 0, 0, 0))
 	env.round()
 	file := store.file(t)
-	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
+	env.prices.set(map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	a := env.query(t, "period=today")
 	if a.Totals.Estimate.FloatingRequests != 0 || a.Totals.Estimate.CostUSD != 0 || a.Totals.Estimate.UnpricedRequests != 1 ||
 		a.Models[0].UnpricedReasons[0] != unpricedPricesNotHeld {
@@ -486,7 +485,7 @@ func TestALaterListPricesNoRecordedRow(t *testing.T) {
 // deprecated OpenRouter and table sources stay empty.
 func TestQueryReadsTheHeldSummaries(t *testing.T) {
 	env := newTestEnv(t, nil)
-	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
+	env.prices.set(map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	env.record(claudeRecord("claude-opus-5-5", "", 1_000_000, 0, 0, 0))
 	env.record(claudeRecord("no-entry", "", 1_000_000, 0, 0, 0))
 	a := env.query(t, "period=today")
@@ -631,7 +630,7 @@ func TestAQueryBeforeTheFirstRoundShowsTheStoredIDs(t *testing.T) {
 func TestConcurrentWithQueries(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
-	env.prices.set(map[string]modellists.PublishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
+	env.prices.set(map[string]publishedPrice{"anthropic/claude-opus-5-5": pp(4, 20, nil)}, testNow)
 	var wg sync.WaitGroup
 	const workers, each = 8, 200
 	for w := 0; w < workers; w++ {

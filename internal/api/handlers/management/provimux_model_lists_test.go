@@ -19,6 +19,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// date-safe: a fixed instant the fake source reports; the endpoints' clock is provimuxTestClock's; the time comes back as written.
+var provimuxFetchedAt = time.Date(2026, 11, 19, 16, 10, 44, 0, time.UTC)
+
 // provimuxFakeModelListSource stands in for sdk/cliproxy.
 type provimuxFakeModelListSource struct {
 	states map[string]ProvimuxModelListLogin // by auth ID; a missing ID gets no row
@@ -127,8 +130,11 @@ func TestProvimuxModelListsRows(t *testing.T) {
 	if vertex["source"] != "built-in" || vertexLive["supported"] != false || vertexLive["fetched_at"] != nil || vertexLive["listed_models"] != nil {
 		t.Fatalf("vertex = %v", vertex)
 	}
-	if body["options"].(map[string]any)["live_lists"] != true || body["published"].(map[string]any)["state"] != "off" {
+	if body["options"].(map[string]any)["live_lists"] != true || body["readings"].(map[string]any)["state"] != "off" {
 		t.Fatalf("top = %s", raw)
+	}
+	if _, legacy := body["published"]; legacy {
+		t.Fatalf("retired top-level published key still present: %s", raw)
 	}
 	for _, asked := range source.asked {
 		if strings.HasSuffix(asked, ":true:false") || strings.Contains(asked, ":true:true:") {
@@ -379,11 +385,6 @@ func TestProvimuxModelListsExamplesFollowTheContract(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) { provimuxValidate(t, "ModelListsResponse", data) })
 	}
-	data, err := os.ReadFile(filepath.Join(provimuxDesignDir(t), "examples", "live-lists.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	provimuxValidate(t, "LiveListsResponse", data)
 }
 
 func TestProvimuxModelListsValidatorHasTeeth(t *testing.T) {
@@ -394,37 +395,37 @@ func TestProvimuxModelListsValidatorHasTeeth(t *testing.T) {
 	}
 }
 
-// Step P3: the published block reports providers.dev's held document, its last failure as a code, and
+// The readings block reports providers.dev's held readings snapshot, its last failure as a code, and
 // "off" while models.published-lists is off.
-func TestProvimuxModelListsPublishedBlock(t *testing.T) {
+func TestProvimuxModelListsReadingsBlock(t *testing.T) {
 	h, _ := provimuxModelListFixture(t)
-	SetProvimuxPublishedStateSource(func() ProvimuxPublishedState {
-		return ProvimuxPublishedState{State: "held", DatasetVersion: "3463331602dfba12", GeneratedAt: provimuxFetchedAt,
+	SetProvimuxReadingsStateSource(func() ProvimuxReadingsState {
+		return ProvimuxReadingsState{State: "held", DatasetVersion: "3463331602dfba12", GeneratedAt: provimuxFetchedAt,
 			FetchedAt: provimuxFetchedAt.Add(time.Hour), FromCache: true,
 			Failure: &ProvimuxLiveListFailure{At: provimuxFetchedAt.Add(2 * time.Hour), Category: "http_status", HTTPStatus: 503}}
 	})
-	t.Cleanup(func() { SetProvimuxPublishedStateSource(nil) })
+	t.Cleanup(func() { SetProvimuxReadingsStateSource(nil) })
 
 	body, raw := provimuxGetModelLists(t, h, "", http.StatusOK)
-	if body["published"].(map[string]any)["state"] != "off" || body["options"].(map[string]any)["published_lists"] != false {
+	if body["readings"].(map[string]any)["state"] != "off" || body["options"].(map[string]any)["published_lists"] != false {
 		t.Fatalf("unset in a test binary means off: %s", raw)
 	}
 	h.cfg.Models.PublishedLists = new(true)
 	body, raw = provimuxGetModelLists(t, h, "", http.StatusOK)
-	published := body["published"].(map[string]any)
-	failure, _ := published["last_failure"].(map[string]any)
-	// date-safe: the fake published state's times, written back; no clock compares them.
-	if body["options"].(map[string]any)["published_lists"] != true || published["state"] != "held" ||
-		published["dataset_version"] != "3463331602dfba12" || published["generated_at"] != "2026-11-19T16:10:44Z" ||
-		published["fetched_at"] != "2026-11-19T17:10:44Z" || published["from_cache"] != true ||
+	readings := body["readings"].(map[string]any)
+	failure, _ := readings["last_failure"].(map[string]any)
+	// date-safe: the fake readings state's times, written back; no clock compares them.
+	if body["options"].(map[string]any)["published_lists"] != true || readings["state"] != "held" ||
+		readings["dataset_version"] != "3463331602dfba12" || readings["generated_at"] != "2026-11-19T16:10:44Z" ||
+		readings["fetched_at"] != "2026-11-19T17:10:44Z" || readings["from_cache"] != true ||
 		failure == nil || failure["category"] != "http_status" || failure["http_status"].(float64) != 503 {
-		t.Fatalf("published = %s", raw)
+		t.Fatalf("readings = %s", raw)
 	}
 	provimuxValidate(t, "ModelListsResponse", raw)
 
-	SetProvimuxPublishedStateSource(func() ProvimuxPublishedState { return ProvimuxPublishedState{State: "none"} })
+	SetProvimuxReadingsStateSource(func() ProvimuxReadingsState { return ProvimuxReadingsState{State: "none"} })
 	body, raw = provimuxGetModelLists(t, h, "", http.StatusOK)
-	if published = body["published"].(map[string]any); published["state"] != "none" || published["dataset_version"] != nil || published["last_failure"] != nil {
+	if readings = body["readings"].(map[string]any); readings["state"] != "none" || readings["dataset_version"] != nil || readings["last_failure"] != nil {
 		t.Fatalf("none = %s", raw)
 	}
 	provimuxValidate(t, "ModelListsResponse", raw)

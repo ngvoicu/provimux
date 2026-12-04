@@ -1,16 +1,12 @@
 package cliproxy
 
 import (
-	"net/http"
 	"strings"
-	_ "unsafe" // go:linkname
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
-
-	// The executors' payload helpers: the function linked below is their own.
-	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 )
 
 // Provimux: where a payload rule can reach a request's cache fields (provimuxPathMayReachCacheFields), what an account
@@ -24,15 +20,12 @@ import (
 //     null as soon as a cache-reaching rule exists, as in pmx.4.
 //   - For a listed kind, every cache-reaching rule must have model entries, each naming a protocol the kind's
 //     executor never passes. A rule with no entry, or an entry with no protocol, reaches every account.
-//   - Whether an entry's protocol matches is the executors' own comparison: their selector, linked by name, asked
-//     with the name "*" (which it matches whatever the model), no client format and no headers, so only the protocol
-//     decides. The client's format, its headers and the entry's conditions on the body are read as matching.
+//   - Whether an entry's protocol matches is the executors' own comparison: helps.PayloadProtocolMayMatch, asked
+//     with a wildcard model name, no client format and no headers, so only the protocol decides. The client's
+//     format, its headers and the entry's conditions on the body are read as matching.
 //   - The statement is computed from the committed configuration. It is as fresh as the list it is read from: a reload
 //     commits the configuration before it replaces the executors, so for an instant a list can state the new
 //     configuration while a request still leaves under the old one.
-
-//go:linkname provimuxPayloadSelectorMatches github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps.payloadModelSelectorMatches
-func provimuxPayloadSelectorMatches(entry config.PayloadModelRule, model, protocol, fromProtocol string, headers http.Header) bool
 
 // provimuxPayloadProtocols are the kinds whose every request path was proven on the wire, each with the protocols its
 // executor passes to the payload rules on those paths. TestProvimuxAddsProtocolSetsOnTheWire proves each path's protocol
@@ -140,9 +133,8 @@ func provimuxPayloadMayReachCache(cfg *config.Config, kind string) bool {
 // provimuxProtocolReaches reports whether a model entry naming protocol (as configured) can match a request an
 // executor passes under one of protocols: the executors' selector, the name made irrelevant.
 func provimuxProtocolReaches(protocol string, protocols []string) bool {
-	probe := config.PayloadModelRule{Name: "*", Protocol: protocol}
 	for _, passed := range protocols {
-		if provimuxPayloadSelectorMatches(probe, "provimux-any-model", passed, "", nil) {
+		if helps.PayloadProtocolMayMatch(protocol, passed) {
 			return true
 		}
 	}

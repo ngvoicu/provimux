@@ -417,14 +417,12 @@ func (s *Service) applyLiveModelList(cfg *config.Config, auth *coreauth.Auth, mo
 	return applyLiveModelList(cfg, auth, models)
 }
 
-// openLiveModelListCache sets the disk cache's folder from the service's config path, once, and reads
-// providers.dev's last accepted document from it: both local, before any request.
+// openLiveModelListCache sets the disk cache's folder from the service's config path, once.
 func (s *Service) openLiveModelListCache() {
 	if s == nil || liveModelLists.cache.Load() != nil {
 		return
 	}
 	liveModelLists.cache.CompareAndSwap(nil, modellists.NewStore(modellists.Dir(s.configPath)))
-	provimuxPublished.loadCache(liveModelLists.cache.Load())
 }
 
 // filterByLiveModelList keeps the catalog models the list names, with the catalog's values (only
@@ -582,21 +580,10 @@ func (s *Service) liveModelListsEnabled() bool {
 }
 
 // runLiveModelListRefresh fetches due lists every scan interval and when woken, and registers
-// the models of logins whose list changed. It returns only once providers.dev's round, which it
-// starts beside itself, has returned too: nothing of either writes after it.
+// the models of logins whose list changed.
 func (s *Service) runLiveModelListRefresh(ctx context.Context) {
 	s.openLiveModelListCache()
-	published := make(chan struct{})
-	go func() {
-		defer close(published)
-		s.runPublishedListRefresh(ctx)
-	}()
-	defer func() { <-published }()
-	registry.SetLiveModelListRefreshHook(func() {
-		liveModelLists.request(true)
-		provimuxPublished.request()
-		s.requestProvimuxReadings()
-	})
+	registry.SetLiveModelListRefreshHook(func() { liveModelLists.request(true) })
 	defer registry.SetLiveModelListRefreshHook(nil)
 	timer := time.NewTimer(0)
 	defer timer.Stop()

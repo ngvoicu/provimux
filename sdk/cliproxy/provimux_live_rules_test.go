@@ -374,10 +374,10 @@ func TestProvimuxDevinBodyDeadline(t *testing.T) {
 	}
 	hang.Store(true)
 	provimuxRefresh(svc, exec, true)
-	state := (provimuxLiveListSource{}).State(auth)
-	if after := provimuxRegistered(auth); !slices.Equal(before, after) || requests.Load() != 2 || state.Fetching ||
-		!state.HasList || state.Failure == nil || state.Failure.Category != provimuxLiveFailureNetwork {
-		t.Fatalf("after=%v requests=%d state=%+v failure=%+v", after, requests.Load(), state, state.Failure)
+	state := (provimuxLiveListSource{}).state(auth)
+	if after := provimuxRegistered(auth); !slices.Equal(before, after) || requests.Load() != 2 || state.fetching ||
+		!state.hasList || state.failure == nil || state.failure.Category != provimuxLiveFailureNetwork {
+		t.Fatalf("after=%v requests=%d state=%+v failure=%+v", after, requests.Load(), state, state.failure)
 	}
 }
 
@@ -402,9 +402,9 @@ func TestProvimuxCredentialTimeoutIsNetwork(t *testing.T) {
 	svc, auth := provimuxService(t, cfg, exec, &coreauth.Auth{ID: "meta-deadline.json", Provider: "meta",
 		Attributes: map[string]string{"auth_kind": "oauth"}, Metadata: map[string]any{"account_id": "acct-meta", "dca_token": "dca:fixture"}})
 	provimuxRefresh(svc, exec, true)
-	state := (provimuxLiveListSource{}).State(auth)
-	if requests.Load() != 1 || state.Fetching || state.Failure == nil || state.Failure.Category != provimuxLiveFailureNetwork {
-		t.Fatalf("requests=%d state=%+v failure=%+v", requests.Load(), state, state.Failure)
+	state := (provimuxLiveListSource{}).state(auth)
+	if requests.Load() != 1 || state.fetching || state.failure == nil || state.failure.Category != provimuxLiveFailureNetwork {
+		t.Fatalf("requests=%d state=%+v failure=%+v", requests.Load(), state, state.failure)
 	}
 	if category, _ := provimuxLiveListFailureOf(fmt.Errorf("prepare credentials: %w", errors.New("meta key exchange: HTTP 403"))); category != provimuxLiveFailureCredentials {
 		t.Fatalf("a refused mint stays a credential failure: %s", category)
