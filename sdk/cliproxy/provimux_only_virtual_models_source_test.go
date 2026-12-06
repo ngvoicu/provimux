@@ -111,8 +111,11 @@ var namesRegistryReaders = map[string]string{
 	"sdk/cliproxy/auth/native_tool_search_capability.go nativeToolSearchServingAuths ClientSupportsModel":                                                               "after the door",
 	"sdk/cliproxy/auth/scheduler.go supportedModelSetForAuth GetModelsForClient":                                                                                        "no client name",
 	"sdk/cliproxy/antigravity_models.go filterStaleAntigravityPublishedSnapshots GetModelsForClient":                                                                    "no client name", // 8.1.9: whether a login still has models (garbage collection)
-	"sdk/cliproxy/antigravity_model_probes.go ensureLazyAntigravityCatalog ClientSupportsModel":                                                                         "after the door", // 8.1.12: lazy discovery for a request's model, behind providersForExecution and the conductor's execution
+	"sdk/cliproxy/antigravity_model_probes.go lazyCatalogSatisfyingModel ClientSupportsModel":                                                                           "after the door", // 8.1.17: lazy discovery helper behind providersForExecution and the conductor's execution
+	"sdk/cliproxy/antigravity_model_probes.go lazyCatalogSatisfyingModel GetModelsForClient":                                                                            "after the door", // 8.1.17: checks whether an account has an available model to stop cold-start auto discovery
 	"sdk/cliproxy/auth/conductor_cooldown.go applyAuthRegistryProjections GetModelsAndEpochForClient":                                                                   "no client name", // 8.1.12: an account's own models' cooldown projections
+	"sdk/cliproxy/auth/conductor_refresh.go applyDisabledModelProjections GetModelsAndEpochForClient":                                                                   "no client name", // 8.1.16: an account's own models' projections when disabling a credential
+	"internal/api/handlers/management/model_definitions.go GetStaticModelDefinitions GetModelCandidatesByProvider":                                                      "no client name", // 8.1.16: management model-definitions picker for discovered Antigravity candidates
 	"sdk/cliproxy/provimux_answered_record.go provimuxAnsweredName LookupClientModelRoute":                                                                              "after the door",
 	"sdk/cliproxy/provimux_key_list_status.go keyModelListModels GetModelsForClient":                                                                                    "no client name",
 	"sdk/cliproxy/provimux_model_list_status.go ModelListLogin GetModelsForClient":                                                                                      "no client name",
@@ -122,13 +125,14 @@ var namesRegistryReaders = map[string]string{
 // is classified: a read of names is gated or listed above.
 var namesRegistryMethods = map[string]string{
 	"GetAvailableModels": "read: gated (G1)", "GetAvailableModelInfos": "read: gated (G1)", "GetFirstAvailableModel": "read: of the gated list",
-	"GetAvailableModelsByProvider": "read: not gated, callers above", "GetModelCount": "read: callers above", "GetModelProviders": "read: callers above",
+	"GetAvailableModelsByProvider": "read: not gated, callers above", "GetModelCandidatesByProvider": "read: not gated, callers above",
+	"GetModelCount": "read: callers above", "GetModelProviders": "read: callers above",
 	"GetModelInfo": "read: callers above", "GetModelsAndEpochForClient": "read: callers above", "GetModelsForClient": "read: callers above",
 	"ClientSupportsModel": "read: callers above", "LookupClientModelRoute": "read: callers above",
 	"ClientModelRoute": "read: one account's route metadata, after the door", "GetResponsesWebSearchCapability": "read: a capability",
 	"IsModelQuotaExceededForClient": "read: state", "IsModelSuspendedForClient": "read: state", "GetGeneration": "read: a counter",
 	"RegistrationEpoch": "read: a counter", "ClientRegistrationEpoch": "read: a counter",
-	"RegisterClient": "write", "RegisterClientIfEpochCurrent": "write", "ReplaceClientModels": "write", "UnregisterClient": "write",
+	"RegisterClient": "write", "RegisterClientIfEpochCurrent": "write", "ReplaceClientModels": "write", "ReplaceClientModelsWithCandidates": "write", "UnregisterClient": "write",
 	"UnregisterClientIfEpochCurrent": "write", "ApplyClientModelCapabilities": "write", "ApplyClientModelProjections": "write: state",
 	"SetModelQuotaExceeded": "write: state", "ClearModelQuotaExceeded": "write: state", "SuspendClientModel": "write: state",
 	"ResumeClientModel": "write: state", "CleanupExpiredQuotas": "write: state", "SetHook": "setup",
@@ -138,7 +142,7 @@ var namesRegistryMethods = map[string]string{
 // every exported method of ModelRegistry.
 func TestProvimuxOnlyVirtualModelsRegistryReaders(t *testing.T) {
 	root := namesRepoRoot(t)
-	eleven := map[string]bool{"GetAvailableModels": true, "GetAvailableModelInfos": true, "GetAvailableModelsByProvider": true, "GetModelCount": true,
+	eleven := map[string]bool{"GetAvailableModels": true, "GetAvailableModelInfos": true, "GetAvailableModelsByProvider": true, "GetModelCandidatesByProvider": true, "GetModelCount": true,
 		"GetModelProviders": true, "GetModelInfo": true, "GetFirstAvailableModel": true, "GetModelsAndEpochForClient": true, "GetModelsForClient": true,
 		"ClientSupportsModel": true, "LookupClientModelRoute": true}
 	found := map[string]bool{}
