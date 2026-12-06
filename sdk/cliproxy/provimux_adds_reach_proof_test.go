@@ -275,15 +275,34 @@ func TestProvimuxAddsReachReviewFindings(t *testing.T) {
 			t.Fatalf("the wire carries %q", got)
 		}
 	})
-	t.Run("6 an explicitly listed auto resolving to another upstream", func(t *testing.T) {
+	t.Run("6 an explicitly listed auto resolves to its own upstream from 8.1.17; unlisted auto resolves to the first model", func(t *testing.T) {
 		cfg := strings.Replace(reviewRouter, "alias: review-public", "alias: aaa-review\n        - name: zz-unused\n          alias: auto", 1) + "models:\n  answered-by: true\n"
 		g := newReachHarness(t, cfg)
 		g.rules(reachRule("override", reachModel("lab/native", "openai"), reachRetention24h))
 		if got := g.listed("auto"); got != "null" {
 			t.Fatalf("adds %s", got)
 		}
+		if got := reachRetentionOf(t, g, "/v1/chat/completions", chatBody("auto", false, "")); got != "" {
+			t.Fatalf("explicit auto with rule on lab/native: the wire carries %q", got)
+		}
+		if got := ojson.Get(g.wire[len(g.wire)-1].body, "model").String(); got != "zz-unused" {
+			t.Fatalf("explicit auto sent model %q, want zz-unused", got)
+		}
+		g.rules(reachRule("override", reachModel("zz-unused", "openai"), reachRetention24h))
+		if got := g.listed("auto"); got != "null" {
+			t.Fatalf("adds %s", got)
+		}
 		if got := reachRetentionOf(t, g, "/v1/chat/completions", chatBody("auto", false, "")); got != "24h" {
-			t.Fatalf("the wire carries %q", got)
+			t.Fatalf("explicit auto with rule on zz-unused: the wire carries %q", got)
+		}
+		unlisted := strings.Replace(reviewRouter, "alias: review-public", "alias: aaa-review", 1) + "models:\n  answered-by: true\n"
+		g2 := newReachHarness(t, unlisted)
+		g2.rules(reachRule("override", reachModel("lab/native", "openai"), reachRetention24h))
+		if got := g2.listed("aaa-review"); got != "null" {
+			t.Fatalf("unlisted auto target adds %s", got)
+		}
+		if got := reachRetentionOf(t, g2, "/v1/chat/completions", chatBody("auto", false, "")); got != "24h" {
+			t.Fatalf("unlisted auto: the wire carries %q", got)
 		}
 	})
 }
