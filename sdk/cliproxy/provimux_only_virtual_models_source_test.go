@@ -277,7 +277,14 @@ func TestProvimuxOnlyVirtualModelsWritersDoNotReadTheRule(t *testing.T) {
 		}
 	}
 	// Registration in the registry itself: registerClientLocked and its callers read no rule.
-	for _, name := range []string{"registerClientLocked", "RegisterClient", "RegisterClientIfEpochCurrent", "ReplaceClientModels"} {
+	for _, name := range []string{
+		"registerClientLocked",
+		"RegisterClient",
+		"RegisterClientIfEpochCurrent",
+		"ReplaceClientModels",
+		"ReplaceClientModelsWithCandidates",
+		"setClientModelCandidatesLocked",
+	} {
 		fn := namesFunc(t, root, "internal/registry/model_registry.go", name)
 		for _, word := range []string{"provimuxHeld", "provimuxRule", "provimuxFact"} {
 			if namesCalls(fn, word) {
