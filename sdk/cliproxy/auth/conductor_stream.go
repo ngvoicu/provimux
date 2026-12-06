@@ -1133,6 +1133,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 		}
 		abandonCanceledAttempt := func(res *cliproxyexecutor.StreamResult, err error) {
 			cancelCurrentAttempt()
+			cliproxyexecutor.ProvimuxFinishDispatch(attemptCtx, false)
 			if attemptCleaned {
 				return
 			}
