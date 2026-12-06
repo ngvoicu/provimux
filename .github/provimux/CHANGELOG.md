@@ -5,6 +5,37 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.17-pmx.1 (2026-12-06)
+
+- **Synced onto CLIProxyAPI v8.1.17 (55 upstream commits since v8.1.15, including v8.1.16):** Rebased the
+  Provimux patch stack and branding layer cleanly onto upstream `v8.1.17`.
+- **Antigravity reliability and catalog discovery:** Includes discovered Antigravity models in v8 model
+  definitions, skips warm registry replacement and cold auto discovery in the lazy Antigravity catalog,
+  preserves thinking configuration, thought-signature ownership, and per-ID hierarchy isolation across
+  failovers, refreshes expiring tokens before direct `loadCodeAssist` credits probes, uses status-aware
+  TOS/429 capacity parsing, and hardens structured output, compaction validation, and response normalization.
+- **Auth, cooldowns, and stream lifecycle:** Projects registry states across all cooldown updates, clones
+  model states and quota before reconciliation, preserves credential lockouts, syncs post-refresh stream
+  auth while avoiding `empty_stream` cooldowns on canceled stream bootstraps, records transient refresh
+  failures, and auto-disables Claude credentials on `account_on_hold` OAuth refresh errors.
+- **Copilot and Codex updates:** Persists Copilot Fusion continuations to Home KV, holds response terminals
+  until bindings are published, preserves numeric tool schemas on OpenAI Responses models, filters
+  `codex_app` `automation_update` on the Grok Responses route, and completes Codex request header
+  passthrough for HTTP and WebSocket connections.
+- **Routing, registry, Claude, and plugin capabilities:** Prefers explicitly registered `auto` model aliases,
+  deduplicates per-client `ModelRegistry` registrations, aligns Claude `x-claude-code` header casing/order
+  and passthrough `User-Agent` fallback, exposes terminal WebSocket Antigravity 403 frames and nested
+  `retry-after` reconciliation, adds configurable KV store sync mode and TTL refresh threshold, allows
+  plugin-managed compaction summaries and upstream-metered usage, and tightens Gemini/Interactions schema
+  and multimodal function-response handling.
+- **Provimux Savings parity and invariant guards:** Restores single failed Savings v2 receipt settlement
+  when a client cancels a stream before handoff after an executor already published a failure record,
+  extends the `only-virtual-models` K5 registry writer check to cover `ReplaceClientModelsWithCandidates`
+  and `setClientModelCandidatesLocked`, and aligns registry/session source inventories and `auto` reach
+  proofs with `v8.1.17`.
+
+[CLIProxyAPI changes from v8.1.15 through v8.1.17](https://github.com/router-for-me/CLIProxyAPI/compare/v8.1.15...v8.1.17)
+
 ## v8.1.15-pmx.2 (2026-12-05)
 
 - **Single `providers.dev` `/api/v2/readings/{provider}` catalog reader:** Provimux fetches `/api/v2/meta`
