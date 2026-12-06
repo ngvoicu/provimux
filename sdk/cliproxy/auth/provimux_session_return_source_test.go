@@ -47,8 +47,8 @@ var provimuxCacheReads = map[string][]string{
 // provimuxCacheWrites are the session cache's methods that read no binding for a selection: they write, refresh,
 // remove or count. Every other method called on the cache is a read and must be in provimuxCacheReads.
 var provimuxCacheWrites = map[string]bool{
-	"CompareAndDelete": true, "InvalidateAuthCount": true, "InvalidateSessions": true, "InvalidationEpoch": true,
-	"MarkCrossAccount": true, "MarkSessionCrossAccountForAuth": true, "Stop": true, "Touch": true,
+	"CompareAndDelete": true, "InvalidateAuthCount": true, "InvalidateAuthUnprotectedCount": true, "InvalidateSessions": true, "InvalidationEpoch": true,
+	"MarkCrossAccount": true, "MarkSessionCrossAccountForAuth": true, "MarkSessionCrossAccountForScopeAndAuth": true, "Stop": true, "Touch": true,
 	"setAliasesWithCrossAccountPreserveForeignOwnersIfEpoch": true, "setSessionAliasesPreserveForeignOwnersIfEpoch": true,
 }
 
