@@ -52,18 +52,19 @@ from source: [Install](#install).
 
 **What you get with your API keys.**
 
-1. **One address for every tool.** Anthropic, OpenAI, Gemini, Vertex, xAI and Meta keys, OpenRouter and any
-   OpenAI-compatible service behind one endpoint that speaks the OpenAI, Claude and Gemini formats. Give a model a
-   name of your own (`opus`) and change what is behind it without touching your tools.
-2. **No stalled work when a provider has a bad minute.** Put several keys under one name (`opus`: your Anthropic key
-   first, then OpenRouter). A key that is rate-limited or cooling down hands the request to the next; an overloaded
-   Anthropic or OpenAI key [gets one quick second try first](#an-overloaded-provider-does-not-cost-you-your-first-account);
-   and once the first key is free, a conversation can
-   [go back to it by itself](#a-conversation-that-fell-back-goes-back-by-itself), after a time you set.
-3. **Reuse a cached prompt while the provider keeps it.** [Cache markers and a stable session on OpenRouter](#openrouter-built-in), the
+1. **One address for every tool.** Put Anthropic, OpenAI, Gemini, Vertex, xAI, Meta, OpenRouter and any
+   OpenAI-compatible key behind one endpoint speaking OpenAI, Claude and Gemini formats. Set a virtual model (`opus`)
+   and change what is behind it without touching your tools.
+2. **No stalled work when a provider has a bad minute.** Put several keys behind one virtual model (`opus`: your
+   Anthropic key first, then OpenRouter). A rate-limited or cooling-down key hands the request to the next; an
+   overloaded Anthropic or OpenAI key [gets one quick second try first](#an-overloaded-provider-does-not-cost-you-your-first-account);
+   once the first key is free, a conversation can
+   [go back to it by itself](#a-conversation-that-fell-back-goes-back-by-itself) after a wait you set.
+3. **Reuse a cached prompt while the provider keeps it.** Keep each conversation on the same key,
+   [even across a restart or upgrade](#conversations-keep-their-account-across-a-restart) (when session affinity is
+   on). Also includes [cache markers and a stable session on OpenRouter](#openrouter-built-in) and passing through the
    [longer cache lifetime your client asks of OpenAI](#the-longer-prompt-cache-on-openai-api-keys) (for example 12
-   hours) passed through, and, with session affinity on, each conversation kept on the same key,
-   [also across a restart or an upgrade](#conversations-keep-their-account-across-a-restart).
+   hours).
 4. **Know what answered, with cost estimates by model and client key.** Provimux identifies
    [the answering account](#which-account-answered) and, when it can map the upstream request,
    [the model it sent](#which-model-entry-answered); your tools can then get
@@ -86,18 +87,18 @@ from source: [Install](#install).
   each model's real limits and reasoning levels for an OpenRouter key.
 - **[The longer prompt cache on OpenAI API keys](#the-longer-prompt-cache-on-openai-api-keys)**: a client's
   `prompt_cache_options.ttl` (for example `"12h"`) is forwarded instead of removed.
-- **[Conversations keep their account across a restart](#conversations-keep-their-account-across-a-restart)**: with
-  session affinity on, a conversation that sends its session id goes back to the key whose cache holds it after an
-  upgrade or a restart.
+- **[Conversations keep their account across a restart](#conversations-keep-their-account-across-a-restart).** After
+  an upgrade or restart, a conversation goes back to the key whose cache holds it — when session affinity is on and the
+  client sends a session id.
 - **[An overloaded provider does not cost you your first account](#an-overloaded-provider-does-not-cost-you-your-first-account).**
-  When Anthropic's or OpenAI's own API refuses a request because it is overloaded, Provimux sends it once more to the
-  same key before it moves on down your list.
-- **[Send a conversation back to your first account](#send-a-conversation-back-to-your-first-account).** With session
-  affinity on, a client sees which key its conversation is bound to and whether a higher-priority one is free
-  again, and releases it so that its next message goes to the first free key.
-- **[A conversation that fell back goes back by itself](#a-conversation-that-fell-back-goes-back-by-itself).** Set
-  `routing.session-affinity-return.cold-after`, and a conversation that fell back to a lower-priority key goes
-  back at its next message once none of its messages has been routed to an account for that long. Off unless set.
+  Provimux tries the same key once more before moving down your list when Anthropic's or OpenAI's own API refuses a
+  request as overloaded.
+- **[Send a conversation back to your first account](#send-a-conversation-back-to-your-first-account).** A client can
+  check which key its conversation is bound to, see whether a higher-priority key is free again, and release it so the
+  next message uses the first free key (requires session affinity on).
+- **[A conversation that fell back goes back by itself](#a-conversation-that-fell-back-goes-back-by-itself).** A
+  conversation that fell back to a lower-priority key returns on its next message after a quiet period with no message
+  routed to an account. Off by default; enable with `routing.session-affinity-return.cold-after`.
 - **[A Codex WebSocket replay that stays a replay](#codex-websocket-a-full-replay-stays-a-replay)**: a re-sent
   conversation is no longer merged into a double transcript billed at about twice the input.
 
@@ -110,9 +111,9 @@ from source: [Install](#install).
   model the key received when Provimux can map the request it sent, so a tool can know the price and the cache
   lifetime of what really answered.
 - **[Prices and cache lifetimes for your tools](#prices-and-cache-lifetimes-for-your-tools).**
-  `GET /v1/models?include=entries` names, per model and account, the providers.dev entries your answers were and the
-  one Provimux expects, so a tool reads prices and cache lifetimes from providers.dev itself; a client that does not
-  ask gets the list as before.
+  `GET /v1/models` with header `X-Provimux-Protocol: 3` returns `gateway_protocol: 3` and, per model and account under
+  `accounts[].forecast`, the providers.dev entries your answers were and the one Provimux expects, so a tool reads
+  prices and cache lifetimes from providers.dev itself; a client that does not send the header gets the list as before.
 - **[Savings](#savings-cost-estimates-by-model-and-client-key-and-what-prompt-caching-was-worth)**: daily usage totals kept across
   restarts, valued at the list price providers.dev publishes for the entry each answer named: cost estimates by provider, host, model and client key (and the cost
   OpenRouter reported), and what prompt caching was worth.
@@ -125,8 +126,9 @@ from source: [Install](#install).
 - **[The right context and output limits](#the-right-context-and-output-limits-for-configured-models)** for the
   models you declare under an API key.
 - **[Its own console pages](#the-console-provimux-ui)** in provimux-ui: **Accounts**, **Models** (every name you can
-  send and the keys behind it, by priority, with the cooldown recorded and its reason) and **Savings**, read from
-  [Provimux's own endpoints](#model-routes-and-live-list-status-for-the-console).
+  send and the keys behind it, by priority, with the cooldown recorded and its reason), **Savings**, and **Restarts**
+  (what a stop or an upgrade does to answers in flight and conversations under way, and the two settings for it), read
+  from [Provimux's own endpoints](#model-routes-and-live-list-status-for-the-console).
 - **[Works with Pi](#works-with-pi)**, through two extensions that show which key answered.
 
 
@@ -315,7 +317,7 @@ repository includes the Provimux options.
 
 ### Restarts and upgrades
 
-To upgrade a Homebrew install, then check that the service answers:
+To upgrade a Homebrew install and verify the service answers:
 
 ```bash
 brew update
@@ -324,34 +326,43 @@ brew services restart provimux
 curl -fsS http://127.0.0.1:8317/v1/models -H "Authorization: Bearer <your client key>"
 ```
 
-The last command prints the model list (JSON) only when the new process is up and accepts your key; an error means
-it is not (the service log, `$(brew --prefix)/var/log/provimux.log`, says why). `brew upgrade` installs the new
-version and leaves the running service on the old one; `brew services restart` switches. That restart drains: the old process takes no new connections, lets the answers in flight finish (up to 25
-seconds, below), then exits, and the new version starts; a client that retries reaches it. Your config, logins and
-history stay as they are.
+Your config, logins and history stay as they are. The `curl` command prints your JSON model list only when the new
+process is up and accepts your key.
 
-A restart no longer cuts the answers being written. On a stop or restart (`brew services restart provimux`,
-`docker stop`, a systemd stop, Ctrl+C), Provimux lets the HTTP answers in flight finish for up to 25 seconds and
-then exits; with nothing in flight it exits at once. This holds for existing installs too, with nothing to edit:
-a `shutdown-timeout` of 0 no longer means no wait, and one set above 25 still gives its longer wait.
+- `brew upgrade` installs the new version while the old service keeps running; `brew services restart` switches over.
+- On error, check the service log at `$(brew --prefix)/var/log/provimux.log`.
+- The restart drains automatically: the old process takes no new connections, lets answers in flight finish (up to 25
+  seconds, below), and exits so the new version can start. A client that retries reaches the new process.
 
-- New connections are refused during the wait; a client that retries reaches the new process.
-- Not waited for: a Responses WebSocket turn (Pi and the Codex CLI use these on some routes) and an answer
-  through the AI Studio relay.
-- What is still running when the wait ends is cut. A second Ctrl+C does not shorten the wait.
+**A restart lets answers in flight finish.** On any stop or restart, Provimux waits up to 25 seconds for active HTTP
+answers to finish, or exits right away if none are running. Existing installs get this automatically with no config
+change.
 
-`server.restart-drain-seconds`, a whole number from 0 to 30, sets the wait, and 0 turns it off. A number above 30
-is taken as 30 and one below 0 as 0, with a warning in the log.
+To change the wait, set `server.restart-drain-seconds` to a whole number from 0 to 30 (`0` turns waiting off):
 
 ```yaml
 server:
   restart-drain-seconds: 0
 ```
 
-The service manager has to allow the wait. The Homebrew service allows 40 seconds from Homebrew 6.0.13; an older
-Homebrew leaves launchd's own limit, about 5 seconds on macOS 27. `docker stop` kills a container after 10
-seconds: give it more with `docker stop -t 40`, `docker run --stop-timeout 40`, or `stop_grace_period: 40s` in
-Compose.
+<details><summary>Details: stop behaviour, exclusions, and clamping</summary>
+
+- Applies on `brew services restart provimux`, `docker stop`, a systemd stop, and Ctrl+C.
+- A `shutdown-timeout` of 0 no longer means no wait; one set above 25 still gives its longer wait.
+- New connections are refused during the wait; a client that retries reaches the new process.
+- Not waited for: Responses WebSocket turns (used by Pi and the Codex CLI on some routes) and answers through the AI
+  Studio relay.
+- Anything still running when the wait ends is cut. A second Ctrl+C does not shorten the wait.
+- Values above 30 are clamped to 30 and values below 0 to 0, with a warning in the log.
+
+</details>
+
+**Your service manager must allow at least that long.**
+
+- **Homebrew:** allows 40 seconds from Homebrew 6.0.13 (older versions fall back to launchd's own limit, about 5
+  seconds on macOS 27).
+- **Docker:** kills a container after 10 seconds by default. Increase it with `docker stop -t 40`,
+  `docker run --stop-timeout 40`, or `stop_grace_period: 40s` in Compose.
 
 ### Uninstall
 
@@ -475,8 +486,10 @@ in the providers.dev look, with Provimux's own pages: **Accounts**, every API ke
 its state and its priority (Working means the key is on and Provimux has recorded no cooldown or refusal for it,
 not that a call to it succeeded: a key nobody has used yet shows Working); **Models**, every model name you can send, with the keys that serve it in the
 order Provimux tries them, the cooldowns it recorded and where each list comes from, your virtual models, and the switch
-[Serve only virtual models](#serve-only-virtual-models); and **Savings**, cost estimates by provider, model and client key, and
-what prompt caching was worth. The original's pages stay one click away, under Advanced settings.
+[Serve only virtual models](#serve-only-virtual-models); **Savings**, cost estimates by provider, model and client key, and
+what prompt caching was worth; and **Restarts**, what a stop, a restart or an upgrade does to answers in flight and
+conversations under way, with live controls for `server.restart-drain-seconds` and
+`routing.session-affinity-persist`. The original's pages stay one click away, under Advanced settings.
 [Its README](https://github.com/ngvoicu/provimux-ui/blob/main/.github/README.md#provimuxs-own-pages) describes each
 page.
 
@@ -583,17 +596,20 @@ one it is using.
 
 **How to use it.** Nothing to turn on.
 
-- `GET /v1/models?include=accounts` adds an `accounts` array to every model, highest priority first, so the first
-  entries are the ones Provimux tries first. Without the parameter the list is unchanged. Only this plain
-  OpenAI-format list has it: the Codex-format list (`/v1/models?client_version=…`) and the Claude-format list carry no
-  `accounts`. It is a plain list of the accounts, not a source of values: it carries no marker, no record of answers
-  and no price or limit. A tool reads the entries an account names with `include=entries`
-  ([Prices and cache lifetimes for your tools](#prices-and-cache-lifetimes-for-your-tools)).
-- Each account has `provider`, `kind` (`oauth` or `apikey`) and `priority`. An API key with a base URL also has
-  `host`, which names the service even when you gave the entry another name (`openrouter.ai` for an entry called
-  `openrouter`, `my-router` or anything else). A credential's own email, file and key fields are left out. The name
-  you chose for an OpenAI-compatible entry is shown: its `provider` is `openai-compatible-<name>`, so clients that can
-  read the model list see that name, including an email if you named the entry with one.
+- `GET /v1/models` with header `X-Provimux-Protocol: 3` returns `gateway_protocol: 3` and adds an `accounts` array to
+  every model, highest priority first, so the first entries are the ones Provimux tries first (with response header
+  `Cache-Control: private, no-store`). Without `X-Provimux-Protocol`, native model lists are unchanged: stock OpenAI,
+  Codex (`/v1/models?client_version=…`) and Claude-format lists carry no `accounts`, and legacy `?include=` query
+  parameters are ignored. Any other `X-Provimux-Protocol` value, or negotiated `GET /v1/models` in Home mode (or on a
+  `/v1/models/<id>` detail route), returns HTTP `406`. Each row's `forecast` object holds the account marker and entry
+  forecast fields (or `null` when marker disclosure is off, e.g. `models.answered-by: false`); no price, lifetime or
+  limit is passed there ([Prices and cache lifetimes for your tools](#prices-and-cache-lifetimes-for-your-tools)).
+- Each account has `provider`, `kind` (`oauth`, `apikey`, or `unknown`), `priority`, `host`, and `forecast`. For an API
+  key with a configured base URL, `host` is its lower-case hostname even when you gave the entry another name
+  (`openrouter.ai` for an entry called `openrouter`, `my-router` or anything else); otherwise `host` is `null`. A
+  credential's own email, file and key fields are left out. The name you chose for an OpenAI-compatible entry is shown:
+  its `provider` is `openai-compatible-<name>`, so clients that can read the model list see that name, including an
+  email if you named the entry with one.
 - A response served by an account (a completion, for example) carries an `X-CPA-AUTH-KIND` header (`oauth` or
   `apikey`), an `X-CPA-AUTH-PROVIDER` header (its `provider`, as in the model list) and, for an API key with a base
   URL, an `X-CPA-AUTH-HOST` header, for the account that answered, next to CLIProxyAPI's `X-CPA-TRACE-ID`. The model
@@ -605,7 +621,7 @@ one it is using.
 
 ```bash
 PROVIMUX=http://127.0.0.1:8317   # on the same machine; from another machine, use the server's address
-curl -s "$PROVIMUX/v1/models?include=accounts" -H "Authorization: Bearer $KEY"
+curl -s "$PROVIMUX/v1/models" -H "Authorization: Bearer $KEY" -H "X-Provimux-Protocol: 3"
 ```
 
 Priorities are CLIProxyAPI's: set `priority` on an API-key entry, or in a login's file, and the higher value is tried
@@ -629,8 +645,8 @@ models:
 - A response served by an account carries an `X-Provimux-Account` header, next to `X-CPA-AUTH-KIND`. On the Codex
   WebSocket, each turn's `response.created` event carries `provimux_account` beside `cpa_auth_kind`. An answer that
   names no account, an error for example, carries neither.
-- `GET /v1/models?include=entries` gives each account its marker as `account`, so you can find the row that
-  answered.
+- `GET /v1/models` with header `X-Provimux-Protocol: 3` gives each account its marker at `accounts[].forecast.account`
+  (when `models.answered-by` is on; when off, `forecast` is `null`), so you can find the row that answered.
 - A marker is `a.` or `s.` followed by 20 lower-case letters and digits, for example `a.k3v7qz2m5xw4hn6tb2rc`.
 - `a.` means the marker is made from the account as its provider names it: two equal `a.` markers are one account.
 - `s.` means Provimux does not hold the provider's own name for the account (a Kimi login, an AI Studio connection,
@@ -640,7 +656,8 @@ models:
 - Markers stay the same across restarts and upgrades: the key they are made with is kept in the gateway's store
   file (`server.kv-store`, on by default). If that file is lost or deleted, every account gets a new marker. With
   the store turned off, the markers change at every restart.
-- In Home mode nothing is sent: no header, no WebSocket field and no `account` in the list, whatever the switch.
+- In Home mode nothing is sent: no header and no WebSocket field, whatever the switch, and negotiated
+  `GET /v1/models` (`X-Provimux-Protocol: 3`) returns HTTP `406`.
 
 ### Which model entry answered
 
@@ -660,12 +677,13 @@ So Provimux reads the entry from the request it sent; it never predicts it.
   of each turn's `response.created` (`provimux_entry`, `provimux_model_sent`, `provimux_model`,
   `provimux_model_basis`). A turn the gateway itself sends upstream over a WebSocket (a Codex login with
   `websockets: true`) names the account and no entry.
-- **Before an answer**, `GET /v1/models?include=entries` gives each account row `answered`: the entries that
-  account's answers for that model to your key named, newest first, each with the day of the last one, at most
-  four. `"entry": null` means those answers named no entry; `[]` means none is recorded yet. Another key's answers
-  are not on your rows. It is a record, not a promise: take the answer's own `X-Provimux-Entry` as soon as there is
-  one. Provimux keeps it in `provimux-answered.v1` in the auth folder, so it survives a restart, and drops an item
-  after 90 days.
+- **Before an answer**, `GET /v1/models` with header `X-Provimux-Protocol: 3` gives each account row
+  `forecast.answered`: up to four deduplicated `<provider>/<model>` entry refs that account's answers for that model to
+  your key named, newest first (`[]` when none is recorded yet; answers without an entry are omitted from
+  `forecast.answered`). Another key's answers are not on your rows. It is a record, not a promise: take the answer's
+  own `X-Provimux-Entry` (or, on a negotiated `X-Provimux-Protocol: 3` inference request, its
+  `provimux.answered_attempt` receipt's `entry`) as soon as there is one. Provimux keeps the underlying record in
+  `provimux-answered.v1` in the auth folder, so it survives a restart, and drops an item after 90 days.
 - **No entry** is a normal answer: Provimux's own map has no row for where the request went, or Provimux could not
   be certain which request answered. The account is still named. Show no price rather than a guess. A named entry
   says where the model would be on providers.dev, not that providers.dev lists it.
@@ -680,8 +698,8 @@ So Provimux reads the entry from the request it sent; it never predicts it.
 - A record file Provimux cannot read is replaced at the next answer; what it held is lost.
 - Two Provimux on one auth folder share that file: after a restart, each reads the one written last.
 
-**How to turn it off.** `models.answered-by: false` turns the entry and `answered` off with the account marker. In
-Home mode nothing is sent.
+**How to turn it off.** `models.answered-by: false` turns the entry and `answered` off with the account marker
+(`forecast` becomes `null` on `GET /v1/models` with `X-Provimux-Protocol: 3`). In Home mode nothing is sent.
 
 ### Prices and cache lifetimes for your tools
 
@@ -691,13 +709,18 @@ entry's price, cache lifetimes and limits from [providers.dev](https://providers
 published:
 
 ```bash
-curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
+curl -s "$PROVIMUX/v1/models" -H "Authorization: Bearer $KEY" -H "X-Provimux-Protocol: 3"
 ```
 
-- **What comes back (contract 2).** The list as `include=accounts` gives it, plus `"contract": 2`, and on each row
-  that carries an account: `answered` (the entries your own key's answers from it named, newest first), `expected`
-  (the entry Provimux expects for that model on that account where nothing between the route and the wire can change
-  it, else `null`), and `adds` (the cache default Provimux applies to an ordinary conversation turn).
+- **What comes back (gateway protocol 3).** Responds with `Cache-Control: private, no-store`, `"object": "list"`,
+  `"gateway_protocol": 3`, and per-model `accounts[]` in priority order. Each account row carries `provider`, `kind`,
+  `priority`, `host` (string or `null`), and `forecast` (`null` when marker disclosure is off, e.g.
+  `models.answered-by: false`). When present, `forecast` carries `gateway_protocol` (`3`), `account` (the account
+  marker), `model` (the requested model id), `answered` (up to four deduplicated `<provider>/<model>` entry refs your
+  own key's answers from it named, newest first), `expected` (the entry Provimux expects for that model on that account
+  where nothing between the route and the wire can change it, else `null`), `adds` (the cache default Provimux applies
+  to an ordinary conversation turn), and `billing_mode` (`"included"`, `"usage_credits"`, or `null` — the latest
+  affirmative billing mode observed for that credential generation and model).
   When cloaking is on, the Claude executor lists `{"cache.retention": "1h"}` for an explicit `cloak.cache-ttl: 1h`,
   including on usage credits. With the setting unset, a Claude Code fingerprint gets the same default until
   Anthropic reports that the account is drawing on usage credits. The listing shows `{}` once credits are confirmed
@@ -715,8 +738,9 @@ curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
 - **The hour `adds` states is what Provimux adds to the cache breakpoints that carry no ttl.** A ttl the client wrote
   itself is not always sent as written: with the default cloaking, a client's own `5m` on its first tool left both
   lists saying `1h` and the request with no hour at all (design 5.2, known limitation).
-- **From an answer to its entry.** Each answer's `X-Provimux-Entry` names it. Before any answer, take the first
-  account's `answered`, else its `expected`.
+- **From an answer to its entry.** Each answer's `X-Provimux-Entry` (or, on a negotiated `X-Provimux-Protocol: 3`
+  inference request, the terminal `provimux.answered_attempt` receipt's `entry`) names it. Before any answer, take the
+  first account's `forecast.answered`, else its `forecast.expected`.
 - **`expected` is never a guess.** It is `null` wherever the executor still decides the host or the model (Antigravity,
   Devin, Vertex, Copilot, Meta, Kimi), where a payload rule can reach the model, where the account sets its own `Host`
   or credential header, over an upstream WebSocket, for a virtual model with several provider models on one account, for
@@ -726,11 +750,14 @@ curl -s "$PROVIMUX/v1/models?include=entries" -H "Authorization: Bearer $KEY"
   providers.dev's rules; where none is named, or one account serving the name names none, they say nothing (`null`,
   no level, or left out): no more 200,000 and 64,000 by default, and no value from the bundled catalog, a vendor's
   list or Home. What is sent upstream is unchanged.
-- **Nothing changes for a client that does not ask.** Without `include` the OpenAI-format list is byte for byte what
-  it was.
-- **Contract 2 is the only one.** Provimux's own figures (contract 1: `include=figures` and
-  `GET /v8/management/provimux/figures`) are gone; `include=figures` is ignored like any unknown value. pi-provimux and
-  pi-cache-keeper read contract 2 only.
+- **Nothing changes for a client that does not ask.** Without `X-Provimux-Protocol`, native model lists are unchanged;
+  the header is consumed at ingress and never forwarded upstream.
+- **Protocol 3 is the only one.** Legacy `?include=` query parameters, `"contract": 2`, and contract 1
+  (`GET /v8/management/provimux/figures`) are gone; any `?include=` query value on `/v1/models` is ignored like any
+  unknown parameter. An unsupported `X-Provimux-Protocol` value (anything other than a single `"3"`), or negotiated
+  `GET /v1/models` in Home mode, returns HTTP `406`. Negotiated inference requests (`X-Provimux-Protocol: 3`) also
+  replace `X-Provimux-*` credential headers with `X-Provimux-Request-Id` and a terminal `provimux.answered_attempt`
+  receipt. `pi-provimux` and `pi-cache-keeper` use protocol 3.
 - **The contract** is [`openapi.yaml`](provimux/design/prices-and-cache/openapi.yaml), with example answers beside it.
 
 **How to turn it off.** `models.published-lists: false` keeps Provimux from contacting providers.dev at all: no
@@ -1024,107 +1051,142 @@ api-keys:
 
 ### Conversations keep their account across a restart
 
-**What you get.** With session affinity on, a conversation that sends its own session id (Pi, Claude Code, the Codex
-CLI, any client that sends a session header or a prompt cache key) goes back after a restart (an upgrade, `brew services
-restart`) to the account it was on, so the provider reads its prompt cache instead of writing it again on another
-account. CLIProxyAPI keeps session affinity's bindings in memory only: without this, a restart sends about half the
-conversations behind a name with two accounts to the other account, whose cache is cold.
+**What you get.** After a restart or upgrade, conversations go back to the account they were on so the provider can
+reuse their prompt cache instead of rebuilding it on another account.
 
-**It is on whenever session affinity is on.** With `routing.session-affinity: true` there is nothing to set. The
-restart that installs this version keeps nothing yet, because the version before it wrote no file: the two files below
-appear at its first stop or within 5 minutes, and from then on a restart keeps conversations. It does not apply in
-Home mode or with `server.kv-store.disabled: true`. Whenever it does not apply, for any reason, nothing is written and
-Provimux's own files from an earlier run are removed (unless another running Provimux uses the same store). `GET
-/v8/management/provimux/session-affinity-persist` says whether it is in effect and, if not, why.
+Applies when session affinity is on and the client sends its own session id (Pi, Claude Code, the Codex CLI, or any
+client sending a session header or prompt cache key). CLIProxyAPI stores bindings in memory only; without this, a
+restart (such as `brew services restart`) sends roughly half of conversations behind a model name with two accounts to
+the other account, where the cache is cold.
 
-**How to turn it off.** Set it to `false` in the configuration, or in the console
-(`/v8/management/config/routing/session-affinity-persist`). Provimux then removes its own files and writes none.
+**On automatically with session affinity.** If `routing.session-affinity: true`, nothing else needs to be set. Check
+live status and any block reason with `GET /v8/management/provimux/session-affinity-persist`.
+
+- **First upgrade:** the restart that installs this version restores nothing yet (the prior version wrote no file).
+  Snapshot files appear within 5 minutes or at the first stop; restarts after that keep conversations.
+- **When it does not apply:** Home mode or `server.kv-store.disabled: true`. Whenever it does not apply for any reason,
+  Provimux writes nothing and removes its own earlier files (unless another running Provimux shares the same store).
+
+**How to turn it off.** Set `routing.session-affinity-persist: false` in your configuration, in the console
+(**Restarts** page), or via `/v8/management/config/routing/session-affinity-persist`. Provimux writes no snapshot and
+removes its own earlier files.
 
 ```yaml
 routing:
   session-affinity-persist: false
 ```
 
-**What is written, and where.** When Provimux is told to stop, and every 5 minutes while it runs, two files beside the
-KV store: `kv.db.affinity` and `kv.db.affinity-key` (for a store at another path, that path followed by `.affinity`
-and `.affinity-key`). Nothing is read or written while a request is routed.
+**What is written, and where.** Provimux writes an encrypted snapshot beside the KV store every 5 minutes and on stop:
+`kv.db.affinity` (encrypted data) and `kv.db.affinity-key` (encryption key). Nothing is read or written during request
+routing.
 
-- The first file is encrypted with the key in the second: a copy of it alone tells nothing. On macOS and Linux,
-  Provimux creates the key readable by its owner only and checks its owner and mode each time it uses it; it does not
-  inspect access control lists or the permissions of the directory, which already holds the login files under the same
-  protection.
-- With both files, one can read the session ids clients sent (an e-mail address a client sends as its session id
-  included), the provider and model names, for a conversation without an id the hash CLIProxyAPI derived from its
-  opening, the times, Provimux's own fixed sample requests (see the limits), and for each account a keyed hash of its
-  vendor identity. No client key, login file name, login e-mail address or conversation content is in them.
-- Provimux replaces or removes a file at those two names only when it authenticates with that key. Anything else
-  there, a damaged file of Provimux's included, is left as it is, nothing is restored or written, and the state says
-  so: a damaged snapshot must be removed by hand. A file Provimux had written in full but not yet put in place when
-  its process ended is removed at the next start, unless another running Provimux uses the same store; one cut off
-  midway stays, and can be removed by hand.
+<details><summary>Details: file paths, encryption, contents, and damaged files</summary>
 
-**What comes back.** At the next start, before anything is served, each binding with lifetime left goes back to the
-same account, with the lifetime it had, never longer than its last use plus the `session-affinity-ttl` configured now.
-From there on CLIProxyAPI's own rules apply, as if there had been no restart. The file stays until the next write
-replaces it, so after a crash routing returns to the last file written. That file is normally at most 5 minutes old;
-it is older after a write that failed, after a second crash before any write, or after a run of a version without this
-feature; a binding never comes back past its own lifetime.
+- **Custom store path:** uses `<store-path>.affinity` and `<store-path>.affinity-key`.
+- **Encryption & permissions:** `kv.db.affinity` is encrypted with `kv.db.affinity-key`; the snapshot alone reveals
+  nothing. On macOS and Linux, the key file is created readable by its owner only, and Provimux checks its owner and
+  mode on every use. It does not inspect ACLs or the directory's permissions (that directory already holds login files
+  under the same protection).
+- **What is inside (readable with both files):** session ids clients sent (including an e-mail address if a client
+  sends one as its session id), provider and model names, the hash CLIProxyAPI derived from the opening of a
+  conversation without an id, timestamps, Provimux's own fixed sample requests (see upgrade compatibility below), a
+  keyed token of each client key's caller scope, and a keyed hash of each account's vendor identity.
+- **What is not inside:** no client key (or unsalted caller-scope hash), login file name, login e-mail address, or
+  conversation content.
+- **File safety & damaged files:** Provimux replaces or removes a file at those two names only when it authenticates
+  with that key. Anything else there (including a damaged Provimux file) is left untouched, nothing is restored or
+  written, and the state endpoint reports it; remove a damaged snapshot by hand. A file written in full but not yet
+  moved into place when the process exited is removed at the next start (unless another running Provimux shares the
+  same store); a file cut off midway stays and can be removed by hand.
 
-**Which accounts come back.** A conversation comes back only to an account Provimux can name the way its provider
-names it: an account whose marker in `GET /v1/models?include=entries` begins with `a.` (see
-[Which account answered](#which-account-answered); with `models.answered-by: false` the list shows no marker, and the
-rule is the same). That is every API key, and the logins that hold their provider's own id for the account: Claude
-(an organisation id and an account id), Codex (a workspace and a user), Copilot, Devin, xAI, a Vertex service account,
-Meta and Antigravity. An account whose marker begins with `s.` starts afresh after a restart: a Kimi login, an AI
-Studio connection, a login or key a plugin made, a Claude login without an organisation id or whose profile Anthropic
-refused, and any login that lacks the ids its provider's rule reads (more in the
-[logins reference](https://github.com/ngvoicu/provimux/blob/main/.github/provimux/logins.md#conversations-kept-across-a-restart)).
-The state counts the bindings left out for want of an identity (`left_out_no_account_identity`). Two
-credentials Provimux takes for the same account (the same base URL and key under two entries, one Vertex service
-account used for two projects, one Antigravity account with two projects) both start afresh after a restart.
+</details>
+
+**What comes back.** On start, before serving requests, every unexpired binding returns to its previous account with
+its remaining lifetime. From there, CLIProxyAPI's normal rules apply as if there had been no restart.
+
+- **TTL cap:** a restored binding never lives longer than its last use plus the currently configured
+  `session-affinity-ttl`, and never past its own lifetime.
+- **After a crash:** the file stays until replaced by the next write, so routing returns to the last snapshot saved.
+  That snapshot is normally at most 5 minutes old (older after a failed write, a second crash before a write, or
+  running a version without this feature).
+
+**Which accounts come back.** Every API key comes back, along with logins that carry a stable provider account id
+(Claude, Codex, Copilot, Devin, xAI, Vertex service accounts, Meta, and Antigravity). Other accounts start afresh after
+a restart.
+
+<details><summary>Details: account markers (a. vs s.), exact id rules, and duplicates</summary>
+
+- **Recognised accounts (`a.` marker):** Provimux must be able to name the account the way its provider does — an
+  account whose `accounts[].forecast.account` marker in `GET /v1/models` with header `X-Provimux-Protocol: 3` begins
+  with `a.` (see [Which account answered](#which-account-answered); with `models.answered-by: false`, `forecast` is
+  `null` so no marker is shown, and the same rule applies). For logins this requires the provider's own id: Claude (an
+  organisation id and an account id), Codex (a workspace and a user), Copilot, Devin, xAI, Vertex service account, Meta,
+  and Antigravity.
+- **Accounts that start afresh (`s.` marker):** Kimi logins, AI Studio connections, logins or keys created by a plugin,
+  Claude logins without an organisation id or whose profile Anthropic refused, and any login missing the ids its
+  provider's rule reads (see the
+  [logins reference](https://github.com/ngvoicu/provimux/blob/main/.github/provimux/logins.md#conversations-kept-across-a-restart)).
+- **Status count:** bindings skipped for lack of an identity are reported in `left_out_no_account_identity`.
+- **Duplicate credentials:** two credentials that resolve to the same account (same base URL and key under two entries,
+  one Vertex service account across two projects, or one Antigravity account across two projects) both start afresh
+  after a restart.
+
+</details>
 
 **What does not come back.**
 
-- A conversation without an id on a gateway with client keys (`access.api-keys`): CLIProxyAPI matches it by its turns,
-  and that matcher is not kept, so it is bound afresh, as a new one is. Without client keys, such a conversation is
-  named by a hash of its opening, and it comes back.
-- A conversation whose account was not the same vendor account at every check (every 5 seconds) from its last use to
-  the write: a login file replaced by another account's, or unreadable, while Provimux runs has all its bindings left
-  out for the rest of the run, and one replaced while Provimux was stopped gets nothing.
-- Which accounts were cooling down after a 429 (unless `routing.cooldown.save-cooldown-status: true`), the weighted
-  strategy's credits and the round-robin position. Devin's per-session request counter starts again at 0, as it does
-  when Devin's own client restarts.
+- **Conversations without a session id (when client keys are enabled):** with `access.api-keys` set, CLIProxyAPI
+  matches by turns and that matcher is not saved, so these conversations bind afresh. Without client keys, they are
+  keyed by a hash of their opening and do come back.
+- **Accounts whose identity changed or became unreadable:** bindings require the same vendor account on every 5-second
+  check from last use to write. If a login file is replaced by another account's or becomes unreadable while running,
+  all its bindings are left out for the rest of the run; a file replaced while stopped restores nothing.
+- **Ephemeral routing state:** 429 cooldowns (unless `routing.cooldown.save-cooldown-status: true`), weighted-strategy
+  credits, and round-robin position. Devin's per-session request counter resets to 0 (matching Devin's own client
+  restart).
 
-**Limits.**
+<details><summary>Details: upgrade compatibility, client-key scoping, and disk timeouts</summary>
 
-- After an upgrade, a conversation goes back only when both builds name it the same way: Provimux compares them on
-  fixed sample requests and leaves out what differs ([design](provimux/design/session-affinity-persist.md)). A change
-  upstream makes to how it names a conversation that the samples do not cover can send that conversation to another
-  account once after an upgrade, where its cache is cold; it is never an error.
-- Two client keys that send the same session id share one account in CLIProxyAPI's memory; a restart keeps that as it
-  was.
-- On a disk that does not respond, the write at stop is given up after 1.5 seconds, and it never lands later; a start
-  that cannot read the file within 1.5 seconds goes on without it, and the state says so.
+- **Upgrades:** after an upgrade, a conversation returns only when both builds name it the same way. Provimux checks
+  this with fixed sample requests and skips mismatches ([design](provimux/design/session-affinity-persist.md)). An
+  upstream naming change outside those samples can send a conversation to another account once after an upgrade (cold
+  cache; never an error).
+- **Client-key scoping:** since CLIProxyAPI 8.1.10, bindings are kept per client key's caller scope (two client keys
+  sending the same session id do not share one binding). On restart, bindings are restored only for client keys still
+  configured in `access.api-keys`; bindings for removed keys (or scopes from another access provider) are left out and
+  counted in `unknown_scopes`. Without client keys, there is no caller scope prefix.
+- **Slow or stalled disks:** on an unresponsive disk, the write on stop is aborted after 1.5 seconds and never lands
+  later. A start that cannot read the file within 1.5 seconds continues without it, and the state endpoint reports it.
 
-**A restart in the middle of an answer.** A stop first writes the file, then lets the answers in flight finish, as
-[Restarts and upgrades](#restarts-and-upgrades) says. The write takes milliseconds on a healthy disk and is given up
-after 1.5 seconds on one that does not respond; the wait for the answers starts when it is done, up to
-`server.restart-drain-seconds` (25 by default). Neither lengthens the other: the write does not wait for the answers,
-and the wait keeps its own length after the write. CLIProxyAPI bounds the whole stop at 30 seconds, so with a wait of
-30 the 1.5 seconds of a stalled disk come out of the wait. A conversation whose answer is still being written at the
-stop is in the file, because it was bound when its answer started; what that answer changes afterwards is not.
+</details>
+
+**A restart in the middle of an answer.** On stop, Provimux saves the snapshot first, then waits for answers in flight
+to finish ([Restarts and upgrades](#restarts-and-upgrades)). Active conversations are included because they were bound
+when their answer started.
+
+<details><summary>Details: stop timing budget</summary>
+
+- The write takes milliseconds on a healthy disk and times out after 1.5 seconds on an unresponsive one.
+- The answer wait (up to `server.restart-drain-seconds`, 25 by default) starts after the write finishes. Neither
+  lengthens the other: the write does not wait for answers, and the wait keeps its own length afterwards.
+- CLIProxyAPI caps the whole stop at 30 seconds, so with a 30-second wait a 1.5-second stalled write comes out of the
+  wait.
+- Any change an in-flight answer makes after the snapshot write is not in the file.
+
+</details>
 
 ### An overloaded provider does not cost you your first account
 
-**What you get.** Sometimes Anthropic or OpenAI refuses a request for a moment because it is overloaded. Anthropic,
-for example, answers `overloaded_error`. Without this, the gateway moves the request straight to the next account by
-priority, which can be a key with a higher price or a shorter cache. With session affinity, the conversation can then stay on that account. Now
-the gateway waits about a second and sends the request once more to the account it had chosen. If that second try
-works, you get your answer from that account, the refusal leaves no pause on it, and the conversation stays where it
-was. If the second try fails too, where the conversation goes next is decided by CLIProxyAPI's
-`session-affinity-rebind-on` setting, as without this.
+**What you get.** When Anthropic or OpenAI briefly refuses a request as overloaded, Provimux waits about a second and
+tries the same account once more before falling back. If that second try succeeds, you get the answer with no cooldown
+on the account and your conversation stays put.
 
-**How to use it.** Nothing to turn on: it is on by default. To turn it off and keep CLIProxyAPI's own behaviour:
+Without this, a brief refusal (such as Anthropic's `overloaded_error`) pushes the request straight to the next account
+by priority — which may cost more or have a shorter cache — and session affinity can keep the conversation there. If
+the second try also fails, CLIProxyAPI's `session-affinity-rebind-on` setting decides where the conversation goes next,
+just as before.
+
+**On by default.** Nothing to set. To turn it off and keep CLIProxyAPI's own behaviour:
 
 ```yaml
 routing:
@@ -1132,86 +1194,101 @@ routing:
     same-account-retry: false
 ```
 
-**What gets a second try.** Only a refusal from the vendor's own API that says, in a documented error field, that it is
-overloaded, under a status the vendor documents for it. The vendor must have sent its whole error answer.
+**What gets a second try.** Only complete overload error responses from Anthropic's or OpenAI's own API (matching their
+documented status code and error field):
 
 | Account | Sent to | The vendor's answer that gets a second try |
 |---|---|---|
 | Claude (Anthropic API key or subscription login) | `api.anthropic.com` | status 529, 503 or 502, with `"error": {"type": "overloaded_error"}` in the body |
 | Codex (OpenAI API key or ChatGPT login) | `api.openai.com` or `chatgpt.com` | status 503, with `"type": "service_unavailable_error"` and `"code": "server_is_overloaded"` in the body |
 
-Nothing else gets a second try. That includes:
+Nothing else is retried on the same account.
 
-- a Claude or Codex account with another base address (a gateway, a compatible service);
-- every other vendor and account type: Gemini, Vertex, AI Studio, Antigravity, Kimi, xAI, Meta, GitHub Copilot,
-  Devin, and every OpenAI-compatible entry, OpenRouter included;
-- any 429, and any other status;
-- any answer that names a spend, quota, billing or rate limit;
-- a refusal with the header `x-should-retry: false`;
-- a refusal that one of your `request-scoped-errors` rules matches: your rule decides it, as without this;
-- a plain 502, 503 or 504;
-- a connection that was refused, reset or closed, or that timed out;
-- anything after the vendor began to answer;
-- a request that offers the image-generation tool, however its `tool_choice` is written.
+<details><summary>Details: what is never given a second try</summary>
 
-**How long it waits.** Without a `Retry-After` header, the wait is between 0.5 and 1 second. A `Retry-After` of 0 also
-means that wait. A `Retry-After` of 1 or 2 seconds is waited exactly. A longer one means no second try: the request
-goes on at once, as it does without this. A stop or restart during the wait lets the second try go and its answer
-finish, within the [restart wait](#restarts-and-upgrades).
+- A Claude or Codex account using another base address (a gateway or compatible service).
+- Every other vendor and account type: Gemini, Vertex, AI Studio, Antigravity, Kimi, xAI, Meta, GitHub Copilot, Devin,
+  and every OpenAI-compatible entry (OpenRouter included).
+- Any 429, and any other status code.
+- Any answer mentioning a spend, quota, billing, or rate limit.
+- A refusal with header `x-should-retry: false`.
+- A refusal matched by one of your `request-scoped-errors` rules (your rule decides, as without this).
+- A plain 502, 503, or 504 without the documented overload body.
+- A refused, reset, closed, or timed-out connection.
+- Anything after the vendor began to answer.
+- A request offering the image-generation tool, regardless of how `tool_choice` is written.
 
-**One second try per request.** Provimux makes at most one second try for a request sent to it, however many
-accounts, rounds (`request-retry`) or refreshes the request goes through. The answer to that second try is then
-handled by CLIProxyAPI like any answer. So it can lead to further calls that would not have happened without it; for
-example, a 529, then a 429 on the second try, then a later round that succeeds. The wait before the second try is at
-most 2 seconds.
+</details>
 
-**What you see.** Each second try writes one line to the log, for example:
+**How long it waits.** Between 0.5 and 1 second by default, and never more than 2 seconds.
+
+- **`Retry-After` absent or 0:** waits 0.5 to 1 second.
+- **`Retry-After` of 1 or 2 seconds:** waits that exact duration.
+- **`Retry-After` above 2 seconds:** skips the second try and moves on immediately, as without this.
+- **Stop or restart during the wait:** lets the second try run and its answer finish within the
+  [restart wait](#restarts-and-upgrades).
+
+**At most one second try per request.** Provimux retries at most once per incoming request, across all accounts,
+`request-retry` rounds, and refreshes (wait capped at 2 seconds).
+
+CLIProxyAPI handles the second try's response like any other answer, so it can trigger follow-up rounds that would not
+have happened without it (for example, 529, then 429 on the second try, then a later round that succeeds).
+
+**What you see.** Each second try logs one line, and `GET /v8/management/provimux/same-account-retry` reports whether
+the rule is active and retry counts since startup.
 
 ```
 same-account retry: status 529 overloaded refusal on provider=claude auth_file=…; called the executor a second time after 812ms: it returned without an error
 ```
 
-The answer carries the headers of the account that gave it (`X-Provimux-Account`, see
-[Which account answered](#which-account-answered)), and a
-[show of the conversation's route](#send-a-conversation-back-to-your-first-account) names that account as bound. If
-keep-alive comments before the first token are turned on, the response's headers may already have been sent before
-the second try, and then that answer carries no account headers. Savings counts the refused request and the answered
-one as two requests; only the answered one has tokens. `GET /v8/management/provimux/same-account-retry` gives the
-value in use, whether your config sets it, and the counts since the start: how often the executor was called a
-second time, with and without an error, and how often the client left during the wait.
+<details><summary>Details: response headers, Savings counts, and status endpoint fields</summary>
 
-**Limits.**
+- **Headers & session route:** the response carries the answering account's headers (`X-Provimux-Account`; see
+  [Which account answered](#which-account-answered)), and a
+  [session-route show](#send-a-conversation-back-to-your-first-account) reports that account as bound. Exception: if
+  keep-alive comments before the first token are enabled, headers may already be sent before the second try, in which
+  case the answer has no account headers.
+- **Savings:** counts the refused attempt and the answered attempt as two requests; only the answered one has tokens.
+- **Status endpoint (`GET /v8/management/provimux/same-account-retry`):** returns the value in use, whether your config
+  explicitly sets it, and counts since startup — second executor calls without error, with error, and times the client
+  disconnected during the wait.
 
-- A fault that arrives after the vendor has begun answering is never retried. That includes an "Overloaded" sent
-  inside a stream that has started, even as its first event. You get it as today.
-- Requests that create something when sent are never sent twice: images (and any request that offers the image tool),
-  videos, speech, and Gemini interactions.
-- A WebSocket turn is never sent twice.
-- A gateway connected to CLIProxyAPI Home does not do this; Home chooses the accounts there.
-- Token counting (`count_tokens`) does not do this.
+</details>
+
+<details><summary>Details: limits</summary>
+
+- **Started responses:** faults arriving after the vendor begins answering are never retried, including an "Overloaded"
+  event inside an already-started stream (even as the first event). You receive it as before.
+- **Creation requests:** requests that create output when sent are never sent twice — images (and any request offering
+  the image tool), videos, speech, and Gemini interactions.
+- **WebSocket:** a WebSocket turn is never sent twice.
+- **Home mode:** a gateway connected to CLIProxyAPI Home does not retry (Home chooses accounts).
+- **Token counting:** `count_tokens` requests are not retried.
+
+</details>
 
 ### Send a conversation back to your first account
 
-**What you get.** When an account cools down, a conversation moves to the next account that serves the name. With
-`routing.session-affinity: true` it stays there even after the first account is free again. That can mean a second key
-with a shorter prompt cache or a higher price. Now a client can see where its conversation is bound
-and send it back. Or let the gateway do it:
+**What you get.** A client can check which account its conversation is bound to and release that binding so the next
+message returns to the first free account. To do this automatically after a quiet period, see
 [A conversation that fell back goes back by itself](#a-conversation-that-fell-back-goes-back-by-itself).
 
-**How to use it.** Two requests of the gateway's own, sent with a client key (`access.api-keys`) as any model request
-is. A gateway without client keys answers `not-seen`.
+When an account cools down, routing moves the conversation to the next account serving that model name. With
+`routing.session-affinity: true`, it stays there even after the first account recovers — which can mean a shorter
+prompt cache or higher price.
 
-`POST /v1/provimux/session-route` shows where this conversation is bound for a name: the account, since when, and
-which account it fell back from. It names the accounts first in line now, says whether an account of a higher
-priority than the bound one is free, and if none is, when the first of them is expected free. Call it again whenever
-you like: every call answers from the gateway's state at that moment. It changes nothing, sends nothing to a vendor
-and ends no cooldown.
+**How to use it.** Call either endpoint with your client key (`access.api-keys`), just like a model request (a gateway
+without client keys returns `not-seen`):
 
-`POST /v1/provimux/session-route/release` removes the binding. Nothing is sent: the conversation's next message is
-routed as a new conversation's, to the first free account it may use. Pass the `binding` the show gave as `expect` to
-release only that binding. The token stays the same through the conversation's messages; once the binding is removed
-and made again, on the same account too, it is another, and the release answers `409` with the state now and the new
-token, and releases nothing.
+- **Show (`POST /v1/provimux/session-route`):** returns the bound account for a model name, read-only. Also reports
+  since when it was bound, which account it fell back from, the accounts currently first in line, whether a
+  higher-priority account is free, and (if not) when the first is expected free. Safe to call repeatedly: reads current
+  gateway state, changes nothing, sends nothing to a vendor, and ends no cooldown.
+- **Release (`POST /v1/provimux/session-route/release`):** removes the binding so the next message routes like a new
+  conversation, to the first free account it may use. Sends nothing upstream. Pass the `binding` value from Show as
+  `expect` to release only that exact binding: the token stays unchanged across messages, changes whenever a binding is
+  removed and recreated (even on the same account), and a stale token returns `409` with the current state and new
+  token without releasing anything.
 
 ```bash
 PROVIMUX=http://127.0.0.1:8317   # on the same machine; from another machine, use the server's address
@@ -1221,54 +1298,63 @@ curl -s "$PROVIMUX/v1/provimux/session-route/release" -H "Authorization: Bearer 
   -H 'X-Session-Affinity: <session id>' -d '{"model":"opus","expect":"<binding>"}'
 ```
 
-- Name the conversation the way its messages do. Send the same session header (`X-Session-Affinity`, `Session-Id`,
-  `X-Claude-Code-Session-Id`, …), or put the body fields your messages carry under `identity`, for example
-  `{"identity":{"prompt_cache_key":"project-a"}}`.
-- Ask under the name you send. That finds the conversation for a plain name, and for `auto` as long as the catalog's
-  first model hasn't changed since. Otherwise, or if a plugin rewrote the name, ask under the model the message was
-  routed to: the `routed_model` an earlier answer named, or the plugin's target.
-- A key sees and releases only conversations the gateway has seen it use since it started (after a restart, from the
-  conversation's next message). Anything else answers `not-seen`: another key's conversation, or one forgotten after
-  its binding expired. A show sent the instant a streamed answer ends can also answer as if that message had not been
-  sent yet.
-- Each account is shown exactly as in `GET /v1/models?include=entries`, with its marker and without `answered`,
-  `expected` and `adds`
-  ([Which account answered](#which-account-answered)). An account that list no longer shows appears only as
-  `{"listed": false}`.
-- On a Codex WebSocket, close the connection **before its next message**. A message on the open connection binds the
-  conversation to the old account again, and closing afterwards does not undo that: release again, then close.
-  Answers say `websocket_may_hold: true` when this applies.
-- Under the default rebind policy, if a message was still running when you released, the conversation was bound again
-  to the same login before it finished, and that message then fails because of that login, the gateway drops the new
-  binding too and the next message picks again. With `session-affinity-rebind-on: never` the new binding stays.
-- A sub-agent keeps its own binding. With sub-agent inheritance on (the default), a released sub-agent's next message
-  goes back to its parent's account, even if the show named a higher one, and a sub-agent started after a release
-  follows its parent's binding as it is then. With inheritance off, a new sub-agent is routed on its own.
-- With `routing.session-affinity: false`, in Home mode, or under a plugin scheduler, nothing is bound or kept and both
-  answers say why (`affinity`).
+Using a Codex WebSocket? Close the connection **before the next message** after a release (see details below).
 
-**Known limits.**
+<details><summary>Details: matching rules, account shape, WebSockets, and sub-agents</summary>
 
-- A release without `expect` at the very instant the gateway forgets your key can remove a binding another key's
-  conversation of the same name now uses. Pass `expect` to rule it out.
-- Session ids or names that begin or end with a colon can make two conversations look like one; they may be shown or
-  released together.
-- After two rare events an old `expect` answers unexpectedly: after the gateway's binding table was full (65,536
-  conversations) and the same account was bound again, it still matches; after a binding ended by its lifetime and a
-  show came before it was made again on the same account, it answers `409`. Show again and use the new token.
-- If every registration of a model is suspended, the model list shows no account for it, but a show still names the
-  account the conversation is bound to, and a release names it in `was`.
-- Right after a configuration reload, or a plugin scheduler being added or removed, a conversation may show
-  `not-seen` until its next message after a show. One turned off just as a message ended may show `not-bound` once
-  turned back on, until its binding's lifetime has passed (`session-affinity-ttl`, an hour by default).
+- **Identify the conversation the same way its messages do:** send the same session header (`X-Session-Affinity`,
+  `Session-Id`, `X-Claude-Code-Session-Id`, …) or put the body fields under `identity` (for example
+  `{"identity":{"prompt_cache_key":"project-a"}}`).
+- **Ask under the model name you send:** works for a plain model name, and for `auto` as long as the catalog's first
+  model has not changed since. Otherwise — or if a plugin rewrote the name — ask under the routed model (`routed_model`
+  from an earlier answer, or the plugin's target).
+- **Scoped per client key:** a key sees and releases only conversations the gateway has seen it use since startup
+  (after a restart, starting from the conversation's next message). Everything else returns `not-seen` — including
+  another key's conversation or one forgotten after expiry. A Show sent the instant a streamed answer finishes can also
+  answer as if that message had not been sent yet.
+- **Account row shape:** each listed account carries the same route fields as `GET /v1/models` with header
+  `X-Provimux-Protocol: 3` (`provider`, `kind`, `priority`, optional `host`, and optional `account` holding the marker
+  from `forecast.account`), without the `forecast` wrapper or its `gateway_protocol`, `model`, `answered`, `expected`,
+  `adds`, or `billing_mode` fields ([Which account answered](#which-account-answered)). An account no longer listed
+  appears only as `{"listed": false}`.
+- **Codex WebSocket:** close the connection **before the next message**. A message sent on the open connection binds
+  the conversation back to the old account, and closing afterwards does not undo it (release again, then close).
+  Responses include `websocket_may_hold: true` when this applies.
+- **Message in flight during release:** under the default rebind policy, if an in-flight message finishes by rebinding
+  to the same login and then fails because of that login, the gateway drops the new binding too and the next message
+  picks again. With `session-affinity-rebind-on: never`, the new binding stays.
+- **Sub-agents:** each sub-agent keeps its own binding. With sub-agent inheritance on (the default), a released
+  sub-agent's next message goes back to its parent's account even if Show named a higher one, and a sub-agent started
+  after a release follows its parent's current binding. With inheritance off, a new sub-agent routes on its own.
+- **When affinity is inactive:** with `routing.session-affinity: false`, in Home mode, or under a plugin scheduler,
+  nothing is bound or kept; both endpoints report why in `affinity`.
+
+</details>
+
+<details><summary>Details: known limits</summary>
+
+- **Release without `expect`:** called at the exact instant the gateway forgets your key, it can remove a binding now
+  used by another key's conversation of the same name. Pass `expect` to prevent this.
+- **Colons in ids or names:** session ids or model names starting or ending with a colon (`:`) can make two
+  conversations collide so they are shown or released together.
+- **Rare `expect` responses:** (1) after the binding table fills (65,536 conversations) and the same account is bound
+  again, an old `expect` still matches; (2) after a binding expires and a Show arrives before it is bound again on the
+  same account, Release returns `409`. Call Show again and use the new token.
+- **Suspended models:** if every registration of a model is suspended, the model list shows no account for it, but Show
+  still names the bound account and Release names it in `was`.
+- **Reloads and scheduler changes:** right after a config reload or adding/removing a plugin scheduler, a conversation
+  may show `not-seen` until its next message after a Show. One turned off just as a message ended may show `not-bound`
+  once turned back on, until its binding lifetime passes (`session-affinity-ttl`, 1 hour by default).
+
+</details>
 
 ### A conversation that fell back goes back by itself
 
-**What you get.** When an account cools down, session affinity moves the conversation to the next account by
-priority, and keeps it there after the first account is free again: a second key with a shorter prompt cache or a higher
-price. Set a time once, and you no longer send it back by hand. Once no message of the conversation
-has been routed to an account for that time, its next message goes to the highest-priority account that message may
-use.
+**What you get.** Set a quiet time once, and a conversation that fell back returns automatically on its next message —
+to the highest-priority account that message may use — once no message has been routed to an account for that long.
+
+Without this, session affinity keeps a fallen-back conversation on the lower-priority key (which may have a shorter
+prompt cache or higher price) even after the first account finishes cooling down.
 
 ```yaml
 routing:
@@ -1277,37 +1363,38 @@ routing:
     cold-after: "6m"
 ```
 
-**What it promises.** It never moves a conversation that had a message routed to an account within `cold-after`. A
-provider refreshes its prompt cache when a request reads it, so set the time to the longest cache lifetime of any
-account your conversations can fall to, plus a margin. Two things are not use: a message the gateway refused before
-choosing an account (it reached no provider), and an answer while it streams, so the message after an answer that
-itself took longer than `cold-after` can go back.
+**How to pick the time.** Set `cold-after` to the longest prompt-cache lifetime of any account a conversation can fall
+back to, plus a margin (providers refresh the cache when a request reads it). Provimux never moves a conversation that
+had a message routed to an account within `cold-after`.
 
-**How it decides.** Only at the conversation's own next message, and only if the account it is bound to is below the
-highest-priority account that message may use right now (also after you add a higher-priority account). Then the
-binding is dropped and the message is routed as a new conversation's. In any doubt it does nothing. It sends nothing
-to any provider and changes no account's state.
+Two things do not count as use: a message refused before choosing an account (it reached no provider), and time spent
+streaming an answer (so the message after an answer taking longer than `cold-after` can return).
 
-**The time.** A duration of at least `1m` (`"6m"`, `"1h30m"`). Anything else is refused with the key named; a write
-through the config API then leaves the file as it was. Without the key, or with `cold-after: null`, it is off, as it is
-by default. At or above `session-affinity-ttl` it does nothing: an unused binding ends by itself first. A change
-applies from the next message; each conversation's first message after it is not judged.
+**Duration rules.** Use a duration of at least `1m` (`"6m"`, `"1h30m"`), shorter than `session-affinity-ttl`. Off by
+default (omit the key or set `cold-after: null`).
 
-**Left alone.** Sub-agents and forks (they follow their parent), conversations your client does not name with a
-session id, messages pinned to one account (a follow-up on an open Codex WebSocket), and a conversation's first
-message after a restart. Nothing happens with session affinity off, in Home mode, with a plugin scheduler, or with
-`session-affinity-rebind-on: never`.
+<details><summary>Details: how it decides, what is left alone, status endpoint, and limits</summary>
 
-**Seeing it.** `GET /v8/management/provimux/session-return` (management key) says whether it is in effect and, if
-not, why: `not-set`, `not-below-ttl` (with the `ttl_s` it compared with), `rebind-never`, `session-affinity-off`,
-`home-mode` or `plugin-scheduler`. It also counts the conversations sent back since the start; one conversation can
-count more than once. A client's `POST /v1/provimux/session-route` says whether it is in effect, and the time, in its
-`rule` field.
+- **When it decides:** only on the conversation's own next message, and only if the bound account is below the
+  highest-priority account that message may use right now (including after you add a higher-priority account). It drops
+  the binding and routes the message like a new conversation. In any doubt it does nothing. Sends nothing to any
+  provider and changes no account's state.
+- **Validation & updates:** any value shorter than `1m` or invalid is refused with the key named; a config API write
+  leaves the file unchanged. At or above `session-affinity-ttl` it does nothing because an unused binding expires
+  first. Changes apply from the next message; each conversation's first message after a change is not judged.
+- **Left alone:** sub-agents and forks (they follow their parent), conversations without a client session id, messages
+  pinned to one account (such as a follow-up on an open Codex WebSocket), and a conversation's first message after a
+  restart. Also inactive when session affinity is off, in Home mode, with a plugin scheduler, or with
+  `session-affinity-rebind-on: never`.
+- **Seeing it:** `GET /v8/management/provimux/session-return` (management key) reports whether it is in effect and, if
+  not, why (`not-set`, `not-below-ttl` with the `ttl_s` compared against, `rebind-never`, `session-affinity-off`,
+  `home-mode`, or `plugin-scheduler`), plus how many conversations were sent back since startup (one conversation can
+  count more than once). A client's `POST /v1/provimux/session-route` reports whether it is in effect and the time in
+  its `rule` field.
+- **Known limit:** after a scheduling plugin is switched off while the gateway runs, a conversation it routed in the
+  meantime can return on its first message.
 
-**Known limits.**
-
-- After a scheduling plugin is switched off while the gateway runs, a conversation it routed in the meantime can go
-  back at its first message.
+</details>
 
 ### Codex WebSocket: a full replay stays a replay
 
