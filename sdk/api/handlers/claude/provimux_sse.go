@@ -132,17 +132,21 @@ func (p *claudeProvimuxSSE) dispatchEvent(ev []byte, onEvent func(ev []byte, hol
 	onEvent(ev, false)
 }
 
-func (p *claudeProvimuxSSE) flushHeld(w io.Writer, state *claudeSSEStreamState, receipt []byte) {
+func (p *claudeProvimuxSSE) flushHeld(w io.Writer, state *claudeSSEStreamState, receipt []byte) bool {
 	if len(p.heldStop) == 0 {
-		return
+		return false
 	}
+	receiptWritten := false
 	if len(receipt) > 0 {
 		state.ensureSSEEventBoundary(w)
-		state.writeObserved(w, receipt)
+		n, err := w.Write(receipt)
+		state.keeperWriteFailed = state.keeperWriteFailed || err != nil || n != len(receipt)
+		receiptWritten = err == nil && n == len(receipt)
 		state.trailingNewlines = 2
 	}
 	state.ensureSSEEventBoundary(w)
 	state.writeObserved(w, p.heldStop)
 	state.trailingNewlines = advanceClaudeSSENewlineCount(state.trailingNewlines, p.heldStop)
 	p.heldStop = nil
+	return receiptWritten
 }
