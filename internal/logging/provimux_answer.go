@@ -250,8 +250,16 @@ type provimuxWritten struct {
 }
 
 // provimuxNote hands the record, once, the statement the response's headers were set from, after they were written.
+// Protocol-3 negotiated HTTP responses skip header-commit noting and call NoteGinProvimuxReceiptWritten once a
+// non-empty provimux.answered_attempt receipt is actually written.
 func (w *cpaTraceResponseWriter) provimuxNote() {
-	if w == nil || w.ResponseWriter == nil || !w.ResponseWriter.Written() || w.provimux.noted.Swap(true) {
+	if w == nil || w.ResponseWriter == nil || !w.ResponseWriter.Written() {
+		return
+	}
+	if negotiated, _ := w.state.getProvimuxNegotiation(); negotiated {
+		return
+	}
+	if w.provimux.noted.Swap(true) {
 		return
 	}
 	ProvimuxNoteWritten(w.provimux.applied)
