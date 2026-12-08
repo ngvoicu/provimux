@@ -376,7 +376,7 @@ That removes the program. What it made stays, so that a reinstall finds it:
 | What | Where (the defaults) |
 |---|---|
 | The config: provider keys, client keys, the management key | `$(brew --prefix)/etc/provimux.conf` |
-| The console Provimux downloaded, and the model lists and prices it keeps | `$(brew --prefix)/etc/static/`, `$(brew --prefix)/etc/model-lists/` (beside the config) |
+| The console Provimux downloaded, and the model lists, readings and prices it keeps | `$(brew --prefix)/etc/static/`, `$(brew --prefix)/etc/model-lists/`, `$(brew --prefix)/etc/readings/` (beside the config) |
 | The service log | `$(brew --prefix)/var/log/provimux.log` |
 | Logins (one credential file each), Savings history and the rest of the state (`kv.db`, `kv.db.affinity`, `kv.db.affinity-key`, `provimux-answered.v1`), and a `logs/` folder when there are request or error logs | the auth folder, `oauth.auth-dir` in the config: `~/.cli-proxy-api` |
 
@@ -386,12 +386,12 @@ To delete what is Provimux's alone (`rm -i` asks before it removes each file):
 rm -i "$(brew --prefix)/etc/provimux.conf" "$(brew --prefix)/var/log/provimux.log"
 ```
 
-The folders `etc/static/` and `etc/model-lists/` belong to whatever config sits in `$(brew --prefix)/etc`: another
+The folders `etc/static/`, `etc/model-lists/` and `etc/readings/` belong to whatever config sits in `$(brew --prefix)/etc`: another
 gateway with its config there, such as CLIProxyAPI's own formula (`cliproxyapi.conf`), uses the same `static/`. Look
 first, and delete them by hand only when no other gateway's config is there:
 
 ```bash
-ls "$(brew --prefix)/etc"/*.conf "$(brew --prefix)/etc/static" "$(brew --prefix)/etc/model-lists"
+ls "$(brew --prefix)/etc"/*.conf "$(brew --prefix)/etc/static" "$(brew --prefix)/etc/model-lists" "$(brew --prefix)/etc/readings"
 ```
 
 Delete the auth folder only when nothing else uses it (next section); otherwise delete only the login files you made
@@ -495,7 +495,7 @@ page.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="provimux/media/console-models-dark.png">
-  <img alt="The console's Models page, on its Names tab, beside Excluded models (0). The sidebar reads Provimux by providers.dev and lists Accounts, Routing, Models, Savings and Advanced settings under Gateway. A card Serve only my names, switched off: Off: all 41 names are served, 13 of them yours. Chips read 41 names, 13 of yours, 4 served by more than one account, 2 cooling down, 1 needs a look. The section Your names: opus, served by a Claude subscription, 1840 requests in 30 days; claude-opus-5-5, 4 accounts, served in this order by a Claude subscription at priority 10, a Devin subscription at priority 5 that is cooling down, and a Claude API key and OpenRouter sharing priority 0; terra, served by a Codex subscription; sonnet, marked Needs a look, with a second route Provimux ignores because the login type already uses the name; haiku, served by a Claude API key." src="provimux/media/console-models-light.png">
+  <img alt="The console's Models page (earlier screenshot using the previous Names and Serve only my names labels, now Virtual models and Serve only virtual models), beside Excluded models (0). The sidebar reads Provimux by providers.dev and lists Accounts, Routing, Models, Savings and Advanced settings under Gateway. A card Serve only my names, switched off: Off: all 41 names are served, 13 of them yours. Chips read 41 names, 13 of yours, 4 served by more than one account, 2 cooling down, 1 needs a look. The section Your names: opus, served by a Claude subscription, 1840 requests in 30 days; claude-opus-5-5, 4 accounts, served in this order by a Claude subscription at priority 10, a Devin subscription at priority 5 that is cooling down, and a Claude API key and OpenRouter sharing priority 0; terra, served by a Codex subscription; sonnet, marked Needs a look, with a second route Provimux ignores because the login type already uses the name; haiku, served by a Claude API key." src="provimux/media/console-models-light.png">
 </picture>
 
 Nothing to install: Provimux downloads the latest provimux-ui release by itself, at startup and every 3 hours, and
@@ -592,7 +592,7 @@ prompt-cache lifetime and price: a Claude API key keeps the prompt cache for fiv
 an hour, and an OpenRouter key bills at OpenRouter's prices. Without this, a client behind the proxy cannot tell which
 one it is using.
 
-![A terminal. The first command is curl 'http://127.0.0.1:8317/v1/models?include=accounts' piped to jq, printing each model id and its accounts. claude-opus-5-5 has two: {"provider":"claude","kind":"oauth","priority":10}, highlighted as the one tried first, and {"provider":"claude","kind":"apikey","priority":0}. gpt-6.1-terra has one: {"provider":"codex","kind":"oauth","priority":0}. anthropic/claude-opus-5.5 has one: {"provider":"openai-compatible-openrouter","kind":"apikey","priority":0,"host":"openrouter.ai"}. The second command sends a chat completion with curl -si and greps the X-CPA-AUTH-KIND header: "X-Cpa-Auth-Kind: oauth", highlighted.](provimux/media/model-accounts.png)
+![A terminal (earlier screenshot showing the legacy ?include=accounts query parameter, superseded by the X-Provimux-Protocol: 3 header described below). The first command is curl 'http://127.0.0.1:8317/v1/models?include=accounts' piped to jq, printing each model id and its accounts. claude-opus-5-5 has two: {"provider":"claude","kind":"oauth","priority":10}, highlighted as the one tried first, and {"provider":"claude","kind":"apikey","priority":0}. gpt-6.1-terra has one: {"provider":"codex","kind":"oauth","priority":0}. anthropic/claude-opus-5.5 has one: {"provider":"openai-compatible-openrouter","kind":"apikey","priority":0,"host":"openrouter.ai"}. The second command sends a chat completion with curl -si and greps the X-CPA-AUTH-KIND header: "X-Cpa-Auth-Kind: oauth", highlighted.](provimux/media/model-accounts.png)
 
 **How to use it.** Nothing to turn on.
 
@@ -792,15 +792,17 @@ management key later hides the endpoint (404) but recording continues: the total
   under the provider of the account that served it (a Kimi login stays `kimi`, also on its Claude Messages route).
 - A day is the server's local calendar day (`TZ`; see [Docker](#docker)). The answer names the zone and the server's
   today.
-- Everything under `estimate` is an estimate at base list prices (`prices.rates` says `base`): the higher rates some
-  models charge above a prompt size (long context) are not applied, so long prompts are valued below what they cost.
-  The prices are providers.dev's, for the entry each answer named (`X-Provimux-Entry`): the entry's price in effect,
-  a subscription's at the API list price providers.dev publishes for it, a cache write at the price of the lifetime
-  the usage reports (OpenAI's 30 minutes and 12 hours included). A request whose answer named no entry, or whose
-  entry publishes no price for its tokens, is counted, named and left out of the amounts, and the model says why
-  (`unpriced_reasons`). The saving subtracts the cache-write premium and can be negative. The worth of caching includes
-  subscription requests at list price: there caching saves quota, not money, so it is a worth, not money saved; and
-  the value of subscription requests at API prices is not what the subscription saved.
+- Savings v2 values each recorded attempt as an individual receipt using conditional rates captured from the
+  providers.dev reading snapshot (`prices.rates` is `"conditional"`; `"base"` applies only to legacy v1 days).
+  Conditional evaluation accounts for each request's observed facts (such as prompt-size tiers, region, service tier,
+  and cache-write lifetime, including OpenAI's 30 minutes and 12 hours). Each total and row reports three separate
+  covered sums under `valuations` (summing only receipts whose components are known, never treating unknown amounts as
+  zero): `valuations.charged` (`$0` when confirmed included in a subscription plan, listed rate for per-use billing),
+  `valuations.reference` (comparison API list rates when published, such as for subscription traffic), and
+  `valuations.listed` (the answering entry's own conditional list rates). Requests whose routing facts, billing mode,
+  rate, or reference cannot be determined are counted and explained under `unknown_reasons` (and legacy `estimate`
+  retains `unpriced_reasons`). The saving subtracts the cache-write premium and can be negative. For subscription
+  requests, caching saves quota rather than money, and the reference API value is not what the subscription saved.
 - **No extra request:** the prices come from the providers.dev entries Provimux already holds (`models.published-lists`).
   OpenRouter's list is no longer downloaded.
 - A client key appears as an id only this server can compute (an HMAC with a secret in the local store) and, for a key
