@@ -236,8 +236,11 @@ func (h *ClaudeCodeAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSO
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
 	handlers.ConfirmAnswer(c)
-	resp = handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
+	resp, hasReceipt := handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
 	n, writeErr := c.Writer.Write(resp)
+	if hasReceipt && writeErr == nil && n == len(resp) {
+		handlers.NoteProvimuxReceiptWritten(c)
+	}
 	if completed {
 		requestCtx := c.Request.Context()
 		writeOK := writeErr == nil && n == len(resp) && cliCtx.Err() == nil && requestCtx.Err() == nil
@@ -612,7 +615,7 @@ func (h *ClaudeCodeAPIHandler) forwardClaudeStreamWithState(c *gin.Context, flus
 						state.writeObserved(c.Writer, ev)
 					}
 				})
-				state.provimuxSSE.flushHeld(c.Writer, state, nil)
+				_ = state.provimuxSSE.flushHeld(c.Writer, state, nil)
 			}
 			state.FlushPendingLine()
 			if errMsg == nil {
@@ -658,7 +661,9 @@ func (h *ClaudeCodeAPIHandler) forwardClaudeStreamWithState(c *gin.Context, flus
 				if !state.sawErrorEvent && state.policyRefusalErr == nil {
 					receipt = handlers.ProvimuxAnsweredAttemptSSE(c, state.provimuxSSE.cliCtx)
 				}
-				state.provimuxSSE.flushHeld(c.Writer, state, receipt)
+				if state.provimuxSSE.flushHeld(c.Writer, state, receipt) {
+					handlers.NoteProvimuxReceiptWritten(c)
+				}
 			}
 			if state.sawMessageStop || state.sawErrorEvent {
 				state.ensureSSEEventBoundary(c.Writer)
