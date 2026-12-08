@@ -121,6 +121,10 @@ func (h *ClaudeCodeAPIHandler) ClaudeMessages(c *gin.Context) {
 // Parameters:
 //   - c: The Gin context for the request.
 func (h *ClaudeCodeAPIHandler) ClaudeCountTokens(c *gin.Context) {
+	if handlers.ProvimuxProtocolUnsupported(c) || handlers.ProvimuxProtocolNegotiated(c) {
+		handlers.WriteProvimuxProtocolNotAcceptable(c)
+		return
+	}
 	// Extract raw JSON data from the incoming request, decoding any supported Content-Encoding.
 	rawJSON, err := handlers.ReadRequestBody(c)
 	// If data retrieval fails, return a 400 Bad Request error.
