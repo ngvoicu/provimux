@@ -326,7 +326,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 			sawCompletionEvent := false
 			for i := range payloads {
 				eventType := ojson.GetBytesNoCopy(payloads[i], "type").String()
-				if opts.provimuxNegotiated && eventType == handlers.ProvimuxAnsweredAttemptEvent {
+				if opts.provimuxNegotiated && (eventType == handlers.ProvimuxAnsweredAttemptEvent || handlers.IsProvimuxReceiptJSONPayload(payloads[i])) {
 					continue
 				}
 				if eventType == "response.subscription_usage" ||

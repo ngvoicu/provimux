@@ -902,7 +902,7 @@ func isProvimuxReceiptJSONChunk(chunk []byte) bool {
 	if bytes.HasPrefix(trimmed, []byte("data:")) {
 		trimmed = bytes.TrimSpace(trimmed[5:])
 	}
-	return len(trimmed) > 0 && trimmed[0] == '{' && ojson.GetBytesNoCopy(trimmed, "type").String() == handlers.ProvimuxAnsweredAttemptEvent
+	return handlers.IsProvimuxReceiptJSONPayload(trimmed)
 }
 
 func (h *OpenAIAPIHandler) handleStreamResult(c *gin.Context, cliCtx context.Context, flusher http.Flusher, cancel func(error), data <-chan []byte, errs <-chan *interfaces.ErrorMessage, initialHasFinishReason bool) {
