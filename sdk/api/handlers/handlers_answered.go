@@ -58,9 +58,11 @@ func offerAnsweredAuth(ctx context.Context, internalSource bool, s logging.AuthS
 // last returned on this request, with nothing between that can write. The headers that write commits then name the
 // credential whose upstream produced that result (X-CPA-AUTH-KIND, X-CPA-AUTH-PROVIDER, X-CPA-AUTH-HOST); every other
 // commit carries none of them. A custom route built on BaseAPIHandler's Execute…WithAuthManager functions gets none
-// of the three headers until it calls ConfirmAnswer. After the headers are committed the call has no effect.
+// of the three headers until it calls ConfirmAnswer. After the headers are committed the call has no effect on
+// unnegotiated requests; protocol-3 negotiated requests still record the confirmed statement for trailing receipt
+// emission without modifying already-committed HTTP headers.
 func ConfirmAnswer(c *gin.Context) {
-	if c == nil || c.Writer.Written() {
+	if c == nil || (c.Writer.Written() && !ProvimuxProtocolNegotiated(c)) {
 		return
 	}
 	logging.ConfirmGinCPAAuthOffer(c)

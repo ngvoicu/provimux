@@ -483,8 +483,10 @@ func (h *OpenAIAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSON []
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
 	handlers.ConfirmAnswer(c)
-	resp = handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
-	_, _ = c.Writer.Write(resp)
+	resp, hasReceipt := handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
+	if n, errWrite := c.Writer.Write(resp); hasReceipt && errWrite == nil && n == len(resp) {
+		handlers.NoteProvimuxReceiptWritten(c)
+	}
 	cliCancel()
 }
 
@@ -669,8 +671,10 @@ func (h *OpenAIAPIHandler) handleCompletionsNonStreamingResponse(c *gin.Context,
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
 	completionsResp := convertChatCompletionsResponseToCompletions(resp)
 	handlers.ConfirmAnswer(c)
-	completionsResp = handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, completionsResp)
-	_, _ = c.Writer.Write(completionsResp)
+	completionsResp, hasReceipt := handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, completionsResp)
+	if n, errWrite := c.Writer.Write(completionsResp); hasReceipt && errWrite == nil && n == len(completionsResp) {
+		handlers.NoteProvimuxReceiptWritten(c)
+	}
 	cliCancel()
 }
 
@@ -968,7 +972,9 @@ func (h *OpenAIAPIHandler) handleStreamResult(c *gin.Context, cliCtx context.Con
 		WriteDone: func() {
 			if negotiated && terminalChunkErr == nil && sawFinishReason {
 				if receipt := handlers.ProvimuxAnsweredAttemptSSE(c, cliCtx); len(receipt) > 0 {
-					_, _ = c.Writer.Write(receipt)
+					if n, errWrite := c.Writer.Write(receipt); errWrite == nil && n == len(receipt) {
+						handlers.NoteProvimuxReceiptWritten(c)
+					}
 				}
 			}
 			_, _ = fmt.Fprint(c.Writer, "data: [DONE]\n\n")

@@ -198,29 +198,39 @@ func StripProvimuxAnsweredAttemptJSON(body []byte) []byte {
 	return body
 }
 
+// NoteProvimuxReceiptWritten records the request's confirmed AuthStatement once
+// a protocol-3 negotiated HTTP response writes a non-empty receipt.
+func NoteProvimuxReceiptWritten(c *gin.Context) {
+	if !ProvimuxProtocolNegotiated(c) {
+		return
+	}
+	logging.NoteGinProvimuxReceiptWritten(c)
+}
+
 // ProvimuxAttachAnsweredAttemptJSON strips any upstream-supplied receipt field
 // on negotiated JSON responses and attaches this gateway's confirmed
-// provimux_answered_attempt member when available. Unnegotiated responses are
-// returned byte-for-byte unchanged.
-func ProvimuxAttachAnsweredAttemptJSON(c *gin.Context, ctx context.Context, body []byte) []byte {
+// provimux_answered_attempt member when available. The boolean reports whether
+// a receipt member was attached. Unnegotiated responses are returned
+// byte-for-byte unchanged with false.
+func ProvimuxAttachAnsweredAttemptJSON(c *gin.Context, ctx context.Context, body []byte) ([]byte, bool) {
 	if !ProvimuxProtocolNegotiated(c) {
-		return body
+		return body, false
 	}
 	body = StripProvimuxAnsweredAttemptJSON(body)
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
-		return body
+		return body, false
 	}
 	attempt, ok := ProvimuxAnsweredAttempt(c, ctx)
 	if !ok {
-		return body
+		return body, false
 	}
 	raw, err := json.Marshal(attempt)
 	if err != nil {
-		return body
+		return body, false
 	}
 	if updated, errSet := ojson.SetRawBytes(body, ProvimuxAnsweredAttemptField, raw); errSet == nil {
-		return updated
+		return updated, true
 	}
-	return body
+	return body, false
 }
