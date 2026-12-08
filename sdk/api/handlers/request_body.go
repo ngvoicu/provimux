@@ -24,6 +24,27 @@ const MaxRequestBodyBytesContextKey = "maxRequestBodyBytes"
 // multi-megabyte base64 payloads in a single allocation.
 const maxRequestBodyPreallocBytes = 4 << 20
 
+// defaultMaxDecompressedRequestBodyBytes bounds decompressed gzip/zstd request
+// bodies when server.max-request-body-bytes is unset (<= 0), preventing small
+// highly compressible payloads from expanding without bound.
+const defaultMaxDecompressedRequestBodyBytes int64 = 64 << 20
+
+// maxRequestBodyZstdWindowBytes bounds the zstd decoder sliding window to 8 MiB,
+// matching the request-logging and plugin-auth decoders instead of the 512 MiB default.
+const maxRequestBodyZstdWindowBytes = 8 << 20
+
+// maxRequestContentEncodingLayers caps chained non-identity Content-Encoding layers.
+const maxRequestContentEncodingLayers = 2
+
+var errTooManyRequestContentEncodings = fmt.Errorf("too many request content encodings (max %d)", maxRequestContentEncodingLayers)
+
+func effectiveMaxDecompressedRequestBodyBytes(maxBytes int64) int64 {
+	if maxBytes <= 0 {
+		return defaultMaxDecompressedRequestBodyBytes
+	}
+	return maxBytes
+}
+
 // ReadRawRequestBody reads the raw HTTP request body without Content-Encoding decoding,
 // preallocating from Content-Length when available to avoid io.ReadAll slice-doubling copies.
 func ReadRawRequestBody(c *gin.Context) ([]byte, error) {
@@ -76,7 +97,7 @@ func ReadRequestBody(c *gin.Context) ([]byte, error) {
 
 	encoding := ""
 	if c != nil && c.Request != nil {
-		encoding = strings.TrimSpace(c.Request.Header.Get("Content-Encoding"))
+		encoding = strings.TrimSpace(strings.Join(c.Request.Header.Values("Content-Encoding"), ","))
 	}
 	if encoding == "" || strings.EqualFold(encoding, "identity") {
 		return raw, nil
@@ -85,7 +106,7 @@ func ReadRequestBody(c *gin.Context) ([]byte, error) {
 	decoded, err := decodeRequestBody(raw, encoding, maxBytes)
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
+		if errors.As(err, &maxBytesErr) || errors.Is(err, errTooManyRequestContentEncodings) {
 			return nil, err
 		}
 		if json.Valid(raw) {
@@ -101,6 +122,18 @@ func ReadRequestBody(c *gin.Context) ([]byte, error) {
 
 func decodeRequestBody(raw []byte, encoding string, maxBytes int64) ([]byte, error) {
 	parts := strings.Split(encoding, ",")
+	layers := 0
+	for _, part := range parts {
+		enc := strings.ToLower(strings.TrimSpace(part))
+		if enc == "" || enc == "identity" {
+			continue
+		}
+		layers++
+		if layers > maxRequestContentEncodingLayers {
+			return nil, errTooManyRequestContentEncodings
+		}
+	}
+	limit := effectiveMaxDecompressedRequestBodyBytes(maxBytes)
 	body := raw
 	for i := len(parts) - 1; i >= 0; i-- {
 		enc := strings.ToLower(strings.TrimSpace(parts[i]))
@@ -108,13 +141,13 @@ func decodeRequestBody(raw []byte, encoding string, maxBytes int64) ([]byte, err
 		case "", "identity":
 			continue
 		case "zstd":
-			decoded, err := decodeZstdRequestBody(body, maxBytes)
+			decoded, err := decodeZstdRequestBody(body, limit)
 			if err != nil {
 				return nil, err
 			}
 			body = decoded
 		case "gzip", "x-gzip":
-			decoded, err := decodeGzipRequestBody(body, maxBytes)
+			decoded, err := decodeGzipRequestBody(body, limit)
 			if err != nil {
 				return nil, err
 			}
@@ -127,6 +160,7 @@ func decodeRequestBody(raw []byte, encoding string, maxBytes int64) ([]byte, err
 }
 
 func decodeGzipRequestBody(raw []byte, maxBytes int64) ([]byte, error) {
+	maxBytes = effectiveMaxDecompressedRequestBodyBytes(maxBytes)
 	gzReader, errNewReader := gzip.NewReader(bytes.NewReader(raw))
 	if errNewReader != nil {
 		return nil, fmt.Errorf("failed to create gzip request decoder: %w", errNewReader)
@@ -152,7 +186,13 @@ func decodeGzipRequestBody(raw []byte, maxBytes int64) ([]byte, error) {
 }
 
 func decodeZstdRequestBody(raw []byte, maxBytes int64) ([]byte, error) {
-	decoder, err := zstd.NewReader(bytes.NewReader(raw))
+	maxBytes = effectiveMaxDecompressedRequestBodyBytes(maxBytes)
+	decoder, err := zstd.NewReader(
+		bytes.NewReader(raw),
+		zstd.WithDecoderConcurrency(1),
+		zstd.WithDecoderLowmem(true),
+		zstd.WithDecoderMaxWindow(maxRequestBodyZstdWindowBytes),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create zstd request decoder: %w", err)
 	}
