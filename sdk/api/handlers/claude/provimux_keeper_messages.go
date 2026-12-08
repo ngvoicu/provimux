@@ -127,8 +127,11 @@ func (h *ClaudeCodeAPIHandler) writeKeeperMessage(c *gin.Context, ctx context.Co
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), h.keeperResponseHeaders(result.Response.Headers))
 	c.Header("Content-Type", "application/json")
 	handlers.ConfirmAnswer(c)
-	stamped = handlers.ProvimuxAttachAnsweredAttemptJSON(c, ctx, stamped)
-	if _, errWrite := c.Writer.Write(stamped); errWrite == nil && ctx.Err() == nil {
+	stamped, hasReceipt := handlers.ProvimuxAttachAnsweredAttemptJSON(c, ctx, stamped)
+	if n, errWrite := c.Writer.Write(stamped); errWrite == nil && n == len(stamped) && ctx.Err() == nil {
+		if hasReceipt {
+			handlers.NoteProvimuxReceiptWritten(c)
+		}
 		result.Finish()
 	}
 }
@@ -180,6 +183,9 @@ func (h *ClaudeCodeAPIHandler) forwardKeeperStream(c *gin.Context, ctx context.C
 				if handlers.ProvimuxProtocolNegotiated(c) {
 					if receipt := handlers.ProvimuxAnsweredAttemptSSE(c, ctx); len(receipt) > 0 {
 						forward(receipt)
+						if writeErr == nil {
+							handlers.NoteProvimuxReceiptWritten(c)
+						}
 					}
 				}
 				forward(fmt.Appendf(nil, "event: message_stop\ndata: %s\n\n", stamped))
