@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -187,4 +188,44 @@ func TestConfirmAnswerAfterKeepAliveNegotiatedVsUnnegotiated(t *testing.T) {
 			t.Fatalf("recorded %d statements, want 0", len(recorded))
 		}
 	})
+}
+
+func TestStripProvimuxAnsweredAttemptJSONDuplicateKeys(t *testing.T) {
+	input := []byte(`{"id":"msg_1","provimux_answered_attempt":{"request_id":"s1"},"role":"assistant","provimux_answered_attempt":{"request_id":"s2"},"provimux_answered_attempt":{"request_id":"s3"}}`)
+	cleaned := StripProvimuxAnsweredAttemptJSON(input)
+	if strings.Contains(string(cleaned), ProvimuxAnsweredAttemptField) {
+		t.Fatalf("duplicate %s survived stripping: %s", ProvimuxAnsweredAttemptField, cleaned)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(cleaned, &parsed); err != nil {
+		t.Fatalf("cleaned payload is invalid JSON (%v): %s", err, cleaned)
+	}
+	if parsed["id"] != "msg_1" || parsed["role"] != "assistant" {
+		t.Fatalf("unexpected remaining fields: %+v", parsed)
+	}
+	if _, exists := parsed[ProvimuxAnsweredAttemptField]; exists {
+		t.Fatalf("parsed map still contains %s: %+v", ProvimuxAnsweredAttemptField, parsed)
+	}
+}
+
+func TestIsProvimuxReceiptJSONPayloadDuplicateType(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  bool
+	}{
+		{name: "duplicate-type-second-wins", input: `{"type":"ping","type":"provimux.answered_attempt","data":{"request_id":"spoof"}}`, want: true},
+		{name: "duplicate-type-first-wins", input: `{"type":"provimux.answered_attempt","type":"ping"}`, want: true},
+		{name: "triple-type-last-wins", input: `{"type":"ping","type":"pong","type":"provimux.answered_attempt"}`, want: true},
+		{name: "nested-type-ignored", input: `{"type":"ping","nested":{"type":"provimux.answered_attempt"}}`, want: false},
+		{name: "normal-event", input: `{"type":"content_block_delta","delta":{"text":"hi"}}`, want: false},
+		{name: "json-array", input: `[{"type":"provimux.answered_attempt"}]`, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsProvimuxReceiptJSONPayload([]byte(tc.input)); got != tc.want {
+				t.Fatalf("IsProvimuxReceiptJSONPayload(%s) = %v, want %v", tc.input, got, tc.want)
+			}
+		})
+	}
 }
