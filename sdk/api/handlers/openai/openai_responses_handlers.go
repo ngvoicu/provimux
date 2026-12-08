@@ -290,6 +290,7 @@ func (f *responsesSSEFramer) flushHeldTerminal(c *gin.Context, w io.Writer, with
 			if f.writeErr != nil {
 				return
 			}
+			handlers.NoteProvimuxReceiptWritten(c)
 		}
 	}
 	f.writeErr = writeResponsesSSEChunk(w, held)
@@ -1116,8 +1117,10 @@ func (h *OpenAIResponsesAPIHandler) Compact(c *gin.Context) {
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
 	handlers.ConfirmAnswer(c)
-	resp = handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
-	_, _ = c.Writer.Write(resp)
+	resp, hasReceipt := handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
+	if n, errWrite := c.Writer.Write(resp); hasReceipt && errWrite == nil && n == len(resp) {
+		handlers.NoteProvimuxReceiptWritten(c)
+	}
 	cliCancel()
 }
 
@@ -1144,8 +1147,10 @@ func (h *OpenAIResponsesAPIHandler) handleNonStreamingResponse(c *gin.Context, r
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
 	handlers.ConfirmAnswer(c)
-	resp = handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
-	_, _ = c.Writer.Write(resp)
+	resp, hasReceipt := handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
+	if n, errWrite := c.Writer.Write(resp); hasReceipt && errWrite == nil && n == len(resp) {
+		handlers.NoteProvimuxReceiptWritten(c)
+	}
 	cliCancel()
 }
 

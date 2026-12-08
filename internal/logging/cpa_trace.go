@@ -98,8 +98,9 @@ type cpaTraceState struct {
 	confirmed AuthStatement
 	// provimuxNegotiated marks a protocol-3 negotiated request whose HTTP headers carry
 	// X-Provimux-Request-Id in place of superseded X-Provimux-* credential headers.
-	provimuxNegotiated bool
-	provimuxRequestID  string
+	provimuxNegotiated   bool
+	provimuxRequestID    string
+	provimuxReceiptNoted bool
 }
 
 func trimmedAuthStatement(statement AuthStatement) AuthStatement {
@@ -266,6 +267,31 @@ func SetGinProvimuxNegotiated(c *gin.Context, requestID string) {
 	ginCPATraceState(c).setProvimuxNegotiation(true, requestID)
 }
 
+// NoteGinProvimuxReceiptWritten records the request's confirmed statement once,
+// after a protocol-3 negotiated HTTP response writes a non-empty receipt.
+func NoteGinProvimuxReceiptWritten(c *gin.Context) {
+	if c == nil {
+		return
+	}
+	value, exists := c.Get(ginCPATraceStateKey)
+	if !exists {
+		return
+	}
+	state, _ := value.(*cpaTraceState)
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	if !state.provimuxNegotiated || state.provimuxReceiptNoted {
+		state.mu.Unlock()
+		return
+	}
+	state.provimuxReceiptNoted = true
+	statement := state.confirmed
+	state.mu.Unlock()
+	ProvimuxNoteWritten(statement)
+}
+
 // GetGinCPATraceID returns the trace ID stored for the current request.
 func GetGinCPATraceID(c *gin.Context) string {
 	if c == nil {
@@ -357,9 +383,10 @@ func (w *cpaTraceResponseWriter) applyTraceHeader() {
 	}
 	if negotiated, provimuxReqID := w.state.getProvimuxNegotiation(); negotiated {
 		SetProvimuxNegotiatedHeaders(w.ResponseWriter.Header(), provimuxReqID)
+		w.provimux.applied = AuthStatement{}
 	} else {
 		w.ResponseWriter.Header().Del(ProvimuxRequestIDHeader)
 		SetProvimuxAnswerHeaders(w.ResponseWriter.Header(), statement) // Provimux: from the same statement (answered-by.md 5)
+		w.provimux.applied = statement
 	}
-	w.provimux.applied = statement
 }
