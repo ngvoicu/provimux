@@ -38,7 +38,7 @@ func claudeSSEEventLen(b []byte) int {
 	}
 }
 
-func claudeSSEEventNameAndType(ev []byte) (eventName, payloadType string) {
+func claudeSSEEventParts(ev []byte) (eventName string, data []byte) {
 	var dataParts [][]byte
 	for _, rawLine := range bytes.Split(ev, []byte("\n")) {
 		line := bytes.TrimSpace(bytes.TrimRight(rawLine, "\r"))
@@ -57,17 +57,22 @@ func claudeSSEEventNameAndType(ev []byte) (eventName, payloadType string) {
 		}
 	}
 	if len(dataParts) > 0 {
-		joined := bytes.Join(dataParts, []byte("\n"))
-		if ojson.ValidBytes(joined) {
-			payloadType = ojson.GetBytesNoCopy(joined, "type").String()
-		}
+		data = bytes.Join(dataParts, []byte("\n"))
+	}
+	return eventName, data
+}
+
+func claudeSSEEventNameAndType(ev []byte) (eventName, payloadType string) {
+	eventName, joined := claudeSSEEventParts(ev)
+	if len(joined) > 0 && ojson.ValidBytes(joined) {
+		payloadType = ojson.GetBytesNoCopy(joined, "type").String()
 	}
 	return eventName, payloadType
 }
 
 func isProvimuxReceiptSSEEvent(ev []byte) bool {
-	eventName, payloadType := claudeSSEEventNameAndType(ev)
-	return eventName == handlers.ProvimuxAnsweredAttemptEvent || payloadType == handlers.ProvimuxAnsweredAttemptEvent
+	eventName, joined := claudeSSEEventParts(ev)
+	return eventName == handlers.ProvimuxAnsweredAttemptEvent || handlers.IsProvimuxReceiptJSONPayload(joined)
 }
 
 func isClaudeMessageStopSSEEvent(ev []byte) bool {
