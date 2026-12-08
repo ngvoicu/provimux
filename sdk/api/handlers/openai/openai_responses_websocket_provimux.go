@@ -18,21 +18,12 @@ import (
 // frame. Upstream provimux_* and provimux_request_id fields are always removed.
 
 // removeResponsesWebsocketProvimux removes from a response.created event every provimux_* field of the statement and
-// any provimux_request_id an upstream may have put there.
+// any provimux_request_id an upstream may have put there, including duplicate top-level keys.
 func removeResponsesWebsocketProvimux(payload []byte) []byte {
 	for _, name := range logging.ProvimuxFieldNames() {
-		if !ojson.GetBytesNoCopy(payload, name.Field).Exists() {
-			continue
-		}
-		if removed, errDelete := ojson.DeleteBytes(payload, name.Field); errDelete == nil {
-			payload = removed
-		}
+		payload = handlers.DeleteAllTopLevelJSONField(payload, name.Field)
 	}
-	if ojson.GetBytesNoCopy(payload, handlers.ProvimuxRequestIDField).Exists() {
-		if removed, errDelete := ojson.DeleteBytes(payload, handlers.ProvimuxRequestIDField); errDelete == nil {
-			payload = removed
-		}
-	}
+	payload = handlers.DeleteAllTopLevelJSONField(payload, handlers.ProvimuxRequestIDField)
 	return payload
 }
 

@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
@@ -185,17 +186,51 @@ func ProvimuxAnsweredAttemptWSFrame(ctx context.Context, stmt logging.AuthStatem
 	return raw
 }
 
-// StripProvimuxAnsweredAttemptJSON removes any upstream-supplied
-// provimux_answered_attempt field from a JSON object payload.
-func StripProvimuxAnsweredAttemptJSON(body []byte) []byte {
+// DeleteAllTopLevelJSONField removes every top-level occurrence of field from
+// a JSON object payload so duplicate keys cannot bypass first-key-wins lookups.
+func DeleteAllTopLevelJSONField(body []byte, field string) []byte {
 	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 || trimmed[0] != '{' || !ojson.GetBytesNoCopy(body, ProvimuxAnsweredAttemptField).Exists() {
+	if len(trimmed) == 0 || trimmed[0] != '{' || field == "" {
 		return body
 	}
-	if cleaned, err := ojson.DeleteBytes(body, ProvimuxAnsweredAttemptField); err == nil {
-		return cleaned
+	maxIter := len(body)/len(field) + 1
+	for i := 0; i < maxIter && ojson.GetBytesNoCopy(body, field).Exists(); i++ {
+		cleaned, err := ojson.DeleteBytes(body, field)
+		if err != nil || len(cleaned) >= len(body) {
+			break
+		}
+		body = cleaned
 	}
 	return body
+}
+
+// IsProvimuxReceiptJSONPayload reports whether payload is a JSON object with
+// any top-level "type" member matching ProvimuxAnsweredAttemptEvent, scanning
+// every top-level key so duplicate "type" members cannot hide a spoofed frame.
+func IsProvimuxReceiptJSONPayload(payload []byte) bool {
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	parsed := ojson.ParseBytes(trimmed)
+	if !parsed.IsObject() {
+		return false
+	}
+	matched := false
+	parsed.ForEach(func(key, value ojson.Result) bool {
+		if key.String() == "type" && value.Type == ojson.String && strings.TrimSpace(value.String()) == ProvimuxAnsweredAttemptEvent {
+			matched = true
+			return false
+		}
+		return true
+	})
+	return matched
+}
+
+// StripProvimuxAnsweredAttemptJSON removes every upstream-supplied top-level
+// provimux_answered_attempt field from a JSON object payload.
+func StripProvimuxAnsweredAttemptJSON(body []byte) []byte {
+	return DeleteAllTopLevelJSONField(body, ProvimuxAnsweredAttemptField)
 }
 
 // NoteProvimuxReceiptWritten records the request's confirmed AuthStatement once
