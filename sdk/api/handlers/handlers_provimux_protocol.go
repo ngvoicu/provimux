@@ -141,6 +141,19 @@ func ProvimuxRejectUnsupportedProtocolMiddleware() gin.HandlerFunc {
 	}
 }
 
+// ProvimuxRejectProtocolMiddleware rejects authenticated requests carrying any
+// X-Provimux-Protocol revision (including version 3) with HTTP 406 on routes
+// that do not implement protocol-3 receipts or model-list framing.
+func ProvimuxRejectProtocolMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if ProvimuxProtocolUnsupported(c) || ProvimuxProtocolNegotiated(c) {
+			WriteProvimuxProtocolNotAcceptable(c)
+			return
+		}
+		c.Next()
+	}
+}
+
 // StripProvimuxProtocolHeader removes any X-Provimux-Protocol header from hdr.
 func StripProvimuxProtocolHeader(hdr http.Header) {
 	if hdr == nil {
