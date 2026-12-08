@@ -423,7 +423,7 @@ func (f *responsesSSEFramer) repairFrame(frame []byte) []byte {
 		return frame
 	}
 	payloadType := strings.TrimSpace(ojson.GetBytesNoCopy(payload, "type").String())
-	if f.shouldFilterPrivateEvent(streamEvent, payloadType) {
+	if f.shouldFilterPrivateEvent(streamEvent, payloadType) || (f != nil && f.provimuxNegotiated && handlers.IsProvimuxReceiptJSONPayload(payload)) {
 		f.recordDroppedSequence(payload, true)
 		return nil
 	}
