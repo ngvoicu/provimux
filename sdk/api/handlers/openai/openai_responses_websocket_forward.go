@@ -448,7 +448,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					opts.localInterrupt.deactivate()
 				}
 				markDownstreamCommitted()
-				if opts.provimuxNegotiated && isResponsesWebsocketCompletionEvent(eventType) {
+				isReceiptTerminal := isResponsesWebsocketCompletionEvent(eventType) ||
+					(eventType == "response.incomplete" && responsesPayloadIsMaxOutputTokensIncomplete(payloads[i]))
+				if opts.provimuxNegotiated && isReceiptTerminal {
 					if opts.duplexStream != nil && opts.duplexStream() {
 						if settled, okSettled := cliproxyexecutor.ProvimuxSettleDuplexTurn(opts.provimuxCtx, currentTurnRequestID); okSettled {
 							if receiptFrame := handlers.ProvimuxAnsweredAttemptWSFrame(opts.provimuxCtx, opts.authStatement(), settled); len(receiptFrame) > 0 {

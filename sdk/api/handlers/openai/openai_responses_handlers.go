@@ -70,9 +70,10 @@ type responsesSSEFramer struct {
 	outputItems          map[int][]byte
 	outputOrder          []int
 	unindexedOutputItems [][]byte
-	lastEvent            string
-	terminalEvent        string
-	terminalError        *interfaces.ErrorMessage
+	lastEvent               string
+	terminalEvent           string
+	terminalMaxOutputTokens bool
+	terminalError           *interfaces.ErrorMessage
 	failureEvent         string
 	isCodexClient        bool
 	dataFrames           int
@@ -246,6 +247,92 @@ func (f *responsesSSEFramer) Flush(w io.Writer) {
 	f.syntheticBreaks = f.syntheticBreaks[:0]
 }
 
+func (f *responsesSSEFramer) shouldHoldTerminalForReceipt() bool {
+	if f == nil || !f.provimuxNegotiated || f.terminalError != nil {
+		return false
+	}
+	switch f.terminalEvent {
+	case "response.completed", "response.done":
+		return true
+	case "response.incomplete":
+		return f.terminalMaxOutputTokens
+	default:
+		return false
+	}
+}
+
+func responsesPayloadIsMaxOutputTokensIncomplete(payload []byte) bool {
+	if len(payload) == 0 || !ojson.ValidBytes(payload) {
+		return false
+	}
+	root := ojson.ParseBytes(payload)
+	if !root.IsObject() {
+		return false
+	}
+	var respResult ojson.Result
+	typeCount, respCount := 0, 0
+	invalid := false
+	root.ForEach(func(key, value ojson.Result) bool {
+		switch key.String() {
+		case "type":
+			typeCount++
+			if typeCount > 1 || value.Type != ojson.String {
+				invalid = true
+				return false
+			}
+		case "error":
+			if value.Type != ojson.Null {
+				invalid = true
+				return false
+			}
+		case "response":
+			respCount++
+			respResult = value
+		}
+		return true
+	})
+	if invalid || respCount != 1 || !respResult.IsObject() {
+		return false
+	}
+	var detailsResult ojson.Result
+	detailsCount := 0
+	respResult.ForEach(func(key, value ojson.Result) bool {
+		switch key.String() {
+		case "error":
+			if value.Type != ojson.Null {
+				invalid = true
+				return false
+			}
+		case "status":
+			if value.Type != ojson.String {
+				invalid = true
+				return false
+			}
+			if st := strings.ToLower(strings.TrimSpace(value.String())); st != "" && st != "incomplete" {
+				invalid = true
+				return false
+			}
+		case "incomplete_details":
+			detailsCount++
+			detailsResult = value
+		}
+		return true
+	})
+	if invalid || detailsCount != 1 || !detailsResult.IsObject() {
+		return false
+	}
+	reasonCount := 0
+	reasonOK := false
+	detailsResult.ForEach(func(key, value ojson.Result) bool {
+		if key.String() == "reason" {
+			reasonCount++
+			reasonOK = value.Type == ojson.String && strings.TrimSpace(value.String()) == "max_output_tokens"
+		}
+		return true
+	})
+	return reasonCount == 1 && reasonOK
+}
+
 func (f *responsesSSEFramer) writeFrame(w io.Writer, frame []byte) {
 	if f.writeErr != nil {
 		return
@@ -254,7 +341,7 @@ func (f *responsesSSEFramer) writeFrame(w io.Writer, frame []byte) {
 	if len(repaired) == 0 {
 		return
 	}
-	if f.provimuxNegotiated && (f.terminalEvent == "response.completed" || f.terminalEvent == "response.done") && f.terminalError == nil {
+	if f.shouldHoldTerminalForReceipt() {
 		if len(f.heldTerminal) > 0 {
 			f.writeErr = writeResponsesSSEChunk(w, f.heldTerminal)
 			f.heldTerminal = nil
@@ -284,7 +371,7 @@ func (f *responsesSSEFramer) flushHeldTerminal(c *gin.Context, w io.Writer, with
 	if f.writeErr != nil {
 		return
 	}
-	if withReceipt && f.provimuxNegotiated && f.terminalError == nil {
+	if withReceipt && f.shouldHoldTerminalForReceipt() {
 		if receipt := handlers.ProvimuxAnsweredAttemptSSE(c, f.provimuxCtx); len(receipt) > 0 {
 			f.writeErr = writeResponsesSSEChunk(w, receipt)
 			if f.writeErr != nil {
@@ -378,6 +465,7 @@ func (f *responsesSSEFramer) repairFrame(frame []byte) []byte {
 	}
 	if responsesSSETerminalEvent(eventType) {
 		f.terminalEvent = eventType
+		f.terminalMaxOutputTokens = eventType == "response.incomplete" && responsesPayloadIsMaxOutputTokensIncomplete(payload)
 	}
 
 	switch eventType {
@@ -490,6 +578,7 @@ func (f *responsesSSEFramer) repairErrorPayload(payload []byte) []byte {
 		failureEvent = "error"
 	}
 	f.terminalEvent = failureEvent
+	f.terminalMaxOutputTokens = false
 	errText := responsesStreamErrorText(errMsg, status)
 	seq := 0
 	if s := ojson.GetBytesNoCopy(payload, "sequence_number"); s.Exists() {
