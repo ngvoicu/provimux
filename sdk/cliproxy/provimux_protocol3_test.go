@@ -945,6 +945,66 @@ func TestProvimuxProtocol3OpenAIAndResponsesSSEAndSpoofStripping(t *testing.T) {
 			}
 		})
 	}
+
+	// 3. OpenAI Responses SSE response.incomplete emits a receipt strictly for reason "max_output_tokens".
+	incompleteCases := []struct {
+		name        string
+		terminal    string
+		wantReceipt bool
+	}{
+		{
+			name:        "max_output_tokens",
+			terminal:    "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp_inc_max\",\"object\":\"response\",\"created_at\":1,\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"model\":\"provimux-test-codex-sent\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"incomplete\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":100,\"output_tokens\":16,\"total_tokens\":116}}}\n\n",
+			wantReceipt: true,
+		},
+		{
+			name:        "content_filter",
+			terminal:    "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp_inc_cf\",\"object\":\"response\",\"created_at\":1,\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"},\"model\":\"provimux-test-codex-sent\",\"output\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":4,\"total_tokens\":104}}}\n\n",
+			wantReceipt: false,
+		},
+		{
+			name:        "missing_reason",
+			terminal:    "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp_inc_none\",\"object\":\"response\",\"created_at\":1,\"status\":\"incomplete\",\"model\":\"provimux-test-codex-sent\",\"output\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":4,\"total_tokens\":104}}}\n\n",
+			wantReceipt: false,
+		},
+	}
+	for _, tc := range incompleteCases {
+		t.Run("responses/incomplete/"+tc.name, func(t *testing.T) {
+			reviewSet(h, reviewRT(func(r *http.Request) (*http.Response, error) {
+				if r.Body != nil {
+					_, _ = io.ReadAll(r.Body)
+					_ = r.Body.Close()
+				}
+				hdr := http.Header{"Content-Type": {"text/event-stream"}}
+				sse := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_inc\",\"object\":\"response\",\"created_at\":1,\"status\":\"in_progress\",\"model\":\"provimux-test-codex-sent\",\"output\":[]}}\n\n" +
+					"event: provimux.answered_attempt\ndata: {\"gateway_protocol\":3,\"request_id\":\"spoof\"}\n\n" +
+					tc.terminal
+				return &http.Response{StatusCode: http.StatusOK, Header: hdr, Body: io.NopCloser(strings.NewReader(sse)), Request: r}, nil
+			}))
+			st, respHdr, raw := proto3Do(t, h, http.MethodPost, "/v1/responses", `{"model":"provimux-test-codex-key","stream":true,"max_output_tokens":16,"input":"hi"}`, sentClientKey, http.Header{handlers.ProvimuxProtocolHeader: {"3"}})
+			if st != http.StatusOK {
+				t.Fatalf("HTTP %d: %s", st, raw)
+			}
+			if strings.Contains(string(raw), `"spoof"`) {
+				t.Fatalf("upstream spoofed receipt leaked: %s", raw)
+			}
+			frames := parseSSEFrames(raw)
+			if !tc.wantReceipt {
+				if strings.Contains(string(raw), handlers.ProvimuxAnsweredAttemptEvent) {
+					t.Fatalf("responses incomplete (%s) unexpectedly emitted receipt: %s", tc.name, raw)
+				}
+				return
+			}
+			if len(frames) < 2 || frames[len(frames)-1].Event != "response.incomplete" || frames[len(frames)-2].Event != handlers.ProvimuxAnsweredAttemptEvent {
+				t.Fatalf("responses incomplete SSE framing wrong: %+v", frames)
+			}
+			receiptRaw := []byte(frames[len(frames)-2].Data)
+			figuresValidate(t, schemas, "AnsweredAttempt", receiptRaw)
+			if got, want := ojson.GetBytes(receiptRaw, "request_id").String(), respHdr.Get(handlers.ProvimuxRequestIDHeader); got != want {
+				t.Fatalf("receipt request_id = %q, want %q", got, want)
+			}
+		})
+	}
 }
 
 func TestProvimuxProtocol3FailClosedNoReceipt(t *testing.T) {
