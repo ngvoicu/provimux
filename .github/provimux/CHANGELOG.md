@@ -5,6 +5,41 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.17-pmx.2 (2026-12-09)
+
+- **Protocol-3 confirmation across keep-alives and receipt-gated history:** Preserves confirmed
+  `AuthStatement` tracking on negotiated protocol-3 requests even after a keep-alive flush commits HTTP
+  response headers (without modifying committed headers), and skips header-commit answered-history notes on
+  negotiated HTTP calls so answered history is recorded once across Claude, keeper, OpenAI Chat/Completions,
+  and Responses JSON and SSE handlers only after a non-empty receipt is written.
+- **Fail-closed protocol-3 rejection on unsupported routes:** Rejects protocol-3 negotiation with HTTP 406 on
+  the `/v1beta` route group (`GET /v1beta/models*`, `:generateContent`, `:streamGenerateContent`,
+  `:countTokens`, and `/v1beta/interactions`) and `POST /v1/messages/count_tokens`, including isolated direct
+  handler mounts, keeping HTTP 401 auth checks ahead of 406 and leaving unnegotiated requests unchanged.
+- **Duplicate-key hardening for protocol-3 receipts:** Strips every top-level occurrence of reserved receipt
+  and Responses WebSocket Provimux fields instead of only the first key, and scans all top-level `"type"`
+  members when filtering upstream Claude SSE, OpenAI Chat SSE, Responses SSE, and Responses WebSocket frames.
+- **Protocol-3 receipts for Responses `max_output_tokens` incomplete terminals:** Holds `response.incomplete`
+  SSE frames and gates negotiated Responses WebSocket completion forwarding and stream settlement so an
+  error-free incomplete reply with a single `incomplete_details.reason` of `"max_output_tokens"` settles and
+  emits `provimux.answered_attempt`, leaving other incomplete reasons, embedded errors, conflicting duplicate
+  keys, and completed/done/failed behavior unchanged.
+- **Bounded request body decompression defaults:** Applies a 64 MiB fallback decompressed limit (returning
+  HTTP 413 on overflow) when `server.max-request-body-bytes` is unset or non-positive, configures zstd decoding
+  with concurrency 1, low-memory mode, and an 8 MiB max window, and joins repeated `Content-Encoding` headers
+  while capping chained non-identity layers at 2 without falling through to raw JSON.
+- **Strict Devin expected-entry gating:** Enables `devin/<model>` expected entries for Devin OAuth credentials
+  only when the resolved live endpoint matches the default Devin host with HTTPS/default-port validation,
+  explicit fast suffixes (`-fast`, `(fast)`, `(<level>-fast)`, `:fast`, `:<level>-fast`) are absent from the
+  raw upstream model name, and every standard non-fast wire variant (standard levels, catalog thinking levels,
+  and budget-conversion boundary budgets) resolves to the same catalog entry model; other unenabled providers
+  continue returning empty expected entries.
+- **README and branding docs updates:** Applies a plain-words pass to `.github/README.md`, updates model-list
+  references from retired query parameters and contract 2 to negotiated protocol 3 (adding `Restarts` to the
+  console page lists and aligning per-key session-affinity scoping notes), documents Savings v2 per-receipt
+  conditional rates and `valuations.{charged,reference,listed}` covered sums, adds the Homebrew `etc/readings`
+  path to uninstall instructions, clarifies screenshot alt text, and refreshes the social preview image.
+
 ## v8.1.17-pmx.1 (2026-12-06)
 
 - **Synced onto CLIProxyAPI v8.1.17 (55 upstream commits since v8.1.15, including v8.1.16):** Rebased the
