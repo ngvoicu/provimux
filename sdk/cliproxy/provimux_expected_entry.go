@@ -10,7 +10,9 @@ import (
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -28,12 +30,17 @@ import (
 //   - no payload rule of the configuration can write, remove or replace the model (they run last, on the finished body);
 //   - the host is fixed: the executor's default host, or the account's base URL, over https on the default port;
 //   - the executor sends that model to that host as it is. The Claude, Codex, Gemini, xAI and OpenAI-compatible
-//     executors do. The Antigravity (a variant chosen from its stored catalog per request), Devin (an effort variant),
-//     Vertex (a route chosen by the alias), Copilot (the route's id), Meta (a base URL it may mint), Kimi and AI Studio
-//     executors do not, and a Codex login with the second sign-in chooses its host by the client: none for them.
+//     executors do. A Devin OAuth login returns an expected entry only when its host is server.codeium.com, the
+//     upstream model does not explicitly select fast mode, and every standard (non-fast) wire UID
+//     helps.ResolveDevinChatModelUID can emit resolves to that single devin/<model> entry in the held catalog (explicit
+//     opt-in fast-mode rewrites are excluded from standard offer.variants and remain unattributed on the wire answer if
+//     requested, since expected is never written onto answers). The Antigravity (a variant chosen from its stored
+//     catalog per request), Vertex (a route chosen by the alias), Copilot (the route's id), Meta (a base URL it may
+//     mint), Kimi and AI Studio executors do not, and a Codex login with the second sign-in chooses its host by the
+//     client: none for them.
 //
 // Then the entry is the map's (modellists.EntryProvider) for that host, kind and signer, and the model as EntryModel
-// reads it, as an answer's would be.
+// reads it (or devinExpectedEntryModel for Devin), as an answer's would be.
 
 // provimuxExpectedConfig is the configuration in force, for the payload rules.
 var provimuxExpectedConfig atomic.Pointer[config.Config]
@@ -54,6 +61,7 @@ func provimuxExpectedEntry(m *coreauth.Manager, auth *coreauth.Auth, model strin
 	if !ok || provimuxModelMayGoUnnamed(kind, auth, model, upstream) {
 		return ""
 	}
+	rawUpstream := upstream
 	if parsed := thinking.ParseSuffix(upstream); parsed.HasSuffix {
 		upstream = parsed.ModelName // the executors send the model without its thinking suffix
 	}
@@ -66,6 +74,9 @@ func provimuxExpectedEntry(m *coreauth.Manager, auth *coreauth.Auth, model strin
 	if provider == "" || provider == "xai" && !provimuxPaidXAI(auth) {
 		return ""
 	}
+	if provider == "devin" {
+		return modellists.EntryRef(provider, devinExpectedEntryModel(m.ProvimuxCatalog(), rawUpstream))
+	}
 	return modellists.EntryRef(provider, m.ProvimuxCatalog().ResolveEntryModel(provider, upstream))
 }
 
@@ -73,7 +84,7 @@ func provimuxExpectedEntry(m *coreauth.Manager, auth *coreauth.Auth, model strin
 // base URL when it has one (https on the default port), else the executor's default host. false where the executor
 // decides the host otherwise.
 func provimuxExpectedHost(auth *coreauth.Auth, kind, authKind string) (string, bool) {
-	// The base URL as the executor reads it: its attribute; for xAI, else its metadata.
+	// The base URL as the executor reads it: its attribute; for xAI, else its metadata; for Devin, devinLiveCredentials.
 	base := strings.TrimSpace(auth.Attributes["base_url"])
 	if base == "" && kind == "xai" {
 		if value, okValue := auth.Metadata["base_url"].(string); okValue {
@@ -89,6 +100,11 @@ func provimuxExpectedHost(auth *coreauth.Auth, kind, authKind string) (string, b
 			return "", false // the second sign-in: the host follows the client
 		}
 		fallback = "https://chatgpt.com/backend-api/codex"
+	case "devin":
+		if authKind != "oauth" {
+			return "", false
+		}
+		_, base, _ = devinLiveCredentials(auth)
 	case "gemini":
 		if authKind != "apikey" {
 			return "", false
@@ -111,6 +127,123 @@ func provimuxExpectedHost(auth *coreauth.Auth, kind, authKind string) (string, b
 		return "", false
 	}
 	return strings.ToLower(parsed.Hostname()), true
+}
+
+var (
+	devinStandardProbeLevels  = []string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max", "auto"}
+	devinStandardProbeBudgets = []int{
+		0,
+		thinking.ThresholdMinimal,
+		thinking.ThresholdLow,
+		thinking.ThresholdMedium,
+		thinking.ThresholdHigh,
+		thinking.ThresholdXHigh,
+		thinking.ThresholdXHigh + 1,
+	}
+)
+
+func isDevinFastToken(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	return lower == "fast" || strings.HasSuffix(lower, "-fast")
+}
+
+// devinExpectedEntryModel returns the single canonical Devin entry model in catalog shared by every standard
+// (non-fast) wire UID helps.ResolveDevinChatModelUID can emit for upstream, or "" when catalog is absent, upstream
+// explicitly asks for fast mode, any emitted UID is unmapped (or fast), or two emitted UIDs map to different entries.
+func devinExpectedEntryModel(catalog *readings.Catalog, upstream string) string {
+	trimmed := strings.TrimSpace(upstream)
+	if catalog == nil || trimmed == "" {
+		return ""
+	}
+	cleanModel := trimmed
+	if len(cleanModel) >= len("devin/") && strings.EqualFold(cleanModel[:len("devin/")], "devin/") {
+		cleanModel = cleanModel[len("devin/"):]
+	}
+	baseModel := cleanModel
+	if parsed := thinking.ParseSuffix(cleanModel); parsed.HasSuffix {
+		if isDevinFastToken(parsed.RawSuffix) {
+			return ""
+		}
+		baseModel = strings.TrimSpace(parsed.ModelName)
+	} else if colonIdx := strings.LastIndex(cleanModel, ":"); colonIdx != -1 {
+		if isDevinFastToken(cleanModel[colonIdx+1:]) {
+			return ""
+		}
+		baseModel = strings.TrimSpace(cleanModel[:colonIdx])
+	}
+	if baseModel == "" || isDevinFastToken(cleanModel) || isDevinFastToken(baseModel) {
+		return ""
+	}
+
+	levels := make([]string, 0, len(devinStandardProbeLevels))
+	seenLevels := make(map[string]struct{}, len(devinStandardProbeLevels))
+	addLevel := func(level string) {
+		key := strings.ToLower(strings.TrimSpace(level))
+		if isDevinFastToken(key) {
+			return
+		}
+		if _, dup := seenLevels[key]; dup {
+			return
+		}
+		seenLevels[key] = struct{}{}
+		levels = append(levels, level)
+	}
+	for _, level := range devinStandardProbeLevels {
+		addLevel(level)
+	}
+	lowerBase := strings.ToLower(baseModel)
+	canonicalBase := strings.ReplaceAll(lowerBase, ".", "-")
+	if canonicalBase == "gemini-3-flash" {
+		canonicalBase = "gemini-3-8-flash"
+	}
+	infos := []*registry.ModelInfo{
+		registry.LookupDevinModel(canonicalBase),
+		registry.LookupModelInfo(baseModel, "devin"),
+		registry.LookupModelInfo("devin/"+baseModel, "devin"),
+	}
+	if lowerBase != canonicalBase {
+		infos = append(infos, registry.LookupDevinModel(lowerBase))
+	}
+	for _, info := range infos {
+		if info == nil || info.Thinking == nil {
+			continue
+		}
+		for _, level := range info.Thinking.Levels {
+			addLevel(level)
+		}
+	}
+
+	var want string
+	seenUIDs := make(map[string]struct{}, len(levels))
+	check := func(uid string) bool {
+		if isDevinFastToken(uid) {
+			return false
+		}
+		if _, dup := seenUIDs[uid]; dup {
+			return true
+		}
+		seenUIDs[uid] = struct{}{}
+		got := catalog.ResolveEntryModel("devin", uid)
+		if got == "" {
+			return false
+		}
+		if want == "" {
+			want = got
+			return true
+		}
+		return got == want
+	}
+	for _, level := range levels {
+		if !check(helps.ResolveDevinChatModelUID(trimmed, level, 0)) {
+			return ""
+		}
+	}
+	for _, budget := range devinStandardProbeBudgets {
+		if !check(helps.ResolveDevinChatModelUID(trimmed, "", budget)) {
+			return ""
+		}
+	}
+	return want
 }
 
 // provimuxExpectedSigner is the credential header the request carries, where the map reads one (Claude on
