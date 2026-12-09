@@ -399,6 +399,8 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 		var failed bool
 		var sawCompleted bool
 		var sawIncomplete bool
+		var sawResponsesMaxOutputTokens bool
+		var sawOtherIncomplete bool
 		var completionTracker streamCompletionTracker
 		var recordedSuccess bool
 		var outcomeState atomic.Int32
@@ -432,7 +434,8 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 		defer close(out)
 		if len(settlement) != 0 {
 			defer func() {
-				cliproxyexecutor.ProvimuxFinishDispatch(settlement[0], !failed && sawCompleted && !sawIncomplete && (ctx == nil || ctx.Err() == nil))
+				confirmed := !failed && !sawOtherIncomplete && (sawCompleted || sawResponsesMaxOutputTokens) && (ctx == nil || ctx.Err() == nil)
+				cliproxyexecutor.ProvimuxFinishDispatch(settlement[0], confirmed)
 			}()
 		}
 		if cancelAttempt != nil {
@@ -515,18 +518,31 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 					return true
 				}
 			}
-			if chunk.Incomplete {
-				sawIncomplete = true
-			}
 			if len(chunk.Payload) == 0 {
+				if chunk.Incomplete {
+					sawIncomplete = true
+					sawOtherIncomplete = true
+				}
 				return true
 			}
-			completedChunk, incompleteChunk := completionTracker.Observe(chunk.Payload)
+			completedChunk, incompleteChunk, maxOutChunk, otherIncompChunk := completionTracker.observeDetailed(chunk.Payload)
 			if completedChunk {
 				sawCompleted = true
 			}
 			if incompleteChunk {
 				sawIncomplete = true
+			}
+			if maxOutChunk {
+				sawResponsesMaxOutputTokens = true
+			}
+			if otherIncompChunk {
+				sawOtherIncomplete = true
+			}
+			if chunk.Incomplete {
+				sawIncomplete = true
+				if !maxOutChunk || otherIncompChunk {
+					sawOtherIncomplete = true
+				}
 			}
 			payload := rewriteForceMappedStreamChunk(rewriter, chunk.Payload)
 			if len(payload) == 0 {
@@ -612,12 +628,18 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 				return
 			}
 		}
-		if comp, incomp := completionTracker.Flush(); comp || incomp {
+		if comp, incomp, maxOut, otherIncomp := completionTracker.flushDetailed(); comp || incomp {
 			if comp {
 				sawCompleted = true
 			}
 			if incomp {
 				sawIncomplete = true
+			}
+			if maxOut {
+				sawResponsesMaxOutputTokens = true
+			}
+			if otherIncomp {
+				sawOtherIncomplete = true
 			}
 		}
 		if forward {
@@ -628,12 +650,18 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 				if !emit(tailChunk) {
 					return
 				}
-				if comp, incomp := completionTracker.Flush(); comp || incomp {
+				if comp, incomp, maxOut, otherIncomp := completionTracker.flushDetailed(); comp || incomp {
 					if comp {
 						sawCompleted = true
 					}
 					if incomp {
 						sawIncomplete = true
+					}
+					if maxOut {
+						sawResponsesMaxOutputTokens = true
+					}
+					if otherIncomp {
+						sawOtherIncomplete = true
 					}
 				}
 			}
@@ -652,11 +680,22 @@ type streamCompletionTracker struct {
 }
 
 func (s *streamCompletionTracker) Observe(payload []byte) (completed, incomplete bool) {
+	completed, incomplete, _, _ = s.observeDetailed(payload)
+	return completed, incomplete
+}
+
+func (s *streamCompletionTracker) observeDetailed(payload []byte) (completed, incomplete, maxOutputTokens, otherIncomplete bool) {
 	if len(payload) == 0 {
-		return false, false
+		return false, false, false, false
 	}
 	if len(s.lineBuf) == 0 && payload[len(payload)-1] == '\n' {
-		return streamPayloadCompletionFlags(payload)
+		return streamPayloadCompletionFlagsDetailed(payload)
+	}
+	merge := func(c, i, m, o bool) {
+		completed = completed || c
+		incomplete = incomplete || i
+		maxOutputTokens = maxOutputTokens || m
+		otherIncomplete = otherIncomplete || o
 	}
 	s.lineBuf = append(s.lineBuf, payload...)
 	for {
@@ -666,13 +705,7 @@ func (s *streamCompletionTracker) Observe(payload []byte) (completed, incomplete
 		}
 		line := s.lineBuf[:idx+1]
 		s.lineBuf = s.lineBuf[idx+1:]
-		comp, incomp := streamPayloadCompletionFlags(line)
-		if comp {
-			completed = true
-		}
-		if incomp {
-			incomplete = true
-		}
+		merge(streamPayloadCompletionFlagsDetailed(line))
 	}
 	if len(s.lineBuf) > 0 {
 		trimmed := bytes.TrimSpace(s.lineBuf)
@@ -681,22 +714,16 @@ func (s *streamCompletionTracker) Observe(payload []byte) (completed, incomplete
 			data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte("data:")))
 		}
 		if len(data) >= 2 && data[0] == '{' && data[len(data)-1] == '}' && json.Valid(data) {
-			comp, incomp := jsonObjectCompletionFlags(data)
-			if comp {
-				completed = true
-			}
-			if incomp {
-				incomplete = true
-			}
+			merge(jsonObjectCompletionFlagsDetailed(data))
 			s.lineBuf = nil
-			return completed, incomplete
+			return completed, incomplete, maxOutputTokens, otherIncomplete
 		}
 		const maxLineBuf = 1 << 20
 		if !mayBeCompletionLinePrefix(s.lineBuf) || len(s.lineBuf) > maxLineBuf {
 			s.lineBuf = nil
 		}
 	}
-	return completed, incomplete
+	return completed, incomplete, maxOutputTokens, otherIncomplete
 }
 
 func mayBeCompletionLinePrefix(buf []byte) bool {
@@ -719,17 +746,27 @@ func mayBeCompletionLinePrefix(buf []byte) bool {
 }
 
 func (s *streamCompletionTracker) Flush() (completed, incomplete bool) {
+	completed, incomplete, _, _ = s.flushDetailed()
+	return completed, incomplete
+}
+
+func (s *streamCompletionTracker) flushDetailed() (completed, incomplete, maxOutputTokens, otherIncomplete bool) {
 	if len(s.lineBuf) == 0 {
-		return false, false
+		return false, false, false, false
 	}
 	rem := s.lineBuf
 	s.lineBuf = nil
-	return streamPayloadCompletionFlags(rem)
+	return streamPayloadCompletionFlagsDetailed(rem)
 }
 
 func streamPayloadCompletionFlags(payload []byte) (completed, incomplete bool) {
+	completed, incomplete, _, _ = streamPayloadCompletionFlagsDetailed(payload)
+	return completed, incomplete
+}
+
+func streamPayloadCompletionFlagsDetailed(payload []byte) (completed, incomplete, maxOutputTokens, otherIncomplete bool) {
 	if len(payload) == 0 {
-		return false, false
+		return false, false, false, false
 	}
 	for _, rawLine := range bytes.Split(payload, []byte("\n")) {
 		line := bytes.TrimSpace(rawLine)
@@ -746,15 +783,121 @@ func streamPayloadCompletionFlags(payload []byte) (completed, incomplete bool) {
 		if len(data) < 2 || data[0] != '{' || data[len(data)-1] != '}' {
 			continue
 		}
-		comp, incomp := jsonObjectCompletionFlags(data)
+		comp, incomp, maxOut, otherIncomp := jsonObjectCompletionFlagsDetailed(data)
 		if comp {
 			completed = true
 		}
 		if incomp {
 			incomplete = true
 		}
+		if maxOut {
+			maxOutputTokens = true
+		}
+		if otherIncomp {
+			otherIncomplete = true
+		}
 	}
-	return completed, incomplete
+	return completed, incomplete, maxOutputTokens, otherIncomplete
+}
+
+func jsonObjectCompletionFlagsDetailed(data []byte) (completed, incomplete, maxOutputTokens, otherIncomplete bool) {
+	completed, incomplete = jsonObjectCompletionFlags(data)
+	if incomplete {
+		if !completed && isResponsesMaxOutputTokensIncompleteJSON(data) {
+			maxOutputTokens = true
+		} else {
+			otherIncomplete = true
+		}
+	}
+	return completed, incomplete, maxOutputTokens, otherIncomplete
+}
+
+func isResponsesMaxOutputTokensIncompleteJSON(payload []byte) bool {
+	if len(payload) == 0 || !ojson.ValidBytes(payload) {
+		return false
+	}
+	root := ojson.ParseBytes(payload)
+	if !root.IsObject() {
+		return false
+	}
+	var respResult ojson.Result
+	typeCount, respCount := 0, 0
+	typeOK, invalid := false, false
+	root.ForEach(func(key, value ojson.Result) bool {
+		switch key.String() {
+		case "type":
+			typeCount++
+			if value.Type != ojson.String {
+				invalid = true
+				return false
+			}
+			switch strings.TrimSpace(value.String()) {
+			case "response.incomplete", "response.completed", "response.done":
+				typeOK = true
+			default:
+				invalid = true
+				return false
+			}
+		case "error", "candidates":
+			if value.Type != ojson.Null {
+				invalid = true
+				return false
+			}
+		case "status":
+			if value.Type != ojson.String {
+				invalid = true
+				return false
+			}
+			if st := strings.ToLower(strings.TrimSpace(value.String())); st != "" && st != "incomplete" {
+				invalid = true
+				return false
+			}
+		case "response":
+			respCount++
+			respResult = value
+		}
+		return true
+	})
+	if invalid || typeCount != 1 || !typeOK || respCount != 1 || !respResult.IsObject() {
+		return false
+	}
+	var detailsResult ojson.Result
+	detailsCount := 0
+	respResult.ForEach(func(key, value ojson.Result) bool {
+		switch key.String() {
+		case "error", "candidates":
+			if value.Type != ojson.Null {
+				invalid = true
+				return false
+			}
+		case "status":
+			if value.Type != ojson.String {
+				invalid = true
+				return false
+			}
+			if st := strings.ToLower(strings.TrimSpace(value.String())); st != "" && st != "incomplete" {
+				invalid = true
+				return false
+			}
+		case "incomplete_details":
+			detailsCount++
+			detailsResult = value
+		}
+		return true
+	})
+	if invalid || detailsCount != 1 || !detailsResult.IsObject() {
+		return false
+	}
+	reasonCount := 0
+	reasonOK := false
+	detailsResult.ForEach(func(key, value ojson.Result) bool {
+		if key.String() == "reason" {
+			reasonCount++
+			reasonOK = value.Type == ojson.String && strings.TrimSpace(value.String()) == "max_output_tokens"
+		}
+		return true
+	})
+	return reasonCount == 1 && reasonOK
 }
 
 // anthropicStopReasonFlags classifies an Anthropic stop_reason value with the
