@@ -316,23 +316,27 @@ func (s *slowStore) KVSet(ctx context.Context, key string, value []byte, opts kv
 	return s.localStore.KVSet(ctx, key, value, opts)
 }
 
-// A query during saves sees each request exactly once: never fewer than were recorded before it
-// started, never more than were recorded when it ended.
+// A query during saves sees each request exactly once: never fewer than finished recording before
+// it started (or than the previous query saw), and never more than had started recording when it
+// ended.
 func TestDeltasQueryDuringSavesCountsOnce(t *testing.T) {
 	store := openTestStore(t, "")
 	env := newTestEnv(t, store)
 	slow := &slowStore{localStore: store, delay: 2 * time.Millisecond}
 	env.r.opts.store = func() (localStore, error) { return slow, nil }
 	const total = 3000
-	var recorded atomic.Int64
+	var started, finished atomic.Int64
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { // the usage manager
 		defer wg.Done()
 		for i := 0; i < total; i++ {
+			// Bracket env.record so a record visible as soon as HandleUsage releases inMu is
+			// already reflected in started, while finished tracks only completed calls.
+			started.Add(1)
 			env.record(claudeRecord("claude-opus-5-5", fmt.Sprintf("client-key-%02d-xxxxxxxx", i%7), 1, 2, 3, 4))
-			recorded.Add(1)
+			finished.Add(1)
 		}
 	}()
 	go func() { // the saver
@@ -346,17 +350,20 @@ func TestDeltasQueryDuringSavesCountsOnce(t *testing.T) {
 			}
 		}
 	}()
-	queries := 0
-	for recorded.Load() < total {
-		lo := recorded.Load()
+	var queries int
+	var prev int64
+	for finished.Load() < total {
+		lo := finished.Load()
 		answer, err := env.r.query(context.Background(), mustParse(t, "period=today&group=key"))
-		hi := recorded.Load()
+		hi := started.Load()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := answer.Totals.Requests; got < lo || got > hi || answer.Totals.Tokens.Input.CacheRead != 2*got {
-			t.Fatalf("query %d saw %d requests (%d cache reads), recorded between %d and %d", queries, got, answer.Totals.Tokens.Input.CacheRead, lo, hi)
+		got := answer.Totals.Requests
+		if got < lo || got < prev || got > hi || answer.Totals.Tokens.Input.CacheRead != 2*got {
+			t.Fatalf("query %d saw %d requests (%d cache reads), want in [%d, %d] (prev %d)", queries, got, answer.Totals.Tokens.Input.CacheRead, lo, hi, prev)
 		}
+		prev = got
 		queries++
 	}
 	close(stop)
