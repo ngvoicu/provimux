@@ -33,11 +33,14 @@ var provimuxExpectedRoutes = map[string]bool{
 	"a Gemini key":                               true, "a Gemini key, a stream": true, "a Gemini key, Gemini's token count": true,
 	"an xAI key": true,
 	"OpenRouter, its routing suffix taken off": true, "OpenRouter, a stream": true,
+	"Devin: its request id, the model in Devin's catalog":         true,
+	"Devin, an effort variant: the same model in Devin's catalog": true,
 }
 
-// The expected entry is what the answer then names, on every route where it is stated; and it is stated nowhere a
-// choice is left to the executor (Antigravity's variant, Devin's effort, Vertex's route, Copilot's id, Meta's base URL)
-// or the map has no row (a Meta key, a house host, Kimi).
+// The expected entry is what the answer then names, on every route where it is stated (including Devin once the held
+// catalog maps every standard non-fast effort variant to the same entry, as provimuxDefaultDevinCatalog does for
+// swe-2-1); and it is stated nowhere a choice is left to the executor (Antigravity's variant, Vertex's route,
+// Copilot's id, Meta's base URL) or the map has no row (a Meta key, a house host, Kimi).
 func TestProvimuxExpectedEntryIsWhatTheAnswerNames(t *testing.T) {
 	h := newSentHarness(t, sentMatrixConfig)
 	logins := sentLogins(t, h)
@@ -245,7 +248,7 @@ func TestProvimuxEntriesInclude(t *testing.T) {
 		len(row["adds"].(map[string]any)) != 0 {
 		t.Fatalf("the Claude key's forecast: %v", row)
 	}
-	if row := rows["swe-2-1 "+logins["devin"].ProvimuxAccountMarker()]; row == nil || row["expected"] != nil {
+	if row := rows["swe-2-1 "+logins["devin"].ProvimuxAccountMarker()]; row == nil || row["expected"] != "devin/swe-2-1" {
 		t.Fatalf("the Devin login's forecast: %v", row)
 	}
 	// Legacy include query values have only stock unknown-query behavior (no accounts, no gateway_protocol, no contract).
