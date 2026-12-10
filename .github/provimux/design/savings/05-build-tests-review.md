@@ -23,7 +23,7 @@ Repository conventions that apply (provimux `AGENTS.md`): JSON through `github.c
 | `internal/provimux/savings/prices.json` | yes | | Provimux's table, embedded (`schemas/prices-table.schema.json`) |
 | `internal/provimux/savings/modelid.go` | yes | `savings` | from a recorded model to a price (`02` section 4) |
 | `internal/provimux/savings/estimate.go` | yes | `savings` | the formulas (`02` section 6) |
-| `internal/provimux/savings/query.go` | yes | `savings` | parameters, range, groups, filters, the response types (`03`) |
+| `internal/provimux/savings/query{,_request,_response,_build}.go` | yes | `savings` | query, parameters, range, groups, filters, the response types, build (`03`) |
 | `internal/registry/provimux_openrouter_prices.go` | yes | `registry` | the prices of the downloaded catalog (`02` section 2) |
 | `internal/api/handlers/management/provimux_savings.go` | yes | `management` | `(*Handler).ProvimuxSavings` |
 | `sdk/cliproxy/provimux_savings.go` | yes | `cliproxy` | `provimuxFlushSavings()`: calls `savings.FlushNow()` |
