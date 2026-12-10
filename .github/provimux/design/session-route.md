@@ -235,7 +235,7 @@ New files, all the layer's (commits with `Provimux-Layer: branding`):
 | File | Holds |
 |---|---|
 | `sdk/cliproxy/auth/provimux_session_route_seam.go` | **every use of an unexported name of upstream's**, and nothing else: the selector's `cache` and `matcher` fields; a cache entry's account, expiry and aliases under the cache's read lock; `canonicalModelKey`; `getAvailableAuthsAcrossPriorities` and `highestPriorityAuths`; the manager's selector and config snapshot. About 150 lines |
-| `sdk/cliproxy/auth/provimux_session_route.go` | the book, the show, the release, the sweep, the state. Calls the seam and exported names only |
+| `sdk/cliproxy/auth/provimux_session_{route,book,book_observe,show,release}.go` | the contract, the book, `OnResult`, the show, the release. Calls the seam and exported names only |
 | `internal/provimux/sessionroute/` | the start: subscribes the hook and the usage plugin, runs the sweep's ticker, follows a replaced manager. Started once, where the client routes are registered |
 | `internal/api/provimux_session_route.go` | the two client handlers and `registerProvimuxClientRoutes` |
 | `internal/api/handlers/management/provimux_session_routes.go` | the two management handlers |
