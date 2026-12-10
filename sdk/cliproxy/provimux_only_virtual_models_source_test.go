@@ -62,7 +62,7 @@ func namesGoFiles(t *testing.T, root string, visit func(rel string, file *ast.Fi
 // verification, the translators' metadata lookups.
 var namesRegistryReaders = map[string]string{
 	"internal/api/handlers/management/auth_files.go GetAuthFileModels GetModelsForClient":                                                                               "no client name",
-	"internal/api/handlers/management/model_definitions.go pluginModelDefinitionsByChannel GetAvailableModelsByProvider":                                                "no client name",
+	"internal/api/handlers/management/model_definitions.go sortedAvailableModelsByProvider GetAvailableModelsByProvider":                                                "no client name", // 8.1.20: pluginModelDefinitionsByChannel's read, moved
 	"internal/api/handlers/management/provimux_key_model_lists.go provimuxKeyModelListRows GetModelsForClient":                                                          "no client name",
 	"internal/api/handlers/management/provimux_model_lists.go ProvimuxModelLists GetModelsForClient":                                                                    "no client name",
 	"internal/api/handlers/management/provimux_model_routes.go provimuxBuildModelRoutes GetModelInfo":                                                                   "no client name",
@@ -132,7 +132,7 @@ var namesRegistryMethods = map[string]string{
 	"ClientModelRoute": "read: one account's route metadata, after the door", "GetResponsesWebSearchCapability": "read: a capability",
 	"IsModelQuotaExceededForClient": "read: state", "IsModelSuspendedForClient": "read: state", "GetGeneration": "read: a counter",
 	"RegistrationEpoch": "read: a counter", "ClientRegistrationEpoch": "read: a counter",
-	"RegisterClient": "write", "RegisterClientIfEpochCurrent": "write", "ReplaceClientModels": "write", "ReplaceClientModelsWithCandidates": "write", "UnregisterClient": "write",
+	"RegisterClient": "write", "RegisterClientIfEpochCurrent": "write", "RegisterClientIfEpochCurrentWithCandidates": "write", "ReplaceClientModels": "write", "ReplaceClientModelsWithCandidates": "write", "UnregisterClient": "write",
 	"UnregisterClientIfEpochCurrent": "write", "ApplyClientModelCapabilities": "write", "ApplyClientModelProjections": "write: state",
 	"SetModelQuotaExceeded": "write: state", "ClearModelQuotaExceeded": "write: state", "SuspendClientModel": "write: state",
 	"ResumeClientModel": "write: state", "CleanupExpiredQuotas": "write: state", "SetHook": "setup",
