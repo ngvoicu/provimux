@@ -562,7 +562,7 @@ var namesRouteInventory = map[string]string{
 	"DELETE /v1/tunnel": "no-model", "HEAD /v1/tunnel": "no-model", "TRACE /v1/tunnel": "no-model", "CONNECT /v1/tunnel": "no-model",
 	"GET /management.html": "no-model", "GET /": "no-model", "GET /healthz": "no-model", "HEAD /healthz": "no-model", "GET /callback": "no-model",
 	"GET /anthropic/callback": "no-model", "GET /codex/callback": "no-model", "GET /antigravity/callback": "no-model",
-	"GET /devin/callback": "no-model",
+	"GET /devin/callback": "no-model", "GET /google-ultra/callback": "no-model",
 }
 
 // namesRouteMatches reports whether a concrete path matches a gin pattern (:param, *wildcard).
