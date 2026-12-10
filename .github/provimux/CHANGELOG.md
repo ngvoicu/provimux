@@ -5,6 +5,22 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.20-pmx.1 (2026-12-11)
+
+- **Synced onto CLIProxyAPI v8.1.20 (covering v8.1.18, v8.1.19, and v8.1.20):** Rebased the Provimux
+  patch stack and branding layer onto upstream `v8.1.20` (24 upstream commits since `v8.1.17`).
+- **Plugin-bytes attribution ahead of host Responses compaction:** Kept the plugin-bytes attribution mark
+  ahead of upstream's new host Responses compaction path in the plugin host so responses produced via
+  host compaction continue to attribute correctly.
+- **Google AI Ultra (`google-ultra`) executor classification:** Classified upstream's new `google-ultra`
+  (Google AI Ultra) executor alongside AI Studio as the gateway's own built-in executor, so its answers
+  name the account with no `providers.dev` entry yet until its wire requests are mapped and verified, and
+  updated route and registry inventories (`GET /google-ultra/callback` and v8.1.20 registration/read paths).
+- **Carried post-`v8.1.17-pmx.2` fixes from `main`:** Includes the fail-closed Devin fast-mode note in
+  `answered-by.md` and the `deltas_test.go` atomic measurement window race fix.
+
+[CLIProxyAPI changes from v8.1.17 through v8.1.20](https://github.com/router-for-me/CLIProxyAPI/compare/v8.1.17...v8.1.20)
+
 ## v8.1.17-pmx.2 (2026-12-09)
 
 - **Protocol-3 confirmation across keep-alives and receipt-gated history:** Preserves confirmed
