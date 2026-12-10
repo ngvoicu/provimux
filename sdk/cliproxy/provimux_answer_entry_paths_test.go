@@ -44,6 +44,7 @@ var sentExecutorCoverage = map[string]string{
 	"NewGeminiExecutor":             "gemini",
 	"NewGeminiInteractionsExecutor": "gemini-interactions",
 	"NewGeminiVertexExecutor":       "vertex",
+	"NewGoogleUltraExecutor":        "none: 8.1.20's Google AI Ultra login; no reader or row is written for what it sends, and it is not on the closed list",
 	"NewKimiExecutor":               "kimi",
 	"NewMetaExecutor":               "meta",
 	"NewOpenAICompatExecutor":       "openai-compatibility",
