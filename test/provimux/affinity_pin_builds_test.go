@@ -1,7 +1,7 @@
 package provimux
 
 // A snapshot crosses builds only when the session cache means the same in both
-// (sdk/cliproxy/auth/provimux_affinity_snapshot.go, the pin). This test writes this build's pin,
+// (sdk/cliproxy/auth/provimux_affinity_pin.go and provimux_affinity_pin_samples.go, the pin). This test writes this build's pin,
 // then builds the auth package again with one edit to upstream's code (go test -overlay: a
 // scratch copy of one file, the tree is not touched) and lets that build judge the pin. An edit to
 // a rule every entry follows (key syntax, recency, lifetimes, expiry) voids the snapshot; an edit to

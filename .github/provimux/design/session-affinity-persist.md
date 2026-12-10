@@ -2,7 +2,7 @@
 
 The README section "Conversations keep their account across a restart" says what a user gets. This file says how, for
 whoever changes the code or reviews it. Code: `sdk/cliproxy/provimux_affinity_{persist,seal,files,apply,restore,write}.go` (contract, crypto, files, state, restore, writer),
-`sdk/cliproxy/auth/provimux_affinity_snapshot.go` (capture, restore, pin, account identity),
+`sdk/cliproxy/auth/provimux_affinity_{snapshot,scope,pin,pin_samples}.go` (capture, restore, scope, pin, account identity),
 `sdk/cliproxy/provimux_affinity_owner_{unix,windows}.go` (owner, mode, lock per system).
 
 ## 1. Shape
