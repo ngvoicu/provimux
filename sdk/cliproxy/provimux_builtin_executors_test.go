@@ -71,10 +71,11 @@ func TestProvimuxBuiltinExecutorOnTheWire(t *testing.T) {
 }
 
 // The rule looks at what is registered, never at counts: an embedding's ExecutorWrapper around the service's built-in
-// executors makes each a type not on the list; AI Studio's executor is the gateway's own and marks nothing.
+// executors makes each a type not on the list; AI Studio's and Google AI Ultra's executors are the gateway's own and
+// mark nothing.
 func TestProvimuxOwnExecutors(t *testing.T) {
 	cfg := &config.Config{}
-	for _, exec := range []coreauth.ProviderExecutor{executor.NewClaudeExecutor(cfg), executor.NewOpenAICompatExecutor("provimux-test", cfg), executor.NewAIStudioExecutor(cfg, "provimux-test", nil)} {
+	for _, exec := range []coreauth.ProviderExecutor{executor.NewClaudeExecutor(cfg), executor.NewOpenAICompatExecutor("provimux-test", cfg), executor.NewAIStudioExecutor(cfg, "provimux-test", nil), executor.NewGoogleUltraExecutor(cfg)} {
 		if !provimuxOwnExecutor(exec) {
 			t.Errorf("%T is not the gateway's own", exec)
 		}
@@ -100,7 +101,8 @@ func TestProvimuxAnswerEntryHooksAreSetOnce(t *testing.T) {
 }
 
 // The closed list holds every executor the service's set-up makes for its own credentials (service_executors.go),
-// but AI Studio's (a socket a browser opened, which no answer's entry is read from).
+// but AI Studio's (a socket a browser opened, which no answer's entry is read from) and Google AI Ultra's (8.1.20: until
+// a reader or a row is written for what it sends, its answers name no entry).
 func TestProvimuxBuiltinExecutorListIsClosed(t *testing.T) {
 	cfg := &config.Config{}
 	made := map[string]coreauth.ProviderExecutor{
@@ -123,7 +125,7 @@ func TestProvimuxBuiltinExecutorListIsClosed(t *testing.T) {
 	}
 	for _, match := range regexp.MustCompile(`executor\.(New[A-Za-z]+Executor)\(`).FindAllStringSubmatch(string(source), -1) {
 		name := match[1]
-		if name == "NewAIStudioExecutor" {
+		if name == "NewAIStudioExecutor" || name == "NewGoogleUltraExecutor" {
 			continue
 		}
 		exec, ok := made[name]
@@ -137,5 +139,8 @@ func TestProvimuxBuiltinExecutorListIsClosed(t *testing.T) {
 	}
 	if provimuxBuiltinKind(executor.NewAIStudioExecutor(cfg, "provimux-test", nil)) != "" {
 		t.Error("AI Studio's executor is on the closed list")
+	}
+	if provimuxBuiltinKind(executor.NewGoogleUltraExecutor(cfg)) != "" {
+		t.Error("Google AI Ultra's executor is on the closed list")
 	}
 }
