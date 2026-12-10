@@ -13,7 +13,7 @@ import (
 
 // provimuxBuiltinKind is the closed list: the executors the gateway's service makes for its own credentials, by type.
 // The types are in an internal package, so no program outside this module can make one. AI Studio (a socket a browser
-// opened) and a plugin's executor are not on it.
+// opened), Google AI Ultra (8.1.20: no reader or row proves what it sends yet) and a plugin's executor are not on it.
 func provimuxBuiltinKind(exec coreauth.ProviderExecutor) string {
 	switch exec.(type) {
 	case *executor.CodexAutoExecutor:
@@ -43,9 +43,11 @@ func provimuxBuiltinKind(exec coreauth.ProviderExecutor) string {
 }
 
 // provimuxOwnExecutor reports whether exec is one of the gateway's built-in executors: one on the closed list, or AI
-// Studio's (the gateway's own, which names no entry). Registering any other turns its provider's entries off.
+// Studio's or Google AI Ultra's (the gateway's own, which name no entry). Registering any other turns its provider's
+// entries off.
 func provimuxOwnExecutor(exec coreauth.ProviderExecutor) bool {
-	if _, aiStudio := exec.(*executor.AIStudioExecutor); aiStudio {
+	switch exec.(type) {
+	case *executor.AIStudioExecutor, *executor.GoogleUltraExecutor:
 		return true
 	}
 	return provimuxBuiltinKind(exec) != ""
