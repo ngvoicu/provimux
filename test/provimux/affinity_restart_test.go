@@ -630,7 +630,7 @@ func TestProvimuxAffinityStalledWriterAcrossProcesses(t *testing.T) {
 }
 
 // affinityDecrypt opens a snapshot with the key beside it, as the format in
-// sdk/cliproxy/provimux_affinity_persist.go describes: key file "PMXAFFKEY2\n" + 32 bytes + check;
+// sdk/cliproxy/provimux_affinity_persist.go and provimux_affinity_seal.go describes: key file "PMXAFFKEY2\n" + 32 bytes + check;
 // snapshot "PMXAFF2\n" + nonce + AES-256-GCM under HMAC-SHA256(key, "provimux affinity snapshot v2").
 func affinityDecrypt(t *testing.T, keyPath string, data []byte) []byte {
 	t.Helper()

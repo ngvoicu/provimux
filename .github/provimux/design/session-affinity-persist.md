@@ -1,7 +1,7 @@
 # Session affinity across a restart (`routing.session-affinity-persist`)
 
 The README section "Conversations keep their account across a restart" says what a user gets. This file says how, for
-whoever changes the code or reviews it. Code: `sdk/cliproxy/provimux_affinity_persist.go` (files, lock, writer, state),
+whoever changes the code or reviews it. Code: `sdk/cliproxy/provimux_affinity_{persist,seal,files,apply,restore,write}.go` (contract, crypto, files, state, restore, writer),
 `sdk/cliproxy/auth/provimux_affinity_snapshot.go` (capture, restore, pin, account identity),
 `sdk/cliproxy/provimux_affinity_owner_{unix,windows}.go` (owner, mode, lock per system).
 
