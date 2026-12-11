@@ -341,7 +341,7 @@ Everything is in layer commits (trailer `Provimux-Layer: branding`). No protecte
 
 | File | Holds |
 |---|---|
-| `sdk/cliproxy/provimux_key_lists.go` | which keys are asked and why not; the request per key type; the OpenAI-shape parser; the merge of 3.1 and 3.2; the hook |
+| `sdk/cliproxy/provimux_key_list{s,_fetch,_models}.go` | which keys are asked and why not; the request per key type and parsers; learned models, apply, log lines and refresh |
 | `sdk/cliproxy/provimux_key_list_status.go` | the `keys` rows |
 | `sdk/cliproxy/provimux_key_lists_test.go`, `provimux_key_list_status_test.go`, `testdata/provimux-keys/` | section 10 |
 
