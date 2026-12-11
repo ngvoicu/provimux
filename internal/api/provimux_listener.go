@@ -34,7 +34,8 @@ func provimuxListenerIsLoopback(addr net.Addr) bool {
 //   - a Home node, which answers requests without a client key, refuses to start off loopback unless
 //     home.allow-lan is set;
 //   - access.allow-unauthenticated is refused off loopback; on loopback it holds for this process;
-//   - one line when the API listens on every interface.
+//   - one line when the API listens on every interface;
+//   - the management API learns the listener, so a save it would refuse here answers 422 instead.
 //
 // It returns an error when the gateway must not start.
 func (s *Server) provimuxDecideListenerAccess(cfg *config.Config, addr net.Addr) error {
@@ -42,6 +43,7 @@ func (s *Server) provimuxDecideListenerAccess(cfg *config.Config, addr net.Addr)
 		return nil
 	}
 	loopback := provimuxListenerIsLoopback(addr)
+	s.mgmt.ProvimuxListenerBound(cfg.Host, loopback)
 	if tcp, ok := addr.(*net.TCPAddr); ok && tcp.IP.IsUnspecified() {
 		log.Infof("listening on every interface (%s): other machines that reach this one can reach the gateway; "+
 			"set server.host: \"127.0.0.1\" to keep it to this machine", addr)
