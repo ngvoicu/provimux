@@ -82,6 +82,7 @@ func (f cacheFile) catalog(wanted map[string]bool, clock time.Time) (*Catalog, e
 			return nil, err
 		}
 	}
+	candidate.keepRaw(f.Meta, f.Providers, providers)
 	return candidate, nil
 }
 
