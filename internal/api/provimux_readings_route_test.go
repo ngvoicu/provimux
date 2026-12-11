@@ -131,13 +131,17 @@ func (f *mirrorFixture) get(path, key string, header ...string) *httptest.Respon
 // representation header, the stored ETag verbatim ("" for none).
 func wantHeld(t *testing.T, rec *httptest.ResponseRecorder, status int, body []byte, etag string, rev int) {
 	t.Helper()
+	wantCT := "application/json; charset=utf-8"
 	if status == http.StatusNotModified {
 		body = nil
+		wantCT = ""
 	}
 	h := rec.Header()
 	_, hasETag := h["Etag"]
+	_, hasCT := h["Content-Type"]
 	if rec.Code != status || !bytes.Equal(rec.Body.Bytes(), body) ||
-		h.Get("Content-Type") != "application/json; charset=utf-8" || h.Get("Cache-Control") != "private, no-cache" ||
+		h.Get("Content-Type") != wantCT || (status == http.StatusNotModified && hasCT) ||
+		h.Get("Cache-Control") != "private, no-cache" ||
 		h.Get("X-Content-Type-Options") != "nosniff" || h.Get("X-Dataset-Version") != fmt.Sprintf("rev-%d", rev) ||
 		h.Get("X-Dataset-Generated-At") != mirrorGeneratedAt(rev) || h.Get("ETag") != etag || hasETag != (etag != "") ||
 		h.Get("Retry-After") != "" {
@@ -209,6 +213,7 @@ func TestProvimuxReadingsMirrorConditional(t *testing.T) {
 		{[]string{`"stale"`}, false},
 		{[]string{`rev-1`}, false},
 		{[]string{`"rev-1`}, false},
+		{[]string{`"z,*,q"`}, false},
 		{[]string{`W/rev-1`}, false},
 		{[]string{`"REV-1"`}, false},
 		{[]string{``}, false},
@@ -234,6 +239,27 @@ func TestProvimuxReadingsMirrorConditional(t *testing.T) {
 			}
 		})
 	}
+	t.Run("quoted commas and unclosed quotes", func(t *testing.T) {
+		f := newMirrorFixture(t, mirrorYAML)
+		f.etag = `"a,b"`
+		f.refresh()
+		publication := mirrorPublication(1)
+		body := publication["/api/v2/meta"]
+		for _, tc := range []struct {
+			inm  string
+			want int
+		}{
+			{`W/"a,b"`, http.StatusNotModified},
+			{`"a,b"`, http.StatusNotModified},
+			{`"stale", W/"a,b"`, http.StatusNotModified},
+			{`"a"`, http.StatusOK},
+			{`"a,b`, http.StatusOK},
+			{`"z,*,q"`, http.StatusOK},
+			{`"z, *`, http.StatusOK},
+		} {
+			wantHeld(t, f.get(mirrorMeta, mirrorKey, "If-None-Match", tc.inm), tc.want, body, `"a,b"`, 1)
+		}
+	})
 }
 
 func TestProvimuxReadingsMirrorRefusals(t *testing.T) {
@@ -296,15 +322,18 @@ func TestProvimuxReadingsMirrorHomeMode(t *testing.T) {
 		cfg.Home.Enabled = true
 		f := newMirrorFixtureWithConfig(t, cfg)
 		f.refresh()
-		for _, path := range []string{mirrorMeta, mirrorShard} {
+		for _, path := range []string{mirrorMeta, "/v1/provimux/readings/v2/%6deta", mirrorShard} {
 			if keyed {
-				if rec := f.get(path, ""); rec.Code != http.StatusUnauthorized {
-					t.Fatalf("Home, no key: %d %q", rec.Code, rec.Body.String())
+				if rec := f.get(path, ""); rec.Code != http.StatusUnauthorized || rec.Header().Get("Cache-Control") != "no-store" {
+					t.Fatalf("Home, no key %s: %d %q Cache-Control=%q", path, rec.Code, rec.Body.String(), rec.Header().Get("Cache-Control"))
 				}
 				wantRefusal(t, f.get(path, mirrorKey), http.StatusServiceUnavailable, "readings_disabled")
 				continue
 			}
 			wantRefusal(t, f.get(path, ""), http.StatusServiceUnavailable, "readings_disabled")
+		}
+		if rec := f.get(mirrorShard+"/extra", mirrorKey); rec.Code != http.StatusServiceUnavailable || rec.Body.Len() != 0 {
+			t.Fatalf("Home, extra path: %d %q, want the bare 503", rec.Code, rec.Body.String())
 		}
 		for _, path := range []string{"/v1/provimux/session-route", "/v1/provimux/session-route/release"} {
 			if rec := f.do(http.MethodPost, path, mirrorKey); rec.Code != http.StatusServiceUnavailable || rec.Body.Len() != 0 {
@@ -336,8 +365,12 @@ func TestProvimuxReadingsMirrorAccess(t *testing.T) {
 				if tc.protocol != "" {
 					header = []string{handlers.ProvimuxProtocolHeader, tc.protocol}
 				}
-				if rec := f.get(path, tc.key, header...); rec.Code != tc.want {
+				rec := f.get(path, tc.key, header...)
+				if rec.Code != tc.want {
 					t.Fatalf("%s key %q protocol %q: %d %q, want %d", path, tc.key, tc.protocol, rec.Code, rec.Body.String(), tc.want)
+				}
+				if tc.want != http.StatusOK && rec.Header().Get("Cache-Control") != "no-store" {
+					t.Fatalf("%s key %q protocol %q (%d): Cache-Control = %q, want no-store", path, tc.key, tc.protocol, rec.Code, rec.Header().Get("Cache-Control"))
 				}
 			}
 		}
@@ -366,11 +399,79 @@ func TestProvimuxReadingsMirrorAccess(t *testing.T) {
 		f := newMirrorFixture(t, strings.Replace(mirrorYAML, mirrorKey, "your-api-key-1", 1), WithExampleAPIKeySafeMode())
 		f.refresh()
 		for _, path := range paths {
-			if rec := f.get(path, "your-api-key-1"); rec.Code != http.StatusForbidden {
+			rec := f.get(path, "your-api-key-1")
+			if rec.Code != http.StatusForbidden {
 				t.Fatalf("%s in safe mode: %d %q", path, rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("%s in safe mode: Cache-Control = %q, want no-store", path, rec.Header().Get("Cache-Control"))
 			}
 		}
 	})
+}
+
+func TestProvimuxReadingsMirrorHTTP1Wire(t *testing.T) {
+	f := newMirrorFixture(t, mirrorYAML)
+	f.refresh()
+	srv := httptest.NewServer(f.server.Handler())
+	defer srv.Close()
+
+	client := srv.Client()
+	pub := mirrorPublication(1)
+	assets := map[string][]byte{
+		mirrorMeta:  pub["/api/v2/meta"],
+		mirrorShard: pub["/api/v2/readings/openai"],
+	}
+	for path, wantBody := range assets {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+mirrorKey)
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != http.StatusOK || !bytes.Equal(body, wantBody) ||
+			res.Header.Get("Content-Type") != "application/json; charset=utf-8" ||
+			res.Header.Get("Cache-Control") != "private, no-cache" ||
+			res.Header.Get("X-Content-Type-Options") != "nosniff" ||
+			res.Header.Get("X-Dataset-Version") != "rev-1" ||
+			res.Header.Get("X-Dataset-Generated-At") != mirrorGeneratedAt(1) ||
+			res.Header.Get("ETag") != `"rev-1"` {
+			t.Fatalf("200 wire %s: status=%d header=%v body=%q", path, res.StatusCode, res.Header, body)
+		}
+
+		req304, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req304.Header.Set("Authorization", "Bearer "+mirrorKey)
+		req304.Header.Set("If-None-Match", `"rev-1"`)
+		res304, err := client.Do(req304)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body304, err := io.ReadAll(res304.Body)
+		res304.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, hasCT := res304.Header["Content-Type"]
+		if res304.StatusCode != http.StatusNotModified || len(body304) != 0 || hasCT ||
+			res304.Header.Get("Cache-Control") != "private, no-cache" ||
+			res304.Header.Get("X-Content-Type-Options") != "nosniff" ||
+			res304.Header.Get("X-Dataset-Version") != "rev-1" ||
+			res304.Header.Get("X-Dataset-Generated-At") != mirrorGeneratedAt(1) ||
+			res304.Header.Get("ETag") != `"rev-1"` {
+			t.Fatalf("304 wire %s: status=%d hasCT=%v header=%v body=%q", path, res304.StatusCode, hasCT, res304.Header, body304)
+		}
+	}
 }
 
 // Readers during refreshes, failed ones included, see one whole snapshot each: its bytes and its headers agree.
