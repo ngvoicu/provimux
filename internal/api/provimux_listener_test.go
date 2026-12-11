@@ -2,10 +2,16 @@ package api
 
 import (
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	configaccess "github.com/router-for-me/CLIProxyAPI/v8/internal/access/config_access"
+	managementHandlers "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	logtest "github.com/sirupsen/logrus/hooks/test"
@@ -80,5 +86,39 @@ func TestProvimuxLogListenerScope(t *testing.T) {
 		if found != want {
 			t.Errorf("%s: every-interface line %v, want %v", addr, found, want)
 		}
+	}
+}
+
+// The start tells the management API what it bound: a hostname that resolved to loopback may then carry
+// access.allow-unauthenticated in a save, which with no start recorded is refused (a hostname is not resolved there).
+func TestProvimuxListenerRecordedForSaves(t *testing.T) {
+	t.Cleanup(configaccess.ResetDecisionForTests)
+	gin.SetMode(gin.TestMode)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	closed := "config-version: 8\nserver:\n  host: gateway.local\n  port: 8317\naccess:\n  allow-unauthenticated: false\n  api-keys: [\"sk-listener\"]\n"
+	if err := os.WriteFile(path, []byte(closed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{accessManager: sdkaccess.NewManager(), mgmt: managementHandlers.NewHandler(cfg, path, nil)}
+	router := gin.New()
+	router.PUT("/v0/management/config.yaml", s.mgmt.PutConfigYAML)
+	open := strings.Replace(closed, "allow-unauthenticated: false", "allow-unauthenticated: true", 1)
+	save := func() int {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/v0/management/config.yaml", strings.NewReader(open)))
+		return rec.Code
+	}
+	if code := save(); code != http.StatusUnprocessableEntity {
+		t.Fatalf("no start recorded: %d, want 422", code)
+	}
+	if err := s.provimuxDecideListenerAccess(cfg, tcpAddr("127.0.0.1")); err != nil {
+		t.Fatal(err)
+	}
+	if code := save(); code != http.StatusOK {
+		t.Fatalf("started on loopback as gateway.local: %d, want 200", code)
 	}
 }
