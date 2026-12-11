@@ -104,3 +104,37 @@ access:
 		}
 	})
 }
+
+// The Provimux /v1 routes take protocol 3 or none: X-Provimux-Protocol: 2 is refused 406, and only once the client
+// key passed (401 first). The readings mirror's GET routes: TestProvimuxReadingsMirrorAccess.
+func TestProvimuxUnsupportedProtocolOnProvimuxRoutes(t *testing.T) {
+	srv := newTestServerWithConfig(t, parseTestServerConfigYAML(t, "config-version: 8\naccess:\n  api-keys:\n    - test-key\n"))
+	for _, path := range []string{"/v1/provimux/session-route", "/v1/provimux/session-route/release", "/v1/provimux/keeper/messages"} {
+		for _, tc := range []struct {
+			key, protocol string
+			refused       int // 0: any answer but 401 and 406
+		}{
+			{"", "2", http.StatusUnauthorized},
+			{"test-key", "2", http.StatusNotAcceptable},
+			{"test-key", "3", 0},
+			{"test-key", "", 0},
+		} {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"provimux-protocol-test"}`))
+			req.Header.Set("Content-Type", "application/json")
+			if tc.key != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.key)
+			}
+			if tc.protocol != "" {
+				req.Header.Set(handlers.ProvimuxProtocolHeader, tc.protocol)
+			}
+			rr := httptest.NewRecorder()
+			srv.engine.ServeHTTP(rr, req)
+			if tc.refused != 0 && rr.Code != tc.refused || tc.refused == 0 && (rr.Code == http.StatusUnauthorized || rr.Code == http.StatusNotAcceptable) {
+				t.Fatalf("POST %s key %q protocol %q: %d %s", path, tc.key, tc.protocol, rr.Code, rr.Body.String())
+			}
+			if tc.refused == http.StatusNotAcceptable && !strings.Contains(rr.Body.String(), "unsupported_protocol") {
+				t.Fatalf("POST %s protocol 2: body %s, want unsupported_protocol", path, rr.Body.String())
+			}
+		}
+	}
+}
