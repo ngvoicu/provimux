@@ -1,6 +1,7 @@
 package readings
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -19,10 +20,12 @@ var errOversized = errors.New("response exceeds size limit")
 type asset struct {
 	ETag *string         `json:"etag"`
 	Body json.RawMessage `json:"body"`
+	Raw  []byte          `json:"raw,omitempty"`
 }
 
 type cacheFile struct {
 	Format    int              `json:"format"`
+	Exact     bool             `json:"exact,omitempty"`
 	CheckedAt Instant          `json:"checked_at"`
 	Meta      asset            `json:"meta"`
 	Providers map[string]asset `json:"providers"`
@@ -52,11 +55,55 @@ func openCache(root string) (string, cacheFile, error) {
 	if _, ok := file.CheckedAt.calendar(); file.Format != 1 || !ok || file.Providers == nil {
 		return path, cacheFile{}, fmt.Errorf("invalid readings cache header")
 	}
+	if file.Meta, err = restoreAssetFromDisk(file.Meta); err != nil {
+		return path, cacheFile{}, err
+	}
+	for id, a := range file.Providers {
+		if a, err = restoreAssetFromDisk(a); err != nil {
+			return path, cacheFile{}, err
+		}
+		file.Providers[id] = a
+	}
 	return path, file, nil
 }
 
+func restoreAssetFromDisk(a asset) (asset, error) {
+	if len(a.Raw) > maxAssetBytes {
+		return asset{}, fmt.Errorf("%w (%d bytes)", errOversized, maxAssetBytes)
+	}
+	if len(a.Raw) > 0 {
+		a.Body = a.Raw
+		a.Raw = nil
+	}
+	return a, nil
+}
+
+func prepareAssetForDisk(a asset) asset {
+	a.Raw = nil
+	data, err := json.Marshal(a.Body)
+	var roundTripped json.RawMessage
+	if err != nil || json.Unmarshal(data, &roundTripped) != nil || !bytes.Equal(roundTripped, a.Body) {
+		a.Raw = a.Body
+	}
+	return a
+}
+
 func (f cacheFile) write(path string) error {
-	data, err := json.Marshal(f)
+	out := f
+	out.Providers = make(map[string]asset, len(f.Providers))
+	if out.Exact {
+		out.Meta = prepareAssetForDisk(f.Meta)
+		for id, a := range f.Providers {
+			out.Providers[id] = prepareAssetForDisk(a)
+		}
+	} else {
+		out.Meta.Raw = nil
+		for id, a := range f.Providers {
+			a.Raw = nil
+			out.Providers[id] = a
+		}
+	}
+	data, err := json.Marshal(out)
 	if err != nil {
 		return err
 	}
@@ -82,7 +129,7 @@ func (f cacheFile) catalog(wanted map[string]bool, clock time.Time) (*Catalog, e
 			return nil, err
 		}
 	}
-	candidate.keepRaw(f.Meta, f.Providers, providers)
+	candidate.keepRaw(f.Meta, f.Providers, providers, f.Exact)
 	return candidate, nil
 }
 
