@@ -5,6 +5,27 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.20-pmx.2 (2026-12-11)
+
+- **Authenticated read-only `providers.dev` v2 readings mirror:** Added `GET /v1/provimux/readings/v2/meta`
+  and `GET /v1/provimux/readings/v2/readings/:provider` serving the gateway's held validated raw snapshot
+  (20 default providers, zero outbound HTTP on mirror requests, immutable deep-copied `RawAsset` payloads),
+  lossless disk raw-byte preservation on `current.json` (preserving the 64 MiB logical wire cap with a
+  160 MiB serialized cap, rejecting non-UTF-8 ETags in `validator()`, and weakening strong validators on
+  legacy disk copies until the first successful online refresh), quote-aware RFC 9110 weak `If-None-Match`
+  (`304` omitting `Content-Type` per Go `net/http`), Home-mode heartbeat bypass scoped strictly to those two
+  registered GET routes, `Cache-Control: no-store` on all mirror errors (including `401`, `403`, and `406`),
+  and design documentation in `.github/provimux/design/prices-and-cache.md` §6.4.
+- **Save-time validation for off-loopback `access.allow-unauthenticated: true`:** Management config saves
+  (`ConfigV8` and `PutConfigYAML`) now fail closed with HTTP `422 invalid_config` before writing when
+  enabling or moving `allow-unauthenticated: true` onto a non-loopback `server.host`, leaving existing
+  hand-edited configs editable without lockout.
+- **Internal layer modularization:** Pure same-package splits across Provimux-owned Go files and tests
+  (session routing, affinity persistence/snapshots, key lists, same-account retry, readings, and savings
+  queries) with zero behavior change.
+
+No CLIProxyAPI base change (still built on v8.1.20).
+
 ## v8.1.20-pmx.1 (2026-12-11)
 
 - **Synced onto CLIProxyAPI v8.1.20 (covering v8.1.18, v8.1.19, and v8.1.20):** Rebased the Provimux
