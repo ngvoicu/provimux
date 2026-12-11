@@ -11,7 +11,7 @@ Contract 1 (`include=figures`, `GET /v8/management/provimux/figures`, the figure
 
 Provimux's own readers take the summaries as they are, by the same rules (4.0): the window, output limit, levels and kinds of input a model list tells a client, and the prices Savings counts a row at. `models.published-lists: false` turns the requests, the held summaries and listings, and every value read from them off.
 
-The contract is `prices-and-cache/openapi.yaml`, with the example files beside it. Section 4 says what is held and how Provimux reads it, section 5 the lists, section 6 how an answer's entry is found and how the summaries are fetched and kept, section 7 the known limits.
+The contract is `prices-and-cache/openapi.yaml`, with the example files beside it. Section 4 says what is held and how Provimux reads it, section 5 the lists, section 6 how an answer's entry is found, how the summaries are fetched and kept, and the read-only mirror of the held v2 readings (6.4), section 7 the known limits.
 
 ## 4. What is held, and how it is read
 
@@ -216,6 +216,35 @@ No model list, no route and no request to a vendor depends on any of it. No exec
 `GET /v8/management/provimux/model-routes` gives `answered` on each route that carries an `account` (`internal/api/handlers/management/provimux_model_routes.go`): the same record as contract 2's, every client key's together, with the time of each item where the list gives the day (`pui13/openapi.yaml`, `RouteAnswered`), and `expected` and `adds` as in 5.2. No route carries a predicted entry.
 
 Log: `prices and cache lifetimes from providers.dev: dataset 89105175… of 2026-11-25, 584 entries`, and on a failed fetch `prices and cache lifetimes from providers.dev: fetch failed (<code>); keeping dataset …` (or `no figures are held`).
+
+### 6.4 The read-only v2 readings mirror
+
+A client whose direct path to providers.dev is blocked can read the v2 readings snapshot the gateway holds instead (`internal/api/provimux_readings_route.go`):
+
+```
+GET /v1/provimux/readings/v2/meta
+GET /v1/provimux/readings/v2/readings/<provider>
+Authorization: Bearer <a client key>        (as for every /v1 request)
+If-None-Match: <the ETag it holds>          (optional)
+```
+
+- **Byte for byte.** The body is what providers.dev sent for `/api/v2/meta` or `/api/v2/readings/<provider>`, as the background refresh accepted it (`readings.Catalog.RawMeta`, `RawProvider`), never re-encoded. The catalog copies the assets when it validates them, so a later refresh never changes what a reader holds, and a key of the disk copy outside the validated providers is never served. A failed refresh keeps the held snapshot, and the mirror keeps serving it.
+- **The fixed set.** Only the gateway's 20 providers (`readings.defaultProviders`), and of those the ones the held `/meta` lists. The set does not depend on the accounts configured.
+- **No request-time egress.** A request never makes one: what is not held is answered 404 or 503 from memory.
+- **Headers.** `Content-Type: application/json; charset=utf-8`, `Cache-Control: private, no-cache`, `X-Content-Type-Options: nosniff`, `X-Dataset-Version`, `X-Dataset-Generated-At`, and providers.dev's `ETag` verbatim where one was held. `If-None-Match` listing `*`, that tag or its weak form answers `304` with the same headers; an asset held without an `ETag` never matches.
+- **Access.** The `/v1` group's rules, unchanged: `401` without a valid client key, then `406` for an `X-Provimux-Protocol` other than 3, `403` in template safe mode, and no key needed where loopback `access.allow-unauthenticated` holds.
+
+| Answer | When |
+|---|---|
+| `400 invalid_parameters` | any query string, before anything else |
+| `503 readings_disabled` | `models.published-lists: false` (or unset, in a test binary), or Home mode. No `Retry-After` |
+| `503 readings_unavailable`, `Retry-After: 30` | no snapshot held yet: a start with no valid disk copy whose first refresh has not succeeded |
+| `404 not_found` | `<provider>` is not a provider ID |
+| `404 reading_not_cached` | a provider ID the snapshot holds no readings for: outside the fixed set, or not listed by the held `/meta` |
+
+Each of these is `{"error":{"code":…,"message":…}}` with `Cache-Control: no-store`.
+
+**Home mode.** The Home-heartbeat gate lets both paths through (`provimuxLocalClientRequest`, `provimux_keeper_route.go`), as it does the keeper route, so a node whose Home is unreachable still answers locally: `401`, or `503 readings_disabled` with its body, never Home's empty `503`. `POST /v1/provimux/session-route` and `…/release` keep the gate.
 
 ## 7. Known limits
 
