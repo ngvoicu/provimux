@@ -13,7 +13,10 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 )
 
-const maxCacheBytes = 64 << 20
+const (
+	maxCacheBytes           = 64 << 20
+	maxSerializedCacheBytes = 160 << 20
+)
 
 var errOversized = errors.New("response exceeds size limit")
 
@@ -44,7 +47,7 @@ func openCache(root string) (string, cacheFile, error) {
 		return path, cacheFile{}, err
 	}
 	defer f.Close()
-	data, err := readBounded(f, maxCacheBytes)
+	data, err := readBounded(f, maxSerializedCacheBytes)
 	if err != nil {
 		return path, cacheFile{}, err
 	}
@@ -64,7 +67,18 @@ func openCache(root string) (string, cacheFile, error) {
 		}
 		file.Providers[id] = a
 	}
+	if file.logicalBytes() > maxCacheBytes {
+		return path, cacheFile{}, fmt.Errorf("readings cache exceeds %d bytes", maxCacheBytes)
+	}
 	return path, file, nil
+}
+
+func (f cacheFile) logicalBytes() int64 {
+	total := int64(len(f.Meta.Body))
+	for _, a := range f.Providers {
+		total += int64(len(a.Body))
+	}
+	return total
 }
 
 func restoreAssetFromDisk(a asset) (asset, error) {
@@ -89,6 +103,9 @@ func prepareAssetForDisk(a asset) asset {
 }
 
 func (f cacheFile) write(path string) error {
+	if f.logicalBytes() > maxCacheBytes {
+		return fmt.Errorf("readings cache exceeds %d bytes", maxCacheBytes)
+	}
 	out := f
 	out.Providers = make(map[string]asset, len(f.Providers))
 	if out.Exact {
@@ -107,8 +124,8 @@ func (f cacheFile) write(path string) error {
 	if err != nil {
 		return err
 	}
-	if len(data) > maxCacheBytes {
-		return fmt.Errorf("readings cache exceeds %d bytes", maxCacheBytes)
+	if len(data) > maxSerializedCacheBytes {
+		return fmt.Errorf("readings cache exceeds %d bytes", maxSerializedCacheBytes)
 	}
 	return misc.WriteFileAtomic(path, data, 0600)
 }
