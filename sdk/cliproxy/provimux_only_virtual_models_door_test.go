@@ -563,6 +563,8 @@ var namesRouteInventory = map[string]string{
 	"GET /management.html": "no-model", "GET /": "no-model", "GET /healthz": "no-model", "HEAD /healthz": "no-model", "GET /callback": "no-model",
 	"GET /anthropic/callback": "no-model", "GET /codex/callback": "no-model", "GET /antigravity/callback": "no-model",
 	"GET /devin/callback": "no-model", "GET /google-ultra/callback": "no-model",
+	// The read-only v2 readings mirror (prices-and-cache.md 6.4): the held snapshot, never a model.
+	"GET /v1/provimux/readings/v2/meta": "no-model", "GET /v1/provimux/readings/v2/readings/:provider": "no-model",
 }
 
 // namesRouteMatches reports whether a concrete path matches a gin pattern (:param, *wildcard).

@@ -21,12 +21,26 @@ func provimuxKeeperRequest(r *http.Request) bool {
 	return r != nil && r.URL != nil && r.Method == http.MethodPost && r.URL.EscapedPath() == keeperpin.Path
 }
 
-// A keeper route never sends through Home. Let its authenticated registrar
-// report the reserved local refusal even when Home itself is unreachable.
+// provimuxLocalClientRequest reports a client request this node answers itself and never sends through Home: the
+// keeper route and the two GET paths of the readings mirror. POST /v1/provimux/session-route* is not one.
+func provimuxLocalClientRequest(r *http.Request) bool {
+	if provimuxKeeperRequest(r) {
+		return true
+	}
+	if r == nil || r.URL == nil || r.Method != http.MethodGet {
+		return false
+	}
+	path := r.URL.EscapedPath()
+	return path == provimuxReadingsMetaPath || strings.HasPrefix(path, provimuxReadingsShardPrefix)
+}
+
+// A local client request never sends through Home. Let its authenticated handler
+// answer (the keeper's reserved refusal, the readings mirror's own codes) even
+// when Home itself is unreachable.
 func (s *Server) provimuxKeeperHomeHeartbeat() gin.HandlerFunc {
 	ordinary := s.homeHeartbeatMiddleware()
 	return func(c *gin.Context) {
-		if provimuxKeeperRequest(c.Request) {
+		if provimuxLocalClientRequest(c.Request) {
 			c.Next()
 			return
 		}
