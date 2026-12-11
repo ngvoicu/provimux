@@ -12,6 +12,10 @@ import (
 	"github.com/MoeForge/moego/json"
 )
 
+// ValidProvider reports whether id has the syntax of a v2 provider ID: lower-case letters and digits, and after
+// the first character also '.', '_' and '-'.
+func ValidProvider(id string) bool { return validProvider(id) }
+
 func validProvider(id string) bool {
 	for i := range len(id) {
 		c := id[i]

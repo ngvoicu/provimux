@@ -281,6 +281,7 @@ func (c *Client) round(ctx context.Context, prior cacheFile) (cacheFile, *Catalo
 	if allReused {
 		return file, c.Held(), true, nil
 	}
+	candidate.keepRaw(file.Meta, file.Providers, providers)
 	return file, candidate, false, nil
 }
 

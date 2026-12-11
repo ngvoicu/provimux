@@ -14,6 +14,7 @@ type Catalog struct {
 	readings map[Ref]*Reading
 	listings map[string][]Offer
 	sentIDs  map[offerKey]Ref
+	raw      rawAssets // the assets as received, for the v2 mirror (raw.go)
 }
 
 func (c *Catalog) Snapshot() Snapshot {
@@ -50,7 +51,7 @@ func (c *Catalog) ResolveOffer(provider, id string) (*Reading, bool) {
 }
 
 func newCatalog(snapshot Snapshot) *Catalog {
-	return &Catalog{snapshot, map[Ref]*Reading{}, map[string][]Offer{}, map[offerKey]Ref{}}
+	return &Catalog{snapshot, map[Ref]*Reading{}, map[string][]Offer{}, map[offerKey]Ref{}, rawAssets{}}
 }
 
 // BuildCatalog validates and constructs an immutable Catalog from provider
