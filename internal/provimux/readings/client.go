@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -422,6 +423,9 @@ func validator(tag *string) string {
 	}
 	opaque := strings.TrimPrefix(*tag, "W/")
 	if len(opaque) < 2 || opaque[0] != '"' || opaque[len(opaque)-1] != '"' {
+		return ""
+	}
+	if !utf8.ValidString(opaque) {
 		return ""
 	}
 	for _, b := range []byte(opaque[1 : len(opaque)-1]) {
