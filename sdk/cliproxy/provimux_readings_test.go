@@ -82,6 +82,9 @@ func TestProvimuxReadingsLifecycle(t *testing.T) {
 	if held.Snapshot() != meta.Snapshot || count.Load() != 1 {
 		t.Fatalf("startup snapshot or requests: %+v, %d", held.Snapshot(), count.Load())
 	}
+	if asset, ok := held.RawMeta(); !ok || !bytes.Equal(asset.Body, raw) || asset.ETag == nil || *asset.ETag != `"fixture"` {
+		t.Fatal("the held snapshot lacks the raw /meta the mirror serves")
+	}
 	mode.Store(1)
 	s.requestProvimuxReadings()
 	after := waitReadings(t, s, func(_ *readings.Catalog, st ProvimuxReadingsStatus) bool {
@@ -126,9 +129,12 @@ func TestProvimuxReadingsLifecycle(t *testing.T) {
 	if c, _ := s.ProvimuxReadings(); c == nil || c.Snapshot() != held.Snapshot() {
 		t.Fatal("re-enable did not load the durable snapshot before the offline refresh")
 	}
-	waitReadings(t, s, func(c *readings.Catalog, st ProvimuxReadingsStatus) bool {
+	retained := waitReadings(t, s, func(c *readings.Catalog, st ProvimuxReadingsStatus) bool {
 		return c != nil && count.Load() == 4 && !st.Refreshing && st.Err != nil
 	})
+	if asset, ok := retained.RawMeta(); !ok || !bytes.Equal(asset.Body, raw) {
+		t.Fatal("a failed refresh lost the raw snapshot the mirror serves")
+	}
 	for i, wait := range []time.Duration{10 * time.Minute, time.Hour, 6 * time.Hour} {
 		if i != 0 {
 			s.requestProvimuxReadings()
