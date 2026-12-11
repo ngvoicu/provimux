@@ -644,9 +644,30 @@ func TestValidator(t *testing.T) {
 		`"abc"`: `"abc"`, `W/"abc"`: `W/"abc"`, `""`: `""`, `"é"`: `"é"`,
 		"": "", `abc`: "", `W/abc`: "", `w/"abc"`: "", `"abc`: "", `abc"`: "", `"`: "",
 		`"a"b"`: "", `"a b"`: "", "\"a\tb\"": "", "\"a\x00b\"": "", "\"a\x7fb\"": "",
+		"\"\xe9\"": "", "W/\"\xe9\"": "",
 	} {
 		if got := validator(&tag); got != want {
 			t.Errorf("validator(%q) = %q, want %q", tag, got, want)
+		}
+	}
+	for _, tag := range []string{`"é"`, `"a<b&c>"`} {
+		root := t.TempDir()
+		data := testPublication(t, 1)
+		c := newTestClient(t, root, func(req *http.Request) (*http.Response, error) {
+			return respond(req, http.StatusOK, tag, data[req.URL.Path]), nil
+		})
+		if err := c.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		restarted := newTestClient(t, root, nil)
+		if restarted.CacheLoadError() != nil || restarted.Held() == nil {
+			t.Fatalf("restart for ETag %q failed: %v", tag, restarted.CacheLoadError())
+		}
+		if raw, ok := restarted.Held().RawMeta(); !ok || raw.ETag == nil || *raw.ETag != tag {
+			t.Fatalf("restarted meta ETag = %v, want %q", raw.ETag, tag)
+		}
+		if raw, ok := restarted.Held().RawProvider(testProvider); !ok || raw.ETag == nil || *raw.ETag != tag {
+			t.Fatalf("restarted provider ETag = %v, want %q", raw.ETag, tag)
 		}
 	}
 	for header, want := range map[string]*string{`W/"weak"`: new(`W/"weak"`), "unquoted": nil, "\"a\tb\"": nil, "": nil} {
@@ -944,6 +965,77 @@ func TestDiskCacheLosslessRawAndLegacyUpgrade(t *testing.T) {
 		c := newTestClient(t, root, nil)
 		if !errors.Is(c.CacheLoadError(), errOversized) || c.Held() != nil {
 			t.Fatalf("oversized raw cache: err=%v held=%v", c.CacheLoadError(), c.Held())
+		}
+	})
+
+	t.Run("multi-provider trailing-newline cache over 31 MiB survives restart", func(t *testing.T) {
+		root := t.TempDir()
+		metaBody := append(mustJSON(t, testMeta(snap, defaultProviders[:]...)), '\n')
+		metaTag := `"meta-large"`
+		padding := strings.Repeat("x", 1630*1024)
+		shardBodies := make(map[string][]byte, len(defaultProviders))
+		shardTags := make(map[string]string, len(defaultProviders))
+		totalLogical := int64(len(metaBody))
+		for _, id := range defaultProviders {
+			r := testReading(testModel, 1)
+			r.Provider = id
+			r.Name = padding
+			pr := ProviderReadings{Provider: id, Listing: &Listing{Basis: "listed"}, Readings: []Reading{r}}
+			body := append(mustJSON(t, One[ProviderReadings]{snap, pr}), '\n')
+			shardBodies[id] = body
+			shardTags[id] = fmt.Sprintf("%q", "etag-"+id)
+			totalLogical += int64(len(body))
+		}
+		if totalLogical <= 31<<20 || totalLogical >= maxCacheBytes {
+			t.Fatalf("unexpected totalLogical=%d", totalLogical)
+		}
+
+		c1 := newTestClient(t, root, func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == metaPath {
+				return respond(req, http.StatusOK, metaTag, metaBody), nil
+			}
+			id := strings.TrimPrefix(req.URL.Path, "/api/v2/readings/")
+			body, ok := shardBodies[id]
+			if !ok {
+				t.Fatalf("unexpected provider request %s", req.URL.Path)
+			}
+			return respond(req, http.StatusOK, shardTags[id], body), nil
+		})
+		if err := c1.Refresh(t.Context()); err != nil {
+			t.Fatalf("large multi-provider Refresh failed: %v", err)
+		}
+		info, err := os.Stat(filepath.Join(root, "readings", "current.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() <= maxCacheBytes {
+			t.Fatalf("expected serialized current.json > %d bytes due to base64 raw, got %d", maxCacheBytes, info.Size())
+		}
+
+		c2 := newTestClient(t, root, nil)
+		if c2.CacheLoadError() != nil || c2.Held() == nil {
+			t.Fatalf("large multi-provider restart failed: %v", c2.CacheLoadError())
+		}
+		m, ok := c2.Held().RawMeta()
+		if !ok || !bytes.Equal(m.Body, metaBody) || m.ETag == nil || *m.ETag != metaTag {
+			t.Fatalf("restarted meta mismatch: ok=%v etag=%v", ok, m.ETag)
+		}
+		for _, id := range defaultProviders {
+			s, ok := c2.Held().RawProvider(id)
+			if !ok || !bytes.Equal(s.Body, shardBodies[id]) || s.ETag == nil || *s.ETag != shardTags[id] {
+				t.Fatalf("restarted provider %s mismatch: ok=%v etag=%v len=%d want=%d", id, ok, s.ETag, len(s.Body), len(shardBodies[id]))
+			}
+		}
+
+		overLogical := cacheFile{
+			Format:    1,
+			Exact:     true,
+			CheckedAt: snap.GeneratedAt,
+			Meta:      asset{Body: make([]byte, maxCacheBytes+1)},
+			Providers: map[string]asset{},
+		}
+		if err := overLogical.write(filepath.Join(root, "readings", "over.json")); err == nil {
+			t.Fatal("expected write error for logical bytes exceeding maxCacheBytes")
 		}
 	})
 }
