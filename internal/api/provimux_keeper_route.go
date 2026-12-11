@@ -21,26 +21,24 @@ func provimuxKeeperRequest(r *http.Request) bool {
 	return r != nil && r.URL != nil && r.Method == http.MethodPost && r.URL.EscapedPath() == keeperpin.Path
 }
 
-// provimuxLocalClientRequest reports a client request this node answers itself and never sends through Home: the
-// keeper route and the two GET paths of the readings mirror. POST /v1/provimux/session-route* is not one.
-func provimuxLocalClientRequest(r *http.Request) bool {
-	if provimuxKeeperRequest(r) {
-		return true
-	}
-	if r == nil || r.URL == nil || r.Method != http.MethodGet {
-		return false
-	}
-	path := r.URL.EscapedPath()
-	return path == provimuxReadingsMetaPath || strings.HasPrefix(path, provimuxReadingsShardPrefix)
+func provimuxReadingsRequest(c *gin.Context) bool {
+	return c != nil && c.Request != nil && c.Request.Method == http.MethodGet &&
+		(c.FullPath() == provimuxReadingsMetaPath || c.FullPath() == provimuxReadingsShardRoute)
 }
 
 // A local client request never sends through Home. Let its authenticated handler
 // answer (the keeper's reserved refusal, the readings mirror's own codes) even
-// when Home itself is unreachable.
+// when Home itself is unreachable. Readings mirror requests also default to
+// Cache-Control: no-store so upstream auth/protocol/safe-mode errors are never stored.
 func (s *Server) provimuxKeeperHomeHeartbeat() gin.HandlerFunc {
 	ordinary := s.homeHeartbeatMiddleware()
 	return func(c *gin.Context) {
-		if provimuxLocalClientRequest(c.Request) {
+		if provimuxReadingsRequest(c) {
+			c.Header("Cache-Control", "no-store")
+			c.Next()
+			return
+		}
+		if provimuxKeeperRequest(c.Request) {
 			c.Next()
 			return
 		}
