@@ -40,8 +40,8 @@ func (s *Server) registerProvimuxClientRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/provimux/session-route", s.provimuxShowSessionRoute)
 	v1.POST("/provimux/session-route/release", s.provimuxReleaseSessionRoute)
 	v1.POST("/provimux/keeper/messages", s.provimuxKeeperQuote, claude.NewClaudeCodeAPIHandler(s.handlers).ClaudeMessages)
-	v1.GET("/provimux/readings/v2/meta", s.provimuxReadingsMeta)
-	v1.GET("/provimux/readings/v2/readings/:provider", s.provimuxReadingsProvider)
+	v1.GET(strings.TrimPrefix(provimuxReadingsMetaPath, "/v1"), s.provimuxReadingsMeta)
+	v1.GET(strings.TrimPrefix(provimuxReadingsShardRoute, "/v1"), s.provimuxReadingsProvider)
 }
 
 // provimuxSessionRouteRequest is ShowRequest or ReleaseRequest, read strictly.

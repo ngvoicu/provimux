@@ -228,11 +228,11 @@ Authorization: Bearer <a client key>        (as for every /v1 request)
 If-None-Match: <the ETag it holds>          (optional)
 ```
 
-- **Byte for byte.** The body is what providers.dev sent for `/api/v2/meta` or `/api/v2/readings/<provider>`, as the background refresh accepted it (`readings.Catalog.RawMeta`, `RawProvider`), never re-encoded. The catalog copies the assets when it validates them, so a later refresh never changes what a reader holds, and a key of the disk copy outside the validated providers is never served. A failed refresh keeps the held snapshot, and the mirror keeps serving it.
+- **Byte for byte.** The body is what providers.dev sent for `/api/v2/meta` or `/api/v2/readings/<provider>`, as the background refresh accepted it (`readings.Catalog.RawMeta`, `RawProvider`), never re-encoded. The catalog copies the assets when it validates them, so a later refresh never changes what a reader holds, and a key of the disk copy outside the validated providers is never served. A failed fetch or validation keeps the held snapshot, and the mirror keeps serving it; if a new generation validates and only persisting `current.json` fails, the validated new generation is served in memory while the previous durable copy remains on disk.
 - **The fixed set.** Only the gateway's 20 providers (`readings.defaultProviders`), and of those the ones the held `/meta` lists. The set does not depend on the accounts configured.
 - **No request-time egress.** A request never makes one: what is not held is answered 404 or 503 from memory.
-- **Headers.** `Content-Type: application/json; charset=utf-8`, `Cache-Control: private, no-cache`, `X-Content-Type-Options: nosniff`, `X-Dataset-Version`, `X-Dataset-Generated-At`, and providers.dev's `ETag` verbatim where one was held. `If-None-Match` listing `*`, that tag or its weak form answers `304` with the same headers; an asset held without an `ETag` never matches.
-- **Access.** The `/v1` group's rules, unchanged: `401` without a valid client key, then `406` for an `X-Provimux-Protocol` other than 3, `403` in template safe mode, and no key needed where loopback `access.allow-unauthenticated` holds.
+- **Headers.** `200` carries `Content-Type: application/json; charset=utf-8`, `Cache-Control: private, no-cache`, `X-Content-Type-Options: nosniff`, `X-Dataset-Version`, `X-Dataset-Generated-At`, and providers.dev's `ETag` verbatim where one was held. `If-None-Match` listing `*`, that tag or its weak form answers `304` with those same headers except `Content-Type` (omitted on bodyless `304` responses by Go `net/http`); an asset held without an `ETag` never matches.
+- **Access.** The `/v1` group's rules, unchanged: `401` without a valid client key, then `406` for an `X-Provimux-Protocol` other than 3, `403` in template safe mode, and no key needed where loopback `access.allow-unauthenticated` holds. All mirror error responses (including `401`, `403`, and `406`) carry `Cache-Control: no-store`.
 
 | Answer | When |
 |---|---|
@@ -244,7 +244,7 @@ If-None-Match: <the ETag it holds>          (optional)
 
 Each of these is `{"error":{"code":…,"message":…}}` with `Cache-Control: no-store`.
 
-**Home mode.** The Home-heartbeat gate lets both paths through (`provimuxLocalClientRequest`, `provimux_keeper_route.go`), as it does the keeper route, so a node whose Home is unreachable still answers locally: `401`, or `503 readings_disabled` with its body, never Home's empty `503`. `POST /v1/provimux/session-route` and `…/release` keep the gate.
+**Home mode.** The Home-heartbeat gate lets both paths through (`provimuxReadingsRequest`, `provimux_keeper_route.go`), as it does the keeper route, so a node whose Home is unreachable still answers locally: `401`, or `503 readings_disabled` with its body, never Home's empty `503`. `POST /v1/provimux/session-route` and `…/release` keep the gate.
 
 ## 7. Known limits
 
