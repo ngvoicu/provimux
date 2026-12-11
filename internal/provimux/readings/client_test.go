@@ -3,6 +3,7 @@ package readings
 import (
 	"bytes"
 	"context"
+	stdjson "encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -681,4 +682,268 @@ func TestOversizedAsset(t *testing.T) {
 	if !errors.As(err, &fetchErr) || fetchErr.Category != FailureResponse || !errors.Is(err, errOversized) || c.Held() != nil {
 		t.Fatalf("oversized shard: %v", err)
 	}
+}
+
+func indentJSONWithNewline(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := stdjson.MarshalIndent(v, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(b, '\n')
+}
+
+func TestDiskCacheLosslessRawAndLegacyUpgrade(t *testing.T) {
+	metaPath := "/api/v2/meta"
+	shardPath := "/api/v2/readings/" + testProvider
+	snap := testSnapshot(1)
+	indentedMeta := indentJSONWithNewline(t, testMeta(snap, testProvider))
+	indentedShard := indentJSONWithNewline(t, One[ProviderReadings]{snap, testProviderData(1)})
+
+	t.Run("indented JSON with trailing newline survives restart, 304, and outage", func(t *testing.T) {
+		root := t.TempDir()
+		metaTag, shardTag := `"meta-indented"`, `"shard-indented"`
+		mode := "ok"
+		transport := func(req *http.Request) (*http.Response, error) {
+			switch mode {
+			case "fail":
+				return respond(req, http.StatusServiceUnavailable, "", nil), nil
+			case "304":
+				wantTag := shardTag
+				if req.URL.Path == metaPath {
+					wantTag = metaTag
+				}
+				if got := req.Header.Get("If-None-Match"); got != wantTag {
+					t.Fatalf("%s If-None-Match = %q, want %q", req.URL.Path, got, wantTag)
+				}
+				return respond(req, http.StatusNotModified, wantTag, nil), nil
+			default:
+				if req.URL.Path == metaPath {
+					return respond(req, http.StatusOK, metaTag, indentedMeta), nil
+				}
+				return respond(req, http.StatusOK, shardTag, indentedShard), nil
+			}
+		}
+
+		assertExact := func(cat *Catalog) {
+			t.Helper()
+			if cat == nil {
+				t.Fatal("held catalog is nil")
+			}
+			m, ok := cat.RawMeta()
+			if !ok || !bytes.Equal(m.Body, indentedMeta) || m.ETag == nil || *m.ETag != metaTag {
+				t.Fatalf("RawMeta mismatch: ok=%v etag=%v len=%d want=%d", ok, m.ETag, len(m.Body), len(indentedMeta))
+			}
+			s, ok := cat.RawProvider(testProvider)
+			if !ok || !bytes.Equal(s.Body, indentedShard) || s.ETag == nil || *s.ETag != shardTag {
+				t.Fatalf("RawProvider mismatch: ok=%v etag=%v len=%d want=%d", ok, s.ETag, len(s.Body), len(indentedShard))
+			}
+		}
+
+		c1 := newTestClient(t, root, transport)
+		if err := c1.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		assertExact(c1.Held())
+
+		// Restart reloads exact bytes and strong ETag.
+		c2 := newTestClient(t, root, transport)
+		if c2.CacheLoadError() != nil {
+			t.Fatalf("restart CacheLoadError: %v", c2.CacheLoadError())
+		}
+		assertExact(c2.Held())
+
+		// Upstream 304 Not Modified preserves exact bytes and strong ETag across another restart.
+		mode = "304"
+		c2.now = func() time.Time { return fixtureClock.Add(time.Minute) }
+		if err := c2.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		assertExact(c2.Held())
+
+		c3 := newTestClient(t, root, transport)
+		if c3.CacheLoadError() != nil {
+			t.Fatalf("post-304 restart CacheLoadError: %v", c3.CacheLoadError())
+		}
+		assertExact(c3.Held())
+
+		// Subsequent failed refresh / outage keeps exact bytes and strong ETag in memory and on disk.
+		mode = "fail"
+		if err := c3.Refresh(t.Context()); err == nil {
+			t.Fatal("expected refresh failure during outage")
+		}
+		assertExact(c3.Held())
+
+		c4 := newTestClient(t, root, transport)
+		if c4.CacheLoadError() != nil {
+			t.Fatalf("post-outage restart CacheLoadError: %v", c4.CacheLoadError())
+		}
+		assertExact(c4.Held())
+	})
+
+	t.Run("compact JSON omits raw and sets exact true", func(t *testing.T) {
+		root := t.TempDir()
+		compact := testPublication(t, 1)
+		c := newTestClient(t, root, func(req *http.Request) (*http.Response, error) {
+			return respond(req, http.StatusOK, `"compact-tag"`, compact[req.URL.Path]), nil
+		})
+		if err := c.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		disk, err := os.ReadFile(filepath.Join(root, "readings", "current.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rawDoc struct {
+			Exact     bool                      `json:"exact"`
+			Meta      map[string]any            `json:"meta"`
+			Providers map[string]map[string]any `json:"providers"`
+		}
+		if err := stdjson.Unmarshal(disk, &rawDoc); err != nil {
+			t.Fatal(err)
+		}
+		if !rawDoc.Exact {
+			t.Fatal("exact = false, want true")
+		}
+		if _, hasRaw := rawDoc.Meta["raw"]; hasRaw {
+			t.Fatal("compact meta unexpectedly wrote raw field")
+		}
+		if _, hasRaw := rawDoc.Providers[testProvider]["raw"]; hasRaw {
+			t.Fatal("compact provider unexpectedly wrote raw field")
+		}
+	})
+
+	t.Run("legacy format 1 weakens strong ETag offline and heals unconditionally online", func(t *testing.T) {
+		root := t.TempDir()
+		compact := testPublication(t, 1)
+		legacyPath := filepath.Join(root, "readings", "current.json")
+		legacy := cacheFile{
+			Format:    1,
+			CheckedAt: snap.GeneratedAt,
+			Meta:      asset{ETag: new(`"legacy-meta"`), Body: compact[metaPath]},
+			Providers: map[string]asset{testProvider: {ETag: new(`W/"legacy-shard"`), Body: compact[shardPath]}},
+		}
+		if err := legacy.write(legacyPath); err != nil {
+			t.Fatal(err)
+		}
+		disk, err := os.ReadFile(legacyPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(disk, []byte(`"exact"`)) || bytes.Contains(disk, []byte(`"raw"`)) {
+			t.Fatalf("legacy cache unexpectedly contains exact/raw: %s", disk)
+		}
+
+		failOnline := true
+		var sawIfNoneMatch bool
+		c := newTestClient(t, root, func(req *http.Request) (*http.Response, error) {
+			if req.Header.Get("If-None-Match") != "" {
+				sawIfNoneMatch = true
+			}
+			if failOnline {
+				return respond(req, http.StatusServiceUnavailable, "", nil), nil
+			}
+			if req.URL.Path == metaPath {
+				return respond(req, http.StatusOK, `"fresh-meta"`, indentedMeta), nil
+			}
+			return respond(req, http.StatusOK, `"fresh-shard"`, indentedShard), nil
+		})
+		if c.CacheLoadError() != nil || c.Held() == nil {
+			t.Fatalf("legacy load failed: %v", c.CacheLoadError())
+		}
+		m, ok := c.Held().RawMeta()
+		if !ok || m.ETag == nil || *m.ETag != `W/"legacy-meta"` {
+			t.Fatalf("legacy meta ETag = %v, want W/\"legacy-meta\"", m.ETag)
+		}
+		s, ok := c.Held().RawProvider(testProvider)
+		if !ok || s.ETag == nil || *s.ETag != `W/"legacy-shard"` {
+			t.Fatalf("legacy shard ETag = %v, want W/\"legacy-shard\"", s.ETag)
+		}
+
+		// Failed refresh keeps legacy held catalog with weakened validators.
+		if err := c.Refresh(t.Context()); err == nil {
+			t.Fatal("expected failure when offline")
+		}
+		if mAfterFail, _ := c.Held().RawMeta(); mAfterFail.ETag == nil || *mAfterFail.ETag != `W/"legacy-meta"` {
+			t.Fatalf("after failed refresh meta ETag = %v", mAfterFail.ETag)
+		}
+
+		// First online refresh sends no If-None-Match and heals to exact: true with exact wire bytes.
+		failOnline = false
+		if err := c.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if sawIfNoneMatch {
+			t.Fatal("legacy upgrade sent If-None-Match")
+		}
+		mHealed, _ := c.Held().RawMeta()
+		sHealed, _ := c.Held().RawProvider(testProvider)
+		if !bytes.Equal(mHealed.Body, indentedMeta) || mHealed.ETag == nil || *mHealed.ETag != `"fresh-meta"` {
+			t.Fatalf("healed meta mismatch: etag=%v", mHealed.ETag)
+		}
+		if !bytes.Equal(sHealed.Body, indentedShard) || sHealed.ETag == nil || *sHealed.ETag != `"fresh-shard"` {
+			t.Fatalf("healed shard mismatch: etag=%v", sHealed.ETag)
+		}
+		_, reloadedFile, err := openCache(root)
+		if err != nil || !reloadedFile.Exact {
+			t.Fatalf("healed cache file exact=%v err=%v", reloadedFile.Exact, err)
+		}
+		cRestart := newTestClient(t, root, nil)
+		mRestart, _ := cRestart.Held().RawMeta()
+		if !bytes.Equal(mRestart.Body, indentedMeta) || mRestart.ETag == nil || *mRestart.ETag != `"fresh-meta"` {
+			t.Fatalf("restarted healed meta mismatch: etag=%v", mRestart.ETag)
+		}
+	})
+
+	t.Run("hand-edited cache strips unquoted or malformed ETag", func(t *testing.T) {
+		root := t.TempDir()
+		compact := testPublication(t, 1)
+		edited := cacheFile{
+			Format:    1,
+			Exact:     true,
+			CheckedAt: snap.GeneratedAt,
+			Meta:      asset{ETag: new(`unquoted`), Body: compact[metaPath]},
+			Providers: map[string]asset{testProvider: {ETag: new(`"bad space"`), Body: compact[shardPath]}},
+		}
+		if err := edited.write(filepath.Join(root, "readings", "current.json")); err != nil {
+			t.Fatal(err)
+		}
+		c := newTestClient(t, root, nil)
+		if c.CacheLoadError() != nil || c.Held() == nil {
+			t.Fatalf("hand-edited cache load failed: %v", c.CacheLoadError())
+		}
+		if m, ok := c.Held().RawMeta(); !ok || m.ETag != nil {
+			t.Fatalf("meta ETag = %v, want nil", m.ETag)
+		}
+		if s, ok := c.Held().RawProvider(testProvider); !ok || s.ETag != nil {
+			t.Fatalf("provider ETag = %v, want nil", s.ETag)
+		}
+	})
+
+	t.Run("oversized raw field in cache wraps errOversized", func(t *testing.T) {
+		root := t.TempDir()
+		compact := testPublication(t, 1)
+		oversized := cacheFile{
+			Format:    1,
+			Exact:     true,
+			CheckedAt: snap.GeneratedAt,
+			Meta:      asset{Body: compact[metaPath], Raw: make([]byte, maxAssetBytes+1)},
+			Providers: map[string]asset{testProvider: {Body: compact[shardPath]}},
+		}
+		data, err := stdjson.Marshal(oversized)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(root, "readings")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "current.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		c := newTestClient(t, root, nil)
+		if !errors.Is(c.CacheLoadError(), errOversized) || c.Held() != nil {
+			t.Fatalf("oversized raw cache: err=%v held=%v", c.CacheLoadError(), c.Held())
+		}
+	})
 }

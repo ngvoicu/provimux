@@ -242,9 +242,13 @@ func (c *Client) Refresh(ctx context.Context) error {
 func (c *Client) round(ctx context.Context, prior cacheFile) (cacheFile, *Catalog, bool, error) {
 	now := c.now().UTC()
 	file := cacheFile{
-		Format: 1, CheckedAt: Instant(now.Format(time.RFC3339Nano)), Providers: map[string]asset{},
+		Format: 1, Exact: true, CheckedAt: Instant(now.Format(time.RFC3339Nano)), Providers: map[string]asset{},
 	}
-	metaAsset, reused, err := c.fetch(ctx, "/meta", prior.Meta)
+	priorMeta := prior.Meta
+	if !prior.Exact {
+		priorMeta.ETag = nil
+	}
+	metaAsset, reused, err := c.fetch(ctx, "/meta", priorMeta)
 	if err != nil {
 		return cacheFile{}, nil, false, err
 	}
@@ -268,7 +272,11 @@ func (c *Client) round(ctx context.Context, prior cacheFile) (cacheFile, *Catalo
 	allReused := reused
 	candidate := newCatalog(meta.Snapshot)
 	for _, id := range providers {
-		providerAsset, reused, err := c.fetch(ctx, "/readings/"+id, prior.Providers[id])
+		priorProvider := prior.Providers[id]
+		if !prior.Exact {
+			priorProvider.ETag = nil
+		}
+		providerAsset, reused, err := c.fetch(ctx, "/readings/"+id, priorProvider)
 		if err != nil {
 			return cacheFile{}, nil, false, err
 		}
@@ -281,7 +289,7 @@ func (c *Client) round(ctx context.Context, prior cacheFile) (cacheFile, *Catalo
 	if allReused {
 		return file, c.Held(), true, nil
 	}
-	candidate.keepRaw(file.Meta, file.Providers, providers)
+	candidate.keepRaw(file.Meta, file.Providers, providers, true)
 	return file, candidate, false, nil
 }
 
