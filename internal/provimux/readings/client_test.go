@@ -3,6 +3,7 @@ package readings
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -359,7 +360,7 @@ func TestConcurrentSnapshots(t *testing.T) {
 	read := func(cat *Catalog) bool {
 		r, ok := cat.Lookup(Ref(testProvider + "/" + testModel))
 		offers, listed := cat.Offers(testProvider)
-		return ok && listed && len(offers) == 1 && r.Name == cat.Snapshot().DatasetVersion
+		return ok && listed && len(offers) == 1 && r.Name == cat.Snapshot().DatasetVersion && rawAgrees(cat)
 	}
 	old := client.Held()
 	done := make(chan struct{})
@@ -484,5 +485,200 @@ func TestCacheReloadUsesUTCClock(t *testing.T) {
 	}
 	if reloaded.CacheLoadError() != nil || reloaded.Held() == nil || reloaded.Held().Snapshot() != c.Held().Snapshot() {
 		t.Fatalf("reload with offset clock: %v", reloaded.CacheLoadError())
+	}
+}
+
+// rawAgrees reports whether a catalog's raw assets are the publication it was built from.
+func rawAgrees(cat *Catalog) bool {
+	meta, held := cat.RawMeta()
+	shard, listed := cat.RawProvider(testProvider)
+	if !held || !listed {
+		return false
+	}
+	m, errMeta := decode[Meta](meta.Body)
+	s, errShard := decode[One[ProviderReadings]](shard.Body)
+	return errMeta == nil && errShard == nil && m.Snapshot == cat.Snapshot() && s.Meta == cat.Snapshot()
+}
+
+// The assets the v2 mirror serves: copies of exactly what was validated, kept with their snapshot.
+func TestRawAssets(t *testing.T) {
+	metaPath, providerPath := "/api/v2/meta", "/api/v2/readings/"+testProvider
+	tags := map[string]string{metaPath: `"meta-1"`, providerPath: `W/"shard-1"`}
+	data := testPublication(t, 1)
+	failing := false
+	transport := func(req *http.Request) (*http.Response, error) {
+		tag := tags[req.URL.Path]
+		switch {
+		case failing:
+			return respond(req, http.StatusInternalServerError, "", nil), nil
+		case req.Header.Get("If-None-Match") == tag:
+			return respond(req, http.StatusNotModified, tag, nil), nil
+		}
+		return respond(req, http.StatusOK, tag, data[req.URL.Path]), nil
+	}
+	// verbatim reports whether cat holds the asset at path as it was served, validator included.
+	verbatim := func(cat *Catalog, path string) bool {
+		raw, ok := cat.RawMeta()
+		if path != metaPath {
+			raw, ok = cat.RawProvider(strings.TrimPrefix(path, "/api/v2/readings/"))
+		}
+		return ok && bytes.Equal(raw.Body, data[path]) && raw.ETag != nil && *raw.ETag == tags[path]
+	}
+	refreshed := func(t *testing.T, root string) *Client {
+		t.Helper()
+		c := newTestClient(t, root, transport)
+		if err := c.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	t.Run("held verbatim", func(t *testing.T) {
+		held := refreshed(t, "").Held()
+		if !verbatim(held, metaPath) || !verbatim(held, providerPath) {
+			t.Fatal("raw assets differ from what was served")
+		}
+		for _, id := range []string{"anthropic", "not-in-the-set", "../bad", ""} {
+			if _, ok := held.RawProvider(id); ok {
+				t.Fatalf("holds a raw asset for %q", id)
+			}
+		}
+		built, err := BuildCatalog(testSnapshot(1), testProviderData(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, cat := range []*Catalog{nil, built} {
+			_, meta := cat.RawMeta()
+			_, provider := cat.RawProvider(testProvider)
+			if meta || provider {
+				t.Fatal("a catalog without received assets reports one")
+			}
+		}
+	})
+
+	t.Run("copies", func(t *testing.T) {
+		root := t.TempDir()
+		live := refreshed(t, root)
+		loaded := newTestClient(t, root, transport)
+		for _, c := range []*Client{live, loaded} {
+			held := c.Held()
+			raw, _ := held.RawMeta()
+			grown := append(raw.Body, '!')
+			grown[0] = '!'
+			c.file.Meta.Body[0] = '!'
+			*c.file.Meta.ETag = `"changed"`
+			c.file.Providers[testProvider].Body[0] = '!'
+			if !verbatim(held, metaPath) || !verbatim(held, providerPath) {
+				t.Fatal("a raw asset shares memory with the cache file or a reader")
+			}
+		}
+	})
+
+	t.Run("only validated providers", func(t *testing.T) {
+		root := t.TempDir()
+		intruder := cacheFile{Format: 1, CheckedAt: testSnapshot(1).GeneratedAt, Meta: asset{Body: data[metaPath]},
+			Providers: map[string]asset{testProvider: {Body: data[providerPath]}, "intruder": {Body: data[providerPath]}}}
+		if err := intruder.write(filepath.Join(root, "readings", "current.json")); err != nil {
+			t.Fatal(err)
+		}
+		if c := newTestClient(t, root, transport); c.CacheLoadError() == nil || c.Held() != nil {
+			t.Fatal("a cache with an unvalidated provider key was held")
+		}
+		listed := testPublication(t, 2)
+		listed[metaPath] = mustJSON(t, testMeta(testSnapshot(2), testProvider, "unrequested"))
+		c := newTestClient(t, "", func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, "/unrequested") {
+				t.Error("fetched a provider outside the gateway's set")
+			}
+			return respond(req, http.StatusOK, "", listed[req.URL.Path]), nil
+		})
+		if err := c.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := c.Held().RawProvider("unrequested"); ok || !rawAgrees(c.Held()) {
+			t.Fatal("raw providers are not exactly the validated ones")
+		}
+	})
+
+	t.Run("kept with their snapshot", func(t *testing.T) {
+		c := refreshed(t, "")
+		held := c.Held()
+		if err := c.Refresh(t.Context()); err != nil || c.Held() != held || !verbatim(held, metaPath) || !verbatim(held, providerPath) {
+			t.Fatalf("unchanged round: %v", err)
+		}
+		failing = true
+		t.Cleanup(func() { failing = false })
+		if err := c.Refresh(t.Context()); err == nil || c.Held() != held || !verbatim(held, metaPath) || !verbatim(held, providerPath) {
+			t.Fatalf("failed round: %v", err)
+		}
+		cold := newTestClient(t, "", transport)
+		if err := cold.Refresh(t.Context()); err == nil {
+			t.Fatal("failed round reported success")
+		}
+		if _, ok := cold.Held().RawMeta(); ok {
+			t.Fatal("a cold client holds raw meta")
+		}
+	})
+}
+
+func TestValidProvider(t *testing.T) {
+	for id, want := range map[string]bool{
+		"a": true, "0": true, "a.b": true, "a_b": true, "a-b": true, "openai-codex": true,
+		"": false, "A": false, "Openai": false, ".a": false, "_a": false, "-a": false,
+		"a/b": false, "../bad": false, "a b": false, "é": false, "a\x00": false,
+	} {
+		if got := ValidProvider(id); got != want {
+			t.Errorf("ValidProvider(%q) = %v, want %v", id, got, want)
+		}
+	}
+}
+
+// An ETag is kept only in a form If-None-Match can send back. Anything else is dropped: never sent, never stored
+// for the mirror.
+func TestValidator(t *testing.T) {
+	if validator(nil) != "" {
+		t.Fatal("nil tag kept")
+	}
+	for tag, want := range map[string]string{
+		`"abc"`: `"abc"`, `W/"abc"`: `W/"abc"`, `""`: `""`, `"é"`: `"é"`,
+		"": "", `abc`: "", `W/abc`: "", `w/"abc"`: "", `"abc`: "", `abc"`: "", `"`: "",
+		`"a"b"`: "", `"a b"`: "", "\"a\tb\"": "", "\"a\x00b\"": "", "\"a\x7fb\"": "",
+	} {
+		if got := validator(&tag); got != want {
+			t.Errorf("validator(%q) = %q, want %q", tag, got, want)
+		}
+	}
+	for header, want := range map[string]*string{`W/"weak"`: new(`W/"weak"`), "unquoted": nil, "\"a\tb\"": nil, "": nil} {
+		data := testPublication(t, 1)
+		c := newTestClient(t, "", func(req *http.Request) (*http.Response, error) {
+			return respond(req, http.StatusOK, header, data[req.URL.Path]), nil
+		})
+		if err := c.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		raw, ok := c.Held().RawMeta()
+		if !ok || (raw.ETag == nil) != (want == nil) || raw.ETag != nil && *raw.ETag != *want {
+			t.Errorf("ETag %q stored as %v", header, raw.ETag)
+		}
+	}
+}
+
+// A body over maxAssetBytes is an invalid response, never a network failure, and is never held.
+func TestOversizedAsset(t *testing.T) {
+	for size, oversized := range map[int]bool{maxAssetBytes: false, maxAssetBytes + 1: true} {
+		if _, err := readBounded(bytes.NewReader(make([]byte, size)), maxAssetBytes); errors.Is(err, errOversized) != oversized {
+			t.Fatalf("%d bytes: %v", size, err)
+		}
+	}
+	data := testPublication(t, 1)
+	providerPath := "/api/v2/readings/" + testProvider
+	data[providerPath] = append(bytes.Repeat([]byte(" "), maxAssetBytes), data[providerPath]...)
+	c := newTestClient(t, "", func(req *http.Request) (*http.Response, error) {
+		return respond(req, http.StatusOK, "", data[req.URL.Path]), nil
+	})
+	err := c.Refresh(t.Context())
+	var fetchErr *FetchError
+	if !errors.As(err, &fetchErr) || fetchErr.Category != FailureResponse || !errors.Is(err, errOversized) || c.Held() != nil {
+		t.Fatalf("oversized shard: %v", err)
 	}
 }
