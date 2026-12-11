@@ -12,10 +12,10 @@ import (
 // the providers.dev snapshot the gateway holds, byte for byte: /meta, and the readings of one provider of its fixed
 // set. Nothing is fetched on a request; what is not held is answered 404 or 503.
 
-// The mirror's paths, as the Home-heartbeat gate matches them (provimuxLocalClientRequest).
+// The mirror's routes, as registered on /v1 and matched by the Home-heartbeat gate (provimuxReadingsRequest).
 const (
-	provimuxReadingsMetaPath    = "/v1/provimux/readings/v2/meta"
-	provimuxReadingsShardPrefix = "/v1/provimux/readings/v2/readings/"
+	provimuxReadingsMetaPath   = "/v1/provimux/readings/v2/meta"
+	provimuxReadingsShardRoute = "/v1/provimux/readings/v2/readings/:provider"
 )
 
 // provimuxReadingsMeta is GET /v1/provimux/readings/v2/meta.
@@ -71,9 +71,8 @@ func (s *Server) provimuxReadingsHeld(c *gin.Context) (*readings.Catalog, bool) 
 }
 
 // provimuxServeReading answers with a held asset: 304 when If-None-Match names its validator, else its bytes as
-// received. Both carry the same representation headers.
+// received. 200 carries Content-Type; 304 omits it to match Go net/http wire delivery.
 func provimuxServeReading(c *gin.Context, snapshot readings.Snapshot, asset readings.RawAsset) {
-	c.Header("Content-Type", "application/json; charset=utf-8")
 	c.Header("Cache-Control", "private, no-cache")
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("X-Dataset-Version", snapshot.DatasetVersion)
@@ -88,17 +87,37 @@ func provimuxServeReading(c *gin.Context, snapshot readings.Snapshot, asset read
 	c.Data(http.StatusOK, "application/json; charset=utf-8", asset.Body)
 }
 
-// provimuxReadingMatches is If-None-Match's weak comparison with a held validator: a listed "*", the opaque tag or
-// its weak form matches. An asset held without a validator never matches.
+// provimuxReadingMatches is If-None-Match's weak comparison with a held validator (RFC 9110 §8.8.3 / §13.1.2):
+// commas inside double quotes belong to the entity-tag and do not split tokens, with no backslash unescaping.
+// An asset held without a validator never matches, and an unclosed quote stops cleanly without matching.
 func provimuxReadingMatches(header []string, etag *string) bool {
-	if etag == nil {
+	if etag == nil || *etag == "" {
 		return false
 	}
 	opaque := strings.TrimPrefix(*etag, "W/")
-	for _, candidate := range strings.Split(strings.Join(header, ","), ",") {
-		switch strings.TrimSpace(candidate) {
-		case "*", opaque, "W/" + opaque:
-			return true
+	if opaque == "" {
+		return false
+	}
+	for _, line := range header {
+		inQuotes := false
+		start := 0
+		for i := 0; i <= len(line); i++ {
+			if i < len(line) {
+				if line[i] == '"' {
+					inQuotes = !inQuotes
+					continue
+				}
+				if line[i] != ',' || inQuotes {
+					continue
+				}
+			} else if inQuotes {
+				break
+			}
+			switch strings.TrimSpace(line[start:i]) {
+			case "*", opaque, "W/" + opaque:
+				return true
+			}
+			start = i + 1
 		}
 	}
 	return false
