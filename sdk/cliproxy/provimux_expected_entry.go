@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/googleultra"
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
@@ -29,15 +30,15 @@ import (
 //     for the credential or its provider) and the name resolves to one upstream model;
 //   - no payload rule of the configuration can write, remove or replace the model (they run last, on the finished body);
 //   - the host is fixed: the executor's default host, or the account's base URL, over https on the default port;
-//   - the executor sends that model to that host as it is. The Claude, Codex, Gemini, xAI and OpenAI-compatible
-//     executors do. A Devin OAuth login returns an expected entry only when its host is server.codeium.com, the
-//     upstream model does not explicitly select fast mode, and every standard (non-fast) wire UID
-//     helps.ResolveDevinChatModelUID can emit resolves to that single devin/<model> entry in the held catalog (explicit
-//     opt-in fast-mode rewrites are excluded from standard offer.variants and remain unattributed on the wire answer if
-//     requested, since expected is never written onto answers). The Antigravity (a variant chosen from its stored
-//     catalog per request), Vertex (a route chosen by the alias), Copilot (the route's id), Meta (a base URL it may
-//     mint), Kimi and AI Studio executors do not, and a Codex login with the second sign-in chooses its host by the
-//     client: none for them.
+//   - the executor sends that model to that host as it is. The Claude, Codex, Gemini, xAI, Google AI Ultra (a login
+//     only) and OpenAI-compatible executors do. A Devin OAuth login returns an expected entry only when its host is
+//     server.codeium.com, the upstream model does not explicitly select fast mode, and every standard (non-fast)
+//     wire UID helps.ResolveDevinChatModelUID can emit resolves to that single devin/<model> entry in the held catalog
+//     (explicit opt-in fast-mode rewrites are excluded from standard offer.variants and remain unattributed on the wire
+//     answer if requested, since expected is never written onto answers). The Antigravity (a variant chosen from its
+//     stored catalog per request), Vertex (a route chosen by the alias), Copilot (the route's id), Meta (a base URL it
+//     may mint), Kimi and AI Studio executors do not, and a Codex login with the second sign-in chooses its host by
+//     the client: none for them.
 //
 // Then the entry is the map's (modellists.EntryProvider) for that host, kind and signer, and the model as EntryModel
 // reads it (or devinExpectedEntryModel for Devin), as an answer's would be.
@@ -84,9 +85,10 @@ func provimuxExpectedEntry(m *coreauth.Manager, auth *coreauth.Auth, model strin
 // base URL when it has one (https on the default port), else the executor's default host. false where the executor
 // decides the host otherwise.
 func provimuxExpectedHost(auth *coreauth.Auth, kind, authKind string) (string, bool) {
-	// The base URL as the executor reads it: its attribute; for xAI, else its metadata; for Devin, devinLiveCredentials.
+	// The base URL as the executor reads it: its attribute; for xAI and Google AI Ultra, else its metadata; for Devin,
+	// devinLiveCredentials.
 	base := strings.TrimSpace(auth.Attributes["base_url"])
-	if base == "" && kind == "xai" {
+	if base == "" && (kind == "xai" || kind == "google-ultra") {
 		if value, okValue := auth.Metadata["base_url"].(string); okValue {
 			base = strings.TrimSpace(value)
 		}
@@ -115,6 +117,11 @@ func provimuxExpectedHost(auth *coreauth.Auth, kind, authKind string) (string, b
 			return "", false
 		}
 		fallback = xaiauth.DefaultAPIBaseURL
+	case "google-ultra":
+		if authKind != "oauth" {
+			return "", false
+		}
+		fallback = googleultra.DefaultAPIBaseURL
 	case "openai-compatibility":
 	default:
 		return "", false
