@@ -35,6 +35,11 @@ var provimuxExpectedRoutes = map[string]bool{
 	"OpenRouter, its routing suffix taken off": true, "OpenRouter, a stream": true,
 	"Devin: its request id, the model in Devin's catalog":         true,
 	"Devin, an effort variant: the same model in Devin's catalog": true,
+
+	"a Google AI Ultra login":                              true,
+	"a Google AI Ultra login, a stream":                    true,
+	"a Google AI Ultra login, the Responses API, a stream": true,
+	"a Google AI Ultra login, the Interactions API":        true,
 }
 
 // The expected entry is what the answer then names, on every route where it is stated (including Devin once the held
