@@ -203,6 +203,20 @@ func (s *sentStandIn) RoundTrip(r *http.Request) (*http.Response, error) {
 	return standInAnswer(r, body, received.Model), nil
 }
 
+// The usage the stand-in answers a Google AI Ultra request with, as the Interactions API reports it: the input total
+// includes the cached tokens, and the thought tokens are beside the output (prices-and-cache.md 6.1).
+const (
+	standInUltraInput   = 120
+	standInUltraCached  = 80
+	standInUltraOutput  = 7
+	standInUltraThought = 5
+	standInUltraTotal   = standInUltraInput + standInUltraOutput + standInUltraThought
+)
+
+// standInUltraUsage is that usage as the Interactions API writes it.
+var standInUltraUsage = fmt.Sprintf(`{"total_input_tokens":%d,"total_cached_tokens":%d,"total_output_tokens":%d,"total_thought_tokens":%d,"total_tokens":%d}`,
+	standInUltraInput, standInUltraCached, standInUltraOutput, standInUltraThought, standInUltraTotal)
+
 // standInAnswer is the vendor's answer, in the form of its protocol.
 func standInAnswer(r *http.Request, body []byte, model string) *http.Response {
 	reply := func(contentType, text string) *http.Response {
@@ -211,6 +225,14 @@ func standInAnswer(r *http.Request, body []byte, model string) *http.Response {
 	stream := ojson.GetBytes(body, "stream").Bool()
 	path := r.URL.Path
 	switch {
+	case strings.HasSuffix(path, "/interactions:createPerUserQuota"):
+		// Google AI Ultra's per-user quota Interactions endpoint: a finished interaction, or its event stream.
+		interaction := fmt.Sprintf(`{"id":"int_provimux_test","status":"completed","model":%q,"steps":[{"type":"model_output","content":[{"type":"text","text":"provimux-test-answer"}]}],"usage":%s}`, model, standInUltraUsage)
+		if !stream {
+			return reply("application/json", interaction)
+		}
+		return reply("text/event-stream", `data: {"event_type":"step.delta","delta":{"type":"text","text":"provimux-test-answer"}}`+"\n\n"+
+			fmt.Sprintf(`data: {"event_type":"interaction.completed","interaction":{"id":"int_provimux_test","status":"completed","model":%q,"usage":%s}}`, model, standInUltraUsage)+"\n\n")
 	case strings.HasSuffix(path, helps.DevinChatPath):
 		var frame []byte
 		frame = protowire.AppendTag(frame, 1, protowire.BytesType)

@@ -46,8 +46,8 @@ var entryHostProviders = map[string]string{
 // the map and the hosts of entryHostProviders.
 var entryProviders = []string{
 	"anthropic", "antigravity", "cerebras", "claude-subscription", "deepseek", "devin", "fireworks-ai",
-	"github-copilot", "google", "google-vertex", "groq", "meta-subscription", "mistral", "moonshotai", "openai",
-	"openai-codex", "openrouter", "togetherai", "xai",
+	"github-copilot", "google", "google-ai-ultra", "google-vertex", "groq", "meta-subscription", "mistral",
+	"moonshotai", "openai", "openai-codex", "openrouter", "togetherai", "xai",
 }
 
 // EntryProviders returns every providers.dev provider the map can name, sorted. Provimux asks providers.dev for
@@ -68,6 +68,9 @@ var shapingListings = map[string]string{
 	"gemini":      "google",
 	"aistudio":    "google",
 	"vertex":      "google-vertex",
+	// Google AI Ultra. No section of the catalog overlay or of the learned models is google-ultra yet
+	// (model-lists.md 13.5), so nothing is filled from this row today: it names the listing such a section reads.
+	"google-ultra": "google-ai-ultra",
 }
 
 // ListingProvider returns the providers.dev provider whose offers shape the requests of a login type, or "".
@@ -172,6 +175,12 @@ func EntryProvider(provider, kind, host, signer string) string {
 	case "gemini":
 		if kind == "apikey" && host == "generativelanguage.googleapis.com" {
 			return "google"
+		}
+	case "google-ultra":
+		// A Google AI Ultra login: its per-user quota requests to the Gemini API's own host, signed with the login's
+		// token. A Gemini key on that host is the gemini row's; another host or another kind has none.
+		if kind == "oauth" && host == "generativelanguage.googleapis.com" {
+			return "google-ai-ultra"
 		}
 	case "vertex":
 		if GoogleVertexHost(host) {
