@@ -12,7 +12,7 @@ Only in the gateway as shipped. `cmd/server/main.go` sets the **process mark** a
 
 With the mark set, an answer names the model it sent and its entry when all of this holds; otherwise it names the account alone:
 
-1. **The executor** that served the attempt is one of the gateway's built-in executors, on a closed list kept by a type switch over `internal/runtime/executor` (`sdk/cliproxy/provimux_builtin_executors.go`): Codex, Claude, Gemini and Gemini Interactions, Vertex, Antigravity, Kimi, xAI, Copilot, Devin, Meta, OpenAI-compatible. AI Studio and Google AI Ultra (8.1.20; no reader or row proves what it sends yet) are the gateway's own and name none. `TestProvimuxBuiltinExecutorListIsClosed` fails when the service makes an executor the list does not know. The executor is looked up when the answer is stated, as the conductor looks it up.
+1. **The executor** that served the attempt is one of the gateway's built-in executors, on a closed list kept by a type switch over `internal/runtime/executor` (`sdk/cliproxy/provimux_builtin_executors.go`): Codex, Claude, Gemini and Gemini Interactions, Vertex, Antigravity, Kimi, xAI, Copilot, Devin, Meta, OpenAI-compatible, Google AI Ultra. AI Studio is the gateway's own and names none. `TestProvimuxBuiltinExecutorListIsClosed` fails when the service makes an executor the list does not know. The executor is looked up when the answer is stated, as the conductor looks it up.
 2. **No plugin took part for the provider.** Once an executor that is not on the list (a plugin's, the plugin-refresh wrapper) is registered for a provider, that provider names no entry until the gateway restarts. The mark is set in `Manager.RegisterExecutorWithRevision` (one added line), before the executor is in place; the gateway putting its own executors back, however often, never sets it. The log says it once per provider.
 3. **No plugin made or changed the credential**: a plugin's virtual credential, one with the plugin host's storage, or one whose metadata carries `provimux_plugin_credential: true`. The plugin host sets that mark where it makes a credential (one line); a native login that writes the record anew sets it to `false` (one line in each of the four token stores).
 4. **Exactly one request could have produced the answer.** The attempt's requests answered with a 2xx, other than the answering executor's closed housekeeping list (Google's token endpoints for Vertex, Antigravity and Gemini; Antigravity's project discovery, onboarding and user information; Copilot's token exchange and model catalog, each by method, exact host, exact path and shape), number exactly one. A refused request (not a 2xx) is never a candidate: a failover, a compression retry, a redirect and the second try on the same account after an overload refusal (`routing.retry.same-account-retry`) still name the request that answered (`TestProvimuxAnswerEntryAfterASecondTry`).
@@ -91,6 +91,7 @@ Fields are the stored login's own, trimmed, compared as bytes. [helper] for wher
 | Meta login whose vendor answer named no e-mail | the credential's id | `s` | **does not change** | differ |
 | Antigravity | the e-mail of the Google account (the only account field the login holds) | `a` | changes | the same |
 | Kimi login | its `device_id`, which the gateway makes anew at each login | `s` | changes | differ |
+| Google AI Ultra login | the credential's id: the marker reads none of the login's fields (`provimux_account_marker.go` has no row for it) | `s` | **does not change** | differ |
 | An API key, any family | the base URL (scheme and host in lower case, the path without a trailing slash, nothing after it) and the key; without a base URL, the provider's name and the key | `a` | n/a: another key is another account | the same |
 | An `openai-compatibility` entry without a key | its base URL | `a` | n/a | the same |
 | AI Studio (a browser's connection), any runtime-only credential, a credential a plugin's parser made | the credential's id | `s` | new at each connection or load | differ |
@@ -167,6 +168,7 @@ The gateway judges nothing between the first two. A vendor that answers `claude-
 | Meta | the id it was given | yes | yes | from the request |
 | xAI | the id it was given | yes | yes | from the request |
 | Gemini key, Vertex, AI Studio | the id in the URL | `modelVersion` | yes: on every chunk | from the request |
+| Google AI Ultra login | the body's `model`: the id it was given, without an effort suffix | the interaction's `model` | where an event carries the interaction (`interaction.model`); which events do is read from the reporter, not from a vendor capture | from the request |
 | Antigravity | the variant it chose for the caller's effort | `modelVersion` | yes | from the request |
 | Kimi | its mapped id (several names map to one) | yes | yes | from the request |
 | `openai-compatibility`, OpenRouter | the id it was given | yes | **no**: the reporter gets the stream's model when the stream ends (`usage_helpers.go:1299-1301`, `:1570`) | from the request |
@@ -219,7 +221,7 @@ A prediction must copy every one of these and is wrong where it misses one. The 
 | Client | Built by | Decorated |
 |---|---|---|
 | Claude; Codex over HTTP; Kimi's Claude route | `helps.NewUtlsHTTPClient` (`utls_client.go:483-499`) | yes |
-| Copilot, OpenAI-compatible and OpenRouter, Kimi, xAI over HTTP, Meta, Gemini, Vertex (both routes, and its token exchange), Codex images | `helps.NewProxyAwareHTTPClient` (`proxy_helpers.go:36-37`) | yes |
+| Copilot, OpenAI-compatible and OpenRouter, Kimi, xAI over HTTP, Meta, Gemini, Vertex (both routes, and its token exchange), Google AI Ultra, Codex images | `helps.NewProxyAwareHTTPClient` (`proxy_helpers.go:36-37`) | yes |
 | Devin | `helps.NewDevinHTTPClient` (`proxy_helpers.go:516-517`) | yes |
 | Antigravity | `newAntigravityHTTPClient` (`antigravity_executor.go:514-550`), which decorates once itself | yes |
 | Codex and xAI over the upstream WebSocket (`websockets` on, and the client came over a WebSocket) | a `websocket.Dialer`; no `http.RoundTripper` sees the handshake or a frame (`codex_websockets_connection.go:233-293`, `xai_websockets_executor.go:1386-1409`) | **no** |

@@ -71,8 +71,8 @@ func TestProvimuxBuiltinExecutorOnTheWire(t *testing.T) {
 }
 
 // The rule looks at what is registered, never at counts: an embedding's ExecutorWrapper around the service's built-in
-// executors makes each a type not on the list; AI Studio's and Google AI Ultra's executors are the gateway's own and
-// mark nothing.
+// executors makes each a type not on the list; AI Studio's executor is the gateway's own and marks nothing, and Google
+// AI Ultra's is on the list.
 func TestProvimuxOwnExecutors(t *testing.T) {
 	cfg := &config.Config{}
 	for _, exec := range []coreauth.ProviderExecutor{executor.NewClaudeExecutor(cfg), executor.NewOpenAICompatExecutor("provimux-test", cfg), executor.NewAIStudioExecutor(cfg, "provimux-test", nil), executor.NewGoogleUltraExecutor(cfg)} {
@@ -91,7 +91,9 @@ func TestProvimuxOwnExecutors(t *testing.T) {
 // The entry's hooks are set once, by this package, while the program initialises: a later call changes nothing.
 func TestProvimuxAnswerEntryHooksAreSetOnce(t *testing.T) {
 	coreauth.SetProvimuxAnswerEntry(func(coreauth.ProviderExecutor) string { return "claude" }, func(coreauth.ProviderExecutor) bool { return true }, func(*coreauth.Auth) bool { return true },
-		func(*readings.Catalog, *coreauth.Auth, cliproxyexecutor.ProvimuxSentRequest) string { return "provimux-test/replaced" })
+		func(*readings.Catalog, *coreauth.Auth, cliproxyexecutor.ProvimuxSentRequest) string {
+			return "provimux-test/replaced"
+		})
 	h := newSentHarness(t, reviewRouter)
 	useAnsweredBook(t, newSentClock())
 	ans := h.post("/v1/chat/completions", chatBody("review-public", false, ""), nil)
@@ -101,8 +103,8 @@ func TestProvimuxAnswerEntryHooksAreSetOnce(t *testing.T) {
 }
 
 // The closed list holds every executor the service's set-up makes for its own credentials (service_executors.go),
-// but AI Studio's (a socket a browser opened, which no answer's entry is read from) and Google AI Ultra's (8.1.20: until
-// a reader or a row is written for what it sends, its answers name no entry).
+// but AI Studio's (a socket a browser opened, which no answer's entry is read from). Google AI Ultra's is on it as
+// "google-ultra", the kind the map's row and the expected host read.
 func TestProvimuxBuiltinExecutorListIsClosed(t *testing.T) {
 	cfg := &config.Config{}
 	made := map[string]coreauth.ProviderExecutor{
@@ -118,6 +120,7 @@ func TestProvimuxBuiltinExecutorListIsClosed(t *testing.T) {
 		"NewDevinExecutor":              executor.NewDevinExecutor(cfg),
 		"NewMetaExecutor":               executor.NewMetaExecutor(cfg),
 		"NewOpenAICompatExecutor":       executor.NewOpenAICompatExecutor("provimux-test", cfg),
+		"NewGoogleUltraExecutor":        executor.NewGoogleUltraExecutor(cfg),
 	}
 	source, err := os.ReadFile("service_executors.go")
 	if err != nil {
@@ -125,7 +128,7 @@ func TestProvimuxBuiltinExecutorListIsClosed(t *testing.T) {
 	}
 	for _, match := range regexp.MustCompile(`executor\.(New[A-Za-z]+Executor)\(`).FindAllStringSubmatch(string(source), -1) {
 		name := match[1]
-		if name == "NewAIStudioExecutor" || name == "NewGoogleUltraExecutor" {
+		if name == "NewAIStudioExecutor" {
 			continue
 		}
 		exec, ok := made[name]
@@ -140,7 +143,7 @@ func TestProvimuxBuiltinExecutorListIsClosed(t *testing.T) {
 	if provimuxBuiltinKind(executor.NewAIStudioExecutor(cfg, "provimux-test", nil)) != "" {
 		t.Error("AI Studio's executor is on the closed list")
 	}
-	if provimuxBuiltinKind(executor.NewGoogleUltraExecutor(cfg)) != "" {
-		t.Error("Google AI Ultra's executor is on the closed list")
+	if kind := provimuxBuiltinKind(executor.NewGoogleUltraExecutor(cfg)); kind != "google-ultra" {
+		t.Errorf("Google AI Ultra's executor is on the closed list as %q, want google-ultra", kind)
 	}
 }

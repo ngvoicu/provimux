@@ -34,6 +34,7 @@ func TestEntryProviderEveryRowOfTheMap(t *testing.T) {
 		{"Meta login", "meta", "oauth", "api.meta.ai", a, "meta-subscription"},
 		{"xAI key, api.x.ai", "xai", "apikey", "api.x.ai", a, "xai"},
 		{"Gemini key", "gemini", "apikey", "generativelanguage.googleapis.com", "", "google"},
+		{"Google AI Ultra login", "google-ultra", "oauth", "generativelanguage.googleapis.com", a, "google-ai-ultra"},
 		{"Vertex service account", "vertex", "oauth", "aiplatform.googleapis.com", a, "google-vertex"},
 		{"Vertex key, aiplatform.googleapis.com", "vertex", "apikey", "aiplatform.googleapis.com", "", "google-vertex"},
 		{"Vertex key, a regional endpoint", "vertex", "apikey", "europe-west4-aiplatform.googleapis.com", "", "google-vertex"},
@@ -66,6 +67,11 @@ func TestEntryProviderEveryRowOfTheMap(t *testing.T) {
 		{"none: Gemini login", "gemini", "oauth", "generativelanguage.googleapis.com", a, ""},
 		{"none: Gemini CLI login", "gemini-cli", "oauth", "cloudcode-pa.googleapis.com", a, ""},
 		{"none: Interactions key on Google's host", "gemini-interactions", "apikey", "generativelanguage.googleapis.com", "", ""},
+		{"none: a Google AI Ultra credential that is a key", "google-ultra", "apikey", "generativelanguage.googleapis.com", "", ""},
+		{"none: Google AI Ultra login on a relay", "google-ultra", "oauth", "provimux-test-relay.invalid", a, ""},
+		{"none: Google AI Ultra login on Vertex's host", "google-ultra", "oauth", "aiplatform.googleapis.com", a, ""},
+		{"none: Google AI Ultra login on Antigravity's host", "google-ultra", "oauth", "cloudcode-pa.googleapis.com", a, ""},
+		{"none: Google AI Ultra login on a host that only begins like Google's", "google-ultra", "oauth", "generativelanguage.googleapis.com.provimux-test.example", a, ""},
 		{"none: Codex login's request to api.openai.com (the second sign-in)", "codex", "oauth", "api.openai.com", a, ""},
 		{"none: Codex key's request to chatgpt.com", "codex", "apikey", "chatgpt.com", a, ""},
 		{"none: Codex login on a relay", "codex", "oauth", "provimux-test-relay.invalid", a, ""},
@@ -186,9 +192,21 @@ func TestListingProvidersAndLoginTypes(t *testing.T) {
 	if got := LoginTypesOf("google"); !slices.Equal(got, []string{"aistudio", "gemini"}) {
 		t.Fatalf("LoginTypesOf(google) = %v", got)
 	}
+	// Google AI Ultra's login has a listing of its own, never Google's key listing.
+	if got := ListingProvider("google-ultra"); got != "google-ai-ultra" {
+		t.Fatalf("ListingProvider(google-ultra) = %q", got)
+	}
+	if got := LoginTypesOf("google-ai-ultra"); !slices.Equal(got, []string{"google-ultra"}) {
+		t.Fatalf("LoginTypesOf(google-ai-ultra) = %v", got)
+	}
 	providers := ListingProviders()
-	if !slices.IsSorted(providers) || !slices.Contains(providers, "kimi-code-plan-global") || !slices.Contains(providers, "openrouter") {
+	if !slices.IsSorted(providers) || !slices.Contains(providers, "kimi-code-plan-global") || !slices.Contains(providers, "openrouter") ||
+		!slices.Contains(providers, "google-ai-ultra") {
 		t.Fatalf("ListingProviders = %v", providers)
+	}
+	entries := EntryProviders()
+	if !slices.IsSorted(entries) || !slices.Contains(entries, "google-ai-ultra") || !slices.Contains(entries, "google") {
+		t.Fatalf("EntryProviders = %v", entries)
 	}
 }
 
