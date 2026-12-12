@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -86,6 +87,19 @@ const sentMatrixConfig = `api-keys:
 // sentFar is an expiry the test cannot reach: now plus a day.
 func sentFar() string { return time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339) }
 
+// sentUltraClientVersion is the attribution of the invented Google AI Ultra client sentUltraClient puts in force.
+const sentUltraClientVersion = "provimux-test-ultra/1.0"
+
+// sentUltraClient puts an invented Google AI Ultra client in the configuration in force: without one, that login's
+// executor refuses every request (googleultra.ResolveClientSettings). The harness's file has an oauth block of its
+// own, so the client is set as the Vertex alias test sets its aliases; an executor made after it reads it.
+func sentUltraClient(h *sentHarness) {
+	h.service.cfgMu.Lock()
+	defer h.service.cfgMu.Unlock()
+	h.service.cfg.GoogleUltra = config.GoogleUltraConfig{ClientID: "provimux-test-ultra-client.apps.invalid",
+		ClientSecret: "provimux-test-ultra-secret", ClientVersion: sentUltraClientVersion}
+}
+
 // sentLogins registers the logins of the matrix and returns them by name.
 func sentLogins(t *testing.T, h *sentHarness) map[string]*coreauth.Auth {
 	t.Helper()
@@ -106,6 +120,7 @@ func sentLogins(t *testing.T, h *sentHarness) map[string]*coreauth.Auth {
 	}
 	serviceAccount := map[string]any{"type": "service_account", "client_email": "vertex@provimux-test.invalid", "project_id": "provimux-test-project",
 		"private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})), "token_uri": "https://oauth2.googleapis.com/token"}
+	sentUltraClient(h)
 	return map[string]*coreauth.Auth{
 		"claude": h.register(login("claude", "provimux-test-claude-login.json", map[string]any{"access_token": "provimux-test-claude-token", "expired": far,
 			"organization_uuid": "0f0e0d0c-0b0a-4909-8807-060504030201", "account_uuid": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"}), "provimux-test-claude-login"),
@@ -125,6 +140,8 @@ func sentLogins(t *testing.T, h *sentHarness) map[string]*coreauth.Auth {
 			"provimux-test-kimi"),
 		"vertex": h.register(login("vertex", "provimux-test-vertex-sa.json", map[string]any{"project_id": "provimux-test-project", "location": "us-central1", "service_account": serviceAccount}),
 			"provimux-test-vertex-sa"),
+		"google-ultra": h.register(login("google-ultra", "provimux-test-google-ultra.json", map[string]any{"access_token": "provimux-test-ultra-token",
+			"refresh_token": "provimux-test-ultra-refresh", "email": "ultra@provimux-test.invalid", "expired": far}), "provimux-test-google-ultra"),
 	}
 }
 
@@ -172,6 +189,10 @@ func sentMatrix() []sentMatrixCase {
 		{"devin", "Devin: its request id, the model in Devin's catalog", "devin", "swe-2-1", "/v1/chat/completions", chat("swe-2-1", false), "server.codeium.com", "devin/swe-2-1"},
 		{"devin", "Devin, an effort variant: the same model in Devin's catalog", "devin", "swe-2-1", "/v1/chat/completions", chatBody("swe-2-1", false, `,"reasoning_effort":"high"`), "server.codeium.com", "devin/swe-2-1"},
 		{"kimi", "a Kimi login: none", "kimi", "provimux-test-kimi", "/v1/chat/completions", chat("provimux-test-kimi", false), "", ""},
+		{"google-ultra", "a Google AI Ultra login", "google-ultra", "provimux-test-google-ultra", "/v1/chat/completions", chat("provimux-test-google-ultra", false), "generativelanguage.googleapis.com", "google-ai-ultra/{sent}"},
+		{"google-ultra", "a Google AI Ultra login, a stream", "google-ultra", "provimux-test-google-ultra", "/v1/chat/completions", chat("provimux-test-google-ultra", true), "generativelanguage.googleapis.com", "google-ai-ultra/{sent}"},
+		{"google-ultra", "a Google AI Ultra login, the Responses API, a stream", "google-ultra", "provimux-test-google-ultra", "/v1/responses", `{"model":"provimux-test-google-ultra","stream":true,"input":"provimux-test question"}`, "generativelanguage.googleapis.com", "google-ai-ultra/{sent}"},
+		{"google-ultra", "a Google AI Ultra login, the Interactions API", "google-ultra", "provimux-test-google-ultra", "/v1beta/interactions", `{"model":"provimux-test-google-ultra","input":"provimux-test question"}`, "generativelanguage.googleapis.com", "google-ai-ultra/{sent}"},
 	}
 }
 
