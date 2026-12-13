@@ -73,6 +73,7 @@ var namesRegistryReaders = map[string]string{
 	"internal/client/musecode/models.go ModelInputsFromGlobalRegistry GetModelInfo":                                                                                     "list", // for the ids of the gated list
 	"internal/client/musecode/models.go ModelInputsFromGlobalRegistry GetModelProviders":                                                                                "list", // for the ids of the gated list
 	"internal/client/codex/models/provimux_devin_name.go provimuxServedBeyondDevin GetModelProviders":                                                                   "list", // a method value: providers of the ids of the gated list (Codex client catalog names)
+	"internal/client/codex/models/models.go lookupProviderDynamicModelInfo GetModelInfo":                                                                                "list", // the input modalities of the ids of the gated list (Codex client catalog names)
 	"sdk/api/handlers/openai/codex_client_models.go codexClientModelsResponse GetModelProviders":                                                                        "list", // a method value: metadata of the ids of the gated list
 	"internal/client/musecode/relay.go metaCandidateModels GetModelsForClient":                                                                                          "no client name",
 	"internal/pluginhost/adapters_executors.go modelHasNativeExecutor GetModelProviders":                                                                                "after the door",
@@ -98,6 +99,7 @@ var namesRegistryReaders = map[string]string{
 	"sdk/cliproxy/auth/conductor_cooldown.go ResetQuota GetModelsAndEpochForClient":                                                                                     "no client name",
 	"sdk/cliproxy/auth/conductor_cooldown.go modelsForRegisteredAuth GetModelsForClient":                                                                                "no client name",
 	"sdk/cliproxy/auth/conductor_cooldown.go registryModelsForAuthAndModel GetModelsForClient":                                                                          "no client name",
+	"sdk/cliproxy/auth/conductor_cooldown.go RestoreCooldownStates GetModelsForClient":                                                                                  "no client name", // restored cooldowns, by credential
 	"sdk/cliproxy/auth/conductor_execution.go resolveVerifyInferenceRouteModel GetModelsForClient":                                                                      "no client name",
 	"sdk/cliproxy/auth/conductor_models.go publishedModelRouteForAuth LookupClientModelRoute":                                                                           "after the door",
 	"sdk/cliproxy/auth/conductor_refresh.go refreshAuthForRequestAtVersion GetModelsAndEpochForClient":                                                                  "after the door",

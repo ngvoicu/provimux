@@ -753,6 +753,7 @@ var walkReviewedValues = map[string]string{
 	"codexWebsocketSession.writeMessage testWebsocketWritePayloadHook":       "a test hook (conn), nil outside tests",
 	"codexWebsocketSession.writeMessage testWebsocketWriteChunkHook":         "a test hook (index, total), nil outside tests",
 	"codexWebsocketSession.configureConn defaultCloseHandler":                "the WebSocket library's own close handler",
+	"writeCodexWebsocketRequest stop":                                        "the stop of a context.AfterFunc whose callback closes the request-owned socket; it holds no request",
 }
 
 // walkCallee is the identifier a call names (a function, a method, a qualified function, a variable), nil for a call
