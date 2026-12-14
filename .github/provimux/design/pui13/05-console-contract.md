@@ -126,6 +126,8 @@ interface ProvimuxModel {
   owned_by: string | null;
   /** What all routes agree on; null where they do not or none declares it. */
   limits: ProvimuxLimits;
+  /** Added later: providers.dev's release date of the entries the routes name, 'YYYY-MM-DD' or 'YYYY-MM'; missing = unknown. */
+  release_date?: string;
   /** Highest priority first. Never empty. Not a prediction of which route a request gets. */
   routes: ProvimuxModelRoute[];
 }
