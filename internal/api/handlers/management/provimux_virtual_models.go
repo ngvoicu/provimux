@@ -60,8 +60,12 @@ type provimuxKeepIgnored struct {
 }
 
 type provimuxOtherName struct {
-	Name     string                `json:"name"`
-	Accounts []provimuxNameAccount `json:"accounts"`
+	Name string `json:"name"`
+	// ReleaseDate is the name's release date as the entries its accounts name state it, read as model-routes reads a
+	// model's; only while the rule applies (then others are the names it holds back, which model-routes does not
+	// list), and left out where none states one.
+	ReleaseDate *string               `json:"release_date,omitempty"`
+	Accounts    []provimuxNameAccount `json:"accounts"`
 }
 
 // provimuxNameAccount names an account as a route of GET /provimux/model-routes does.
@@ -103,7 +107,8 @@ func (h *Handler) provimuxVirtualModelsAnswer() provimuxVirtualModelsResponse {
 	rule, registered, refused := registry.ProvimuxVirtualModelsView()
 	provimuxVirtualModelsBeforeAccounts()
 	byID := map[string]*coreauth.Auth{}
-	if manager := h.provimuxAuthManager(); manager != nil {
+	manager := h.provimuxAuthManager()
+	if manager != nil {
 		for _, auth := range manager.List() {
 			if auth != nil && !auth.Disabled {
 				byID[auth.ID] = auth
@@ -187,6 +192,33 @@ func (h *Handler) provimuxVirtualModelsAnswer() provimuxVirtualModelsResponse {
 		}
 		return ""
 	}
+	// The release date of a name in others: the entries its accounts name, each as its route on model-routes names them.
+	// Only while the rule applies: with it off model-routes lists every name with its date, and naming the entries of
+	// every account of every name would make each poll of this answer cost what a model-routes answer costs. Nothing
+	// without a held catalog. An account's marker is made once per answer.
+	catalog := manager.ProvimuxCatalog()
+	dateOthers := rule.Applies() && catalog != nil
+	markers := map[string]*string{}
+	releaseDate := func(id string, clients []string) *string {
+		if !dateOthers {
+			return nil
+		}
+		var refs []string
+		for _, clientID := range clients {
+			auth := byID[clientID]
+			if auth == nil {
+				continue // a plugin executor's own models: no account, no entry
+			}
+			marker, ok := markers[clientID]
+			if !ok {
+				marker = provimuxString(auth.ProvimuxAccountMarker())
+				markers[clientID] = marker
+			}
+			answered, expected := provimuxRouteEntries(manager, auth, marker, id)
+			refs = append(refs, provimuxRouteRefs(provimuxRoute{Answered: answered, Expected: expected})...)
+		}
+		return provimuxString(catalog.ReleaseDateOf(refs))
+	}
 	others := map[string]*provimuxOtherName{}
 	for _, id := range idOrder {
 		clients := ids[id]
@@ -199,6 +231,7 @@ func (h *Handler) provimuxVirtualModelsAnswer() provimuxVirtualModelsResponse {
 			for _, clientID := range clients {
 				other.Accounts = append(other.Accounts, provimuxNameAccountOf(byID, clientID))
 			}
+			other.ReleaseDate = releaseDate(id, clients)
 			continue
 		}
 		if entry := own[id]; entry != nil {
