@@ -5,6 +5,20 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.25-pmx.2 (2026-12-14)
+
+- **Release dates in the console's model answers:** `GET /v8/management/provimux/model-routes` gives each
+  model an optional `release_date`: the date providers.dev states for the entries its routes name (a
+  reading's `release_date`, else the `released` of its offer), a day (`YYYY-MM-DD`) or a month (`YYYY-MM`)
+  as published, never padded to a day. Of several entries the earliest counts, a day before the month that
+  holds it. `GET /v8/management/provimux/virtual-models` gives the same field to each name under `others`
+  while the only-virtual-models rule applies (the names it holds back, which model-routes does not list).
+- **Unchanged without a date:** The key is left out where no entry is named or none states a date, so with
+  `models.answered-by: false` both answers stay byte for byte as before. `pui13/openapi.yaml` lists the
+  field as optional on `Model` and `OtherName`.
+
+No CLIProxyAPI base change (still built on v8.1.25).
+
 ## v8.1.25-pmx.1 (2026-12-14)
 
 - **Synced onto CLIProxyAPI v8.1.25 (covering v8.1.21 through v8.1.25):** Rebased the Provimux patch stack
