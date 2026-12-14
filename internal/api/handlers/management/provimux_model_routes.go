@@ -29,10 +29,13 @@ type provimuxModelRoutesResponse struct {
 }
 
 type provimuxModel struct {
-	ID          string          `json:"id"`
-	DisplayName *string         `json:"display_name"`
-	OwnedBy     *string         `json:"owned_by"`
-	Limits      provimuxLimits  `json:"limits"`
+	ID          string         `json:"id"`
+	DisplayName *string        `json:"display_name"`
+	OwnedBy     *string        `json:"owned_by"`
+	Limits      provimuxLimits `json:"limits"`
+	// ReleaseDate is the model's release date as the entries its routes name state it (a day or a month); left out
+	// where none does, which is every model with models.answered-by off.
+	ReleaseDate *string         `json:"release_date,omitempty"`
 	Routes      []provimuxRoute `json:"routes"`
 }
 
@@ -128,6 +131,7 @@ func (h *Handler) provimuxAuthManager() *coreauth.Manager {
 
 func provimuxBuildModelRoutes(manager *coreauth.Manager, only map[string]struct{}, now time.Time) []provimuxModel {
 	modelRegistry := registry.GetGlobalRegistry()
+	catalog := manager.ProvimuxCatalog()
 	routesByModel := make(map[string][]provimuxRoute)
 	// models.only-virtual-models (only-virtual-models.md 16.4): while the rule applies, only the models it serves.
 	// The rule is loaded once, and the whole answer is decided under it; with it not applying this is one atomic load.
@@ -185,14 +189,13 @@ func provimuxBuildModelRoutes(manager *coreauth.Manager, only map[string]struct{
 			if view, ok := cooldowns[model.ID]; ok {
 				route.RecordedCooldown = provimuxRecordedCooldownOf(view)
 			}
-			route.Answered = provimuxAnsweredTimes(route.Account, auth.ID, model.ID) // Provimux: answered-by.md 4.4
+			route.Answered, route.Expected = provimuxRouteEntries(manager, auth, route.Account, model.ID)
 			if route.Account != nil {
-				route.Expected = &modellists.ExpectedEntry{Ref: manager.ProvimuxExpectedEntry(auth, model.ID)}
 				adds := manager.ProvimuxAdds(auth, model.ID)
 				route.Adds = &adds
 			}
 			// Provimux: the route's limits and levels are those of the entries it names, never the registry's.
-			route.Limits, route.Reasoning = provimuxRouteValues(manager.ProvimuxCatalog(), provimuxRouteRefs(route))
+			route.Limits, route.Reasoning = provimuxRouteValues(catalog, provimuxRouteRefs(route))
 			routesByModel[model.ID] = append(routesByModel[model.ID], route)
 		}
 	}
@@ -217,7 +220,8 @@ func provimuxBuildModelRoutes(manager *coreauth.Manager, only map[string]struct{
 			entry.DisplayName = provimuxString(info.DisplayName)
 			entry.OwnedBy = provimuxString(info.OwnedBy)
 		}
-		entry.Limits = provimuxModelLimits(manager.ProvimuxCatalog(), routes) // Provimux: R8 over the routes' entries
+		entry.Limits = provimuxModelLimits(catalog, routes) // Provimux: R8 over the routes' entries
+		entry.ReleaseDate = provimuxModelReleaseDate(catalog, routes)
 		out = append(out, entry)
 	}
 	return out
