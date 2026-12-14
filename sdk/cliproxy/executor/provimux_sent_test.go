@@ -173,10 +173,43 @@ func TestProvimuxSentModelPerWireForm(t *testing.T) {
 			req.Header.Set("Content-Encoding", "zstd")
 			return req
 		}, "provimux-test-z", false},
-		{"gzip body: an encoding the reader does not decode", func(t *testing.T) *http.Request {
-			req, _ := http.NewRequest(http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", bytes.NewReader(gzipBody(`{"model":"provimux-test-z"}`)))
+		{"gzip body (Claude's opt-in request compression)", func(t *testing.T) *http.Request {
+			req, _ := http.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(gzipBody(`{"model":"provimux-test-z"}`)))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Content-Encoding", "gzip")
+			return req
+		}, "provimux-test-z", false},
+		{"gzip body cut short: not read", func(t *testing.T) *http.Request {
+			whole := gzipBody(`{"model":"provimux-test-z","messages":[]}`)
+			req, _ := http.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(whole[:len(whole)-6]))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Content-Encoding", "gzip")
+			return req
+		}, "", true},
+		{"gzip body with bytes after it: not read", func(t *testing.T) *http.Request {
+			req, _ := http.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(append(gzipBody(`{"model":"provimux-test-z"}`), "junk"...)))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Content-Encoding", "gzip")
+			return req
+		}, "", true},
+		{"gzip body that decodes to more than the reader reads: not read", func(t *testing.T) *http.Request {
+			// A small body that expands past provimuxSentBodyLimit: the reader stops at the limit.
+			huge := `{"model":"provimux-test-z","pad":"` + strings.Repeat("0", provimuxSentBodyLimit) + `"}`
+			req, _ := http.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(gzipBody(huge)))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Content-Encoding", "gzip")
+			return req
+		}, "", true},
+		{"gzip, then zstd: two encodings are not read", func(t *testing.T) *http.Request {
+			req, _ := http.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(zstdBody(string(gzipBody(`{"model":"provimux-test-z"}`)))))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Content-Encoding", "gzip, zstd")
+			return req
+		}, "", true},
+		{"br body: an encoding the reader does not decode", func(t *testing.T) *http.Request {
+			req, _ := http.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", strings.NewReader(`{"model":"provimux-test-z"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Content-Encoding", "br")
 			return req
 		}, "", true},
 		{"a body without GetBody: not read", func(t *testing.T) *http.Request {
