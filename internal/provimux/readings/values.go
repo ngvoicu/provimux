@@ -65,17 +65,35 @@ func positiveInt(v *int64) *int {
 	return &n
 }
 
+// entryOf is ref's reading and the offer that stands for it: the reading's matching offer; with no reading, the
+// lowest-positioned offer of that id in its provider's listing. Both nil when c holds neither.
+func (c *Catalog) entryOf(ref string) (*Reading, *Offer) {
+	if c == nil || ref == "" {
+		return nil, nil
+	}
+	if reading, ok := c.Lookup(Ref(ref)); ok && reading != nil {
+		return reading, reading.MatchingOffer()
+	}
+	provider, model, found := strings.Cut(ref, "/")
+	if !found {
+		return nil, nil
+	}
+	offers, _ := c.Offers(provider)
+	var offer *Offer
+	for i := range offers {
+		if offers[i].ID == model && (offer == nil || offers[i].Position < offer.Position) {
+			offer = &offers[i]
+		}
+	}
+	return nil, offer
+}
+
 func (c *Catalog) valuesOfRef(ref string) readingValues {
 	var out readingValues
-	if c == nil || ref == "" {
-		return out
-	}
-	reading, ok := c.Lookup(Ref(ref))
-	var offer *Offer
-	if ok && reading != nil {
+	reading, offer := c.entryOf(ref)
+	if reading != nil {
 		out.window = positiveInt(reading.Limits.InputWindow)
 		out.output = positiveInt(reading.Limits.MaxOutput)
-		offer = reading.MatchingOffer()
 		api := reading.RecommendedAPI
 		if api == nil && len(reading.APIs) == 1 {
 			for k := range reading.APIs {
@@ -91,14 +109,6 @@ func (c *Catalog) valuesOfRef(ref string) readingValues {
 		if reg.EffortLevels != nil {
 			out.levels = append([]string{}, reg.EffortLevels...)
 			out.levelsKnown = true
-		}
-	} else if provider, model, found := strings.Cut(ref, "/"); found {
-		if offers, hasListing := c.Offers(provider); hasListing {
-			for i := range offers {
-				if offers[i].ID == model && (offer == nil || offers[i].Position < offer.Position) {
-					offer = &offers[i]
-				}
-			}
 		}
 	}
 	if offer != nil {
