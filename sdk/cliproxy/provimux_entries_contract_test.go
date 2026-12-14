@@ -477,10 +477,44 @@ models:
 		}
 		return string(out)
 	}
+	// The config's own models take their created time from the clock each time the config is applied, and every
+	// state above applies it again: a run that crosses a second boundary sees them differ there and nowhere else.
+	// Mask that one stamp (created, or Claude's created_at) on those entries in every probe; the registry fixture's
+	// fixed created value is still compared byte for byte.
+	configModels := map[string]bool{}
+	for _, id := range []string{"provimux-test-claude-key", "provimux-test-house"} {
+		configModels[id] = true
+		configModels[claudemodels.EnsureClaudeModelIDPrefix(id)] = true
+		configModels["models/"+id] = true
+	}
+	maskConfigClock := func(name string, raw []byte) []byte {
+		t.Helper()
+		doc := ojson.NewDoc(raw)
+		for _, listKey := range []string{"data", "models"} {
+			for i, item := range ojson.GetBytes(raw, listKey).Array() {
+				configModel := false
+				for _, key := range []string{"id", "slug", "name"} {
+					configModel = configModel || configModels[item.Get(key).String()]
+				}
+				if !configModel {
+					continue
+				}
+				for _, field := range []string{"created", "created_at"} {
+					if !item.Get(field).Exists() {
+						continue
+					}
+					if err := doc.Set(fmt.Sprintf("%s.%d.%s", listKey, i, field), "clock"); err != nil {
+						t.Fatalf("mask %s %s.%d.%s: %v", name, listKey, i, field, err)
+					}
+				}
+			}
+		}
+		return doc.Bytes()
+	}
 	for _, p := range probes {
-		base := canonicalize(p.name, captured["offers_present"][p.name])
+		base := canonicalize(p.name, maskConfigClock(p.name, captured["offers_present"][p.name]))
 		for _, other := range []string{"offers_absent", "undisclosed"} {
-			if got := canonicalize(p.name, captured[other][p.name]); got != base {
+			if got := canonicalize(p.name, maskConfigClock(p.name, captured[other][p.name])); got != base {
 				t.Fatalf("%s diverged between offers_present and %s:\npresent: %s\n%s: %s", p.name, other, base, other, got)
 			}
 		}
