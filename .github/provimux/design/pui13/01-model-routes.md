@@ -80,6 +80,7 @@ A model appears when at least one enabled credential registered it, also while e
 | `id` | `ModelInfo.ID`: what a client sends, prefix and alias included | `model_registry.go:42` |
 | `display_name`, `owned_by` | `registry.GetModelInfo(id, "")`, the published entry; `null` when empty | `model_registry.go:1968-1987`, fields `:55`, `:59` |
 | `limits` | the published entry reduced as in "Limits" below. `null` when the registry publishes none, including when routes disagree and one declares nothing | `ContextLengthUnknown`, `MaxCompletionTokensUnknown` at `model_registry.go:79-83`, set in `model_registry_limits.go:98-103`, `:121-134` |
+| `release_date` | added later, optional: providers.dev's `release_date` (else the `released` of its offer) for the entries the model's routes name, a day or a month as published; the earliest, a day before the month that holds it. Left out where no route names an entry or none states a date (always with `models.answered-by` off). `GET /provimux/virtual-models` carries the same field on `others` while `only_virtual_models.enabled` and `.applies` are both true (the names the rule holds back, which this list leaves out) | `readings.Catalog.ReleaseDateOf`; `provimux_model_routes_values.go` |
 
 The published limits are the registry's values before a list handler puts in a default (the Claude list fills 200000 and 64000, `model_registry.go:2048-2058`). So `limits.context: null` here means "no limit all routes agree on", which is what the patch `3ae6eb0d` set out to say.
 
