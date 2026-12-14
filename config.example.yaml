@@ -674,6 +674,12 @@ upstream:
     # gateways) are never compressed, and payloads that do not shrink stay plaintext.
     # A 415, or a 400 whose error names the encoding, is retried once uncompressed.
     # Default: false.
+    # Provimux: a turn this setting compresses still names its entry and model
+    # (X-Provimux-Entry, X-Provimux-Model) and still counts in Savings. A
+    # /v1/messages turn it compresses is not recorded for pi-cache-keeper, though,
+    # so a keeper pin (POST /v1/provimux/keeper/messages) cannot follow that turn.
+    # A turn it leaves uncompressed is recorded as before, and a pinned keeper
+    # request is always sent uncompressed.
     upstream-request-compression: false
 
     # Days to retain the cloaked currentDate pin per session in in-memory mode
