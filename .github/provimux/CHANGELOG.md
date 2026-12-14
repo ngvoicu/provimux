@@ -5,6 +5,38 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.25-pmx.1 (2026-12-14)
+
+- **Synced onto CLIProxyAPI v8.1.25 (covering v8.1.21 through v8.1.25):** Rebased the Provimux patch stack
+  and branding layer onto upstream `v8.1.25` (65 upstream commits since `v8.1.20`). Upstream's new opt-in
+  options stay as upstream ships them, off unless set: `http-to-websockets` per Codex key and
+  `upstream.claude.upstream-request-compression`.
+- **Upstream's opt-in Claude request gzip now compresses `/v1/messages`:** With
+  `upstream.claude.upstream-request-compression: true`, a `/v1/messages` turn that Provimux observes for
+  pi-cache-keeper is compressed like any other Claude request instead of always going out uncompressed.
+  A compressed turn is not recorded for a later keeper pin; a turn left uncompressed is recorded as before,
+  and a pinned keeper request (`POST /v1/provimux/keeper/messages`) is always sent uncompressed. With the
+  option off (the default) nothing changes. `config.example.yaml` says so next to the option.
+- **Answered-by reads gzip request bodies:** A Claude turn sent gzip by that option (`/v1/messages` or
+  `/v1/chat/completions`) still names its entry and model (`X-Provimux-Entry`, `X-Provimux-Model`) and
+  still counts in Savings: the request reader now decodes gzip as it does zstd, to at most 64 MiB, and
+  reads nothing from a body that does not decode whole.
+- **Upstream's own code now does three things Provimux did itself:** Codex WebSockets use upstream's HTTP fallback
+  on a failed dial (it covers the 426 case Provimux handled alone), still sending the request without a
+  restored effort update; console model routes use upstream's `RewriteModelForAuth`; and an
+  OpenAI-compatible key's model list finds its config entry with upstream's
+  `ResolveCatalogOpenAICompatConfig`, the same lookup upstream's registration uses.
+- **Codex WebSocket response headers:** Non-streaming replies now carry upstream's handshake headers
+  (upgrade headers stripped for HTTP clients), except after a Provimux effort rebuild, where streaming
+  replies already carried none.
+- **Tests:** New regression tests pin a plugin's own stream past its own chunk interceptor (it names no
+  account), Codex's Persistent effort (`"disabled"`) carried through continued conversations with and
+  without `http-to-websockets`, and the keeper, gzip and answered-by cases above, through the gateway
+  with the option on and off. The source-pinned review lists name v8.1.25's new registry readers, and the
+  native model list parity test no longer fails when a run crosses a second boundary.
+
+[CLIProxyAPI changes from v8.1.20 through v8.1.25](https://github.com/router-for-me/CLIProxyAPI/compare/v8.1.20...v8.1.25)
+
 ## v8.1.20-pmx.2 (2026-12-11)
 
 - **Authenticated read-only `providers.dev` v2 readings mirror:** Added `GET /v1/provimux/readings/v2/meta`
