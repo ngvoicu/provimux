@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"compress/gzip"
 	"encoding/binary"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"io"
@@ -121,7 +122,7 @@ func ProvimuxPreparedModel(req *http.Request) (string, bool) {
 }
 
 // provimuxModelOf reads the model of req, sent with mediaType: the <id> of a URL path .../models/<id>:<method>; from
-// its body as GetBody gives it again (zstd decoded where Content-Encoding says so): the top-level "model" of a JSON
+// its body as GetBody gives it again (zstd or gzip decoded where Content-Encoding says so): the top-level "model" of a JSON
 // body (or of a form), field 21 of a Connect message to Devin's chat method. unread is true where the body cannot be
 // read again, where a body or a model is in a form the reader does not know, and where two models differ.
 func provimuxModelOf(req *http.Request, mediaType string) (model string, unread bool) {
@@ -241,7 +242,9 @@ func provimuxEncodings(header http.Header) []string {
 	return encodings
 }
 
-// provimuxDecode decodes body for its encodings: none, or zstd alone. Any other is not read.
+// provimuxDecode decodes body for its encodings: none, zstd alone (Codex's request compression) or gzip alone
+// (Claude's), each to at most provimuxSentBodyLimit bytes. Any other is not read, and neither is a body that does not
+// decode whole or decodes to more.
 func provimuxDecode(body string, encodings []string) (string, bool) {
 	switch {
 	case len(encodings) == 0:
@@ -257,6 +260,18 @@ func provimuxDecode(body string, encodings []string) (string, bool) {
 			return "", false
 		}
 		return string(decoded), true
+	case len(encodings) == 1 && encodings[0] == "gzip":
+		reader, errReader := gzip.NewReader(strings.NewReader(body))
+		if errReader != nil {
+			return "", false
+		}
+		defer func() { _ = reader.Close() }()
+		var decoded strings.Builder
+		n, errDecode := io.Copy(&decoded, io.LimitReader(reader, provimuxSentBodyLimit+1))
+		if errDecode != nil || n > provimuxSentBodyLimit {
+			return "", false
+		}
+		return decoded.String(), true
 	}
 	return "", false
 }
