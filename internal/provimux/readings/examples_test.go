@@ -138,9 +138,6 @@ func TestExamples(t *testing.T) {
 	}
 }
 
-// TestExamplesCacheShorthands reads the decoded readings of the pinned fixture, not an evaluation of them: an
-// explicit null retention default stays unstated (never the short profile), and support "no" and a bare
-// support "yes" expand to their whole form.
 // TestExamplesDecodedFields decodes the pinned readings' single safe limits with their dates and the measured
 // lower bounds of input windows (at_least), their service tiers and their profiles' pre-summed cache checks.
 func TestExamplesDecodedFields(t *testing.T) {
@@ -185,6 +182,9 @@ func TestExamplesDecodedFields(t *testing.T) {
 	}
 }
 
+// TestExamplesCacheShorthands reads the decoded readings of the pinned fixture, not an evaluation of them: an
+// explicit null retention default stays unstated (never the short profile), and support "no" and a bare
+// support "yes" expand to their whole form.
 func TestExamplesCacheShorthands(t *testing.T) {
 	fixture, catalog := exampleCatalog(t)
 	shorthands := map[string][]Ref{}
