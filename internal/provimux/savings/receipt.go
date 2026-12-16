@@ -40,7 +40,7 @@ type receipt struct {
 	Billing        *string                   `json:"billing"`
 	Basis          string                    `json:"basis"`
 	Reference      *receiptReference         `json:"reference"`
-	Stamp          *readings.Stamp           `json:"stamp"`
+	Stamp          *receiptStamp             `json:"stamp"`
 	Rates          *UnitRates                `json:"rates"`
 	Amounts        receiptAmounts            `json:"amounts"`
 	UnknownReasons []string                  `json:"unknown_reasons"`
@@ -64,6 +64,13 @@ type UnitRates struct {
 	Output     *float64            `json:"output"`
 	CacheRead  *float64            `json:"cache_read"`
 	CacheWrite map[string]*float64 `json:"cache_write"`
+}
+
+// receiptStamp is where the reading's price is from and the day it was read, as the receipt keeps them: both keys
+// always present, null where the reading states none.
+type receiptStamp struct {
+	Source *string `json:"source"`
+	Date   *string `json:"date"`
 }
 
 type receiptReference struct {
@@ -202,11 +209,11 @@ func makeReceipt(answer executor.ProvimuxSettledUsage) receipt {
 }
 
 func (r *receipt) price(reading *readings.Reading, writeKnown, wholeKnown bool, detail usage.Detail) {
-	r.Stamp = &reading.Pricing.Stamp
+	r.Stamp = &receiptStamp{Source: reading.Price.Source, Date: reading.Price.Date}
 	result := readings.Evaluate(reading, r.Facts, r.Snapshot.GeneratedAt, "", false)
 	r.Billing = result.Billing
 	r.Rates = selectRates(reading, r.Facts, r.Snapshot.GeneratedAt, r.Counts.WriteTokens)
-	r.Amounts.Native = selectNative(reading.Pricing.Rates, r.Facts, r.Snapshot.GeneratedAt, detail)
+	r.Amounts.Native = selectNative(reading.Price.Rates, r.Facts, r.Snapshot.GeneratedAt, detail)
 	r.Basis = "listed"
 	r.Amounts.Listed = valueText(r.Counts, r.Facts.InputTokens, r.Rates, writeKnown, wholeKnown)
 	if r.Amounts.Listed.Total == nil {
@@ -227,11 +234,11 @@ func (r *receipt) price(reading *readings.Reading, writeKnown, wholeKnown bool, 
 		r.Reference = &receiptReference{Ref: ref.Ref, Status: ref.Status, Reason: ref.Reason}
 		if ref.Status == "known" {
 			rates := r.Rates
-			referenceRates := reading.Pricing.Rates
-			if ref.Rates != nil {
-				referenceRates = *ref.Rates
+			referenceRates := reading.Price.Rates
+			if ref.OwnRates() {
+				referenceRates = ref.Rates
 				comparison := *reading
-				comparison.Pricing.Rates = *ref.Rates
+				comparison.Price.Rates = ref.Rates
 				rates = selectRates(&comparison, r.Facts, r.Snapshot.GeneratedAt, r.Counts.WriteTokens)
 			}
 			r.Amounts.ReferenceNative = selectNative(referenceRates, r.Facts, r.Snapshot.GeneratedAt, detail)

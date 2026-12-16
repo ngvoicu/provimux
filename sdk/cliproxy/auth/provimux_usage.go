@@ -64,7 +64,7 @@ func (m *Manager) provimuxDispatch(ctx context.Context, auth *Auth, exec Provide
 			ref := readings.Ref(attribution.entry(cfg.Catalog, bound, sent))
 			if _, found := cfg.Catalog.Lookup(ref); !found {
 				provider, _, ok := strings.Cut(string(ref), "/")
-				if reading, linked := cfg.Catalog.ResolveOffer(provider, sent.Model); ok && linked {
+				if reading, linked := cfg.Catalog.ResolveSent(provider, sent.Model); ok && linked {
 					return readings.Ref(reading.Provider + "/" + reading.Model)
 				}
 			}

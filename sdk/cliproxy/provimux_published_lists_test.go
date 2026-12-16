@@ -24,37 +24,37 @@ import (
 // providers.dev's v2 readings catalog. Every test serves providers.dev from an in-process
 // transport; none reaches the real site.
 
-type provimuxV2Shard struct {
+type provimuxV3Shard struct {
 	status int
 	etag   string
 	body   []byte
 }
 
-// provimuxV2Transport serves GET https://providers.dev/api/v2/meta and /api/v2/readings/{provider}
+// provimuxV3Transport serves GET https://providers.dev/api/v3/meta and /api/v3/readings/{provider}
 // with conditional ETag/304 handling and optional failure or hang injection.
-type provimuxV2Transport struct {
+type provimuxV3Transport struct {
 	mu       sync.Mutex
 	status   int
 	metaETag string
 	metaBody []byte
-	shards   map[string]provimuxV2Shard
+	shards   map[string]provimuxV3Shard
 	requests []*http.Request
 	hang     chan struct{}
 	err      error
 }
 
-func newProvimuxV2Transport() *provimuxV2Transport {
-	return &provimuxV2Transport{status: http.StatusOK, shards: map[string]provimuxV2Shard{}}
+func newProvimuxV2Transport() *provimuxV3Transport {
+	return &provimuxV3Transport{status: http.StatusOK, shards: map[string]provimuxV3Shard{}}
 }
 
-func (pd *provimuxV2Transport) RoundTrip(r *http.Request) (*http.Response, error) {
+func (pd *provimuxV3Transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	pd.mu.Lock()
 	pd.requests = append(pd.requests, r.Clone(context.Background()))
 	status, metaETag, metaBody, hang, netErr := pd.status, pd.metaETag, pd.metaBody, pd.hang, pd.err
-	var shard provimuxV2Shard
+	var shard provimuxV3Shard
 	var hasShard bool
-	if strings.HasPrefix(r.URL.Path, "/api/v2/readings/") {
-		provider := strings.TrimPrefix(r.URL.Path, "/api/v2/readings/")
+	if strings.HasPrefix(r.URL.Path, "/api/v3/readings/") {
+		provider := strings.TrimPrefix(r.URL.Path, "/api/v3/readings/")
 		shard, hasShard = pd.shards[provider]
 	}
 	pd.mu.Unlock()
@@ -81,7 +81,7 @@ func (pd *provimuxV2Transport) RoundTrip(r *http.Request) (*http.Response, error
 		return &http.Response{Request: r, StatusCode: code, Header: hdr, Body: io.NopCloser(bytes.NewReader(body))}
 	}
 	switch {
-	case r.URL.Path == "/api/v2/meta":
+	case r.URL.Path == "/api/v3/meta":
 		if status == 0 {
 			status = http.StatusOK
 		}
@@ -97,15 +97,15 @@ func (pd *provimuxV2Transport) RoundTrip(r *http.Request) (*http.Response, error
 	}
 }
 
-func (pd *provimuxV2Transport) serveListings(etag string, generated time.Time, providers ...readings.ProviderReadings) {
+func (pd *provimuxV3Transport) serveListings(etag string, generated time.Time, providers ...readings.ProviderReadings) {
 	gen := generated.UTC().Format(time.RFC3339)
 	snap := readings.Snapshot{
-		ContractVersion: 2,
+		ContractVersion: 3,
 		DatasetVersion:  "ds-" + gen,
 		GeneratedAt:     readings.Instant(gen),
 	}
 	names := make([]string, 0, len(providers))
-	shards := make(map[string]provimuxV2Shard, len(providers))
+	shards := make(map[string]provimuxV3Shard, len(providers))
 	for _, p := range providers {
 		names = append(names, p.Provider)
 		body, _ := json.Marshal(readings.One[readings.ProviderReadings]{Meta: snap, Data: p})
@@ -113,7 +113,7 @@ func (pd *provimuxV2Transport) serveListings(etag string, generated time.Time, p
 		if etag != "" {
 			shardTag = `"` + strings.Trim(etag, `"`) + "-" + p.Provider + `"`
 		}
-		shards[p.Provider] = provimuxV2Shard{status: http.StatusOK, etag: shardTag, body: body}
+		shards[p.Provider] = provimuxV3Shard{status: http.StatusOK, etag: shardTag, body: body}
 	}
 	metaBody, _ := json.Marshal(readings.Meta{
 		Snapshot:  snap,
@@ -128,7 +128,7 @@ func (pd *provimuxV2Transport) serveListings(etag string, generated time.Time, p
 	pd.err = nil
 }
 
-func (pd *provimuxV2Transport) serveMeta(status int, etag string, body []byte) {
+func (pd *provimuxV3Transport) serveMeta(status int, etag string, body []byte) {
 	pd.mu.Lock()
 	defer pd.mu.Unlock()
 	pd.status = status
@@ -137,28 +137,28 @@ func (pd *provimuxV2Transport) serveMeta(status int, etag string, body []byte) {
 	pd.err = nil
 }
 
-func (pd *provimuxV2Transport) serveShard(provider string, status int, etag string, body []byte) {
+func (pd *provimuxV3Transport) serveShard(provider string, status int, etag string, body []byte) {
 	pd.mu.Lock()
 	defer pd.mu.Unlock()
 	if pd.shards == nil {
-		pd.shards = map[string]provimuxV2Shard{}
+		pd.shards = map[string]provimuxV3Shard{}
 	}
-	pd.shards[provider] = provimuxV2Shard{status: status, etag: etag, body: body}
+	pd.shards[provider] = provimuxV3Shard{status: status, etag: etag, body: body}
 }
 
-func (pd *provimuxV2Transport) metaCount() int {
+func (pd *provimuxV3Transport) metaCount() int {
 	pd.mu.Lock()
 	defer pd.mu.Unlock()
 	n := 0
 	for _, req := range pd.requests {
-		if req.URL.Path == "/api/v2/meta" {
+		if req.URL.Path == "/api/v3/meta" {
 			n++
 		}
 	}
 	return n
 }
 
-func (pd *provimuxV2Transport) requestsSnapshot() []*http.Request {
+func (pd *provimuxV3Transport) requestsSnapshot() []*http.Request {
 	pd.mu.Lock()
 	defer pd.mu.Unlock()
 	return append([]*http.Request(nil), pd.requests...)
@@ -167,28 +167,36 @@ func (pd *provimuxV2Transport) requestsSnapshot() []*http.Request {
 func provimuxInt64(v int64) *int64   { return &v }
 func provimuxStr(v string) *string   { return &v }
 
-func provimuxV2Provider(provider string, offers ...readings.Offer) readings.ProviderReadings {
-	list := make([]readings.Reading, 0, len(offers))
-	for i, offer := range offers {
-		offer.Position = i
-		if offer.Aliases == nil {
-			offer.Aliases = []string{}
+// provimuxTestRow is a listing provider's model as a test states it: the reading's fields the gap fill reads.
+type provimuxTestRow struct {
+	ID                                string
+	Name                              *string
+	Window, Output                    *int64
+	InputModalities, OutputModalities []string
+	Variants                          []string
+}
+
+// provimuxV3Provider is a listing provider's readings of the rows, listing-only like a listed model without an
+// entry.
+func provimuxV3Provider(provider string, rows ...provimuxTestRow) readings.ProviderReadings {
+	limit := func(value *int64) *readings.Limit {
+		if value == nil {
+			return nil
 		}
-		if offer.Variants == nil {
-			offer.Variants = []string{}
+		return &readings.Limit{Value: value, Source: "listing"}
+	}
+	list := make([]readings.Reading, 0, len(rows))
+	for _, row := range rows {
+		r := provimuxTestReading(provider, row.ID, nil, nil)
+		if row.Name != nil {
+			r.Name = *row.Name
 		}
-		if offer.Plans == nil {
-			offer.Plans = []string{}
-		}
-		r := provimuxTestReading(provider, offer.ID, nil, nil)
-		r.Offers = []readings.Offer{offer}
+		r.ListingOnly, r.Variants = true, row.Variants
+		r.Limits = readings.Limits{InputWindow: limit(row.Window), MaxOutput: limit(row.Output)}
+		r.Modalities = readings.Modalities{Input: row.InputModalities, Output: row.OutputModalities}
 		list = append(list, r)
 	}
-	return readings.ProviderReadings{
-		Provider: provider,
-		Listing:  &readings.Listing{Basis: "listed"},
-		Readings: list,
-	}
+	return readings.ProviderReadings{Provider: provider, Readings: list}
 }
 
 func (s *Service) setTestReadingsTransport(rt http.RoundTripper) {
@@ -198,14 +206,14 @@ func (s *Service) setTestReadingsTransport(rt http.RoundTripper) {
 	s.readingsRefresh.mu.Unlock()
 }
 
-// provimuxV2Unstated is providers.dev's offer for Devin's provimux-test-unstated: every field
+// provimuxV3Unstated is providers.dev's reading of Devin's provimux-test-unstated: every field
 // stated, so the test shows which ones the vendor's list keeps and which ones providers.dev fills.
-func provimuxV2Unstated(maxOutput int64) readings.Offer {
-	return readings.Offer{
+func provimuxV3Unstated(maxOutput int64) provimuxTestRow {
+	return provimuxTestRow{
 		ID:               "provimux-test-unstated",
 		Name:             provimuxStr("Provimux Test Unstated (providers.dev)"),
-		ContextWindow:    provimuxInt64(131072),
-		MaxOutput:        provimuxInt64(maxOutput),
+		Window:           provimuxInt64(131072),
+		Output:           provimuxInt64(maxOutput),
 		InputModalities:  []string{"text", "image"},
 		OutputModalities: []string{"text"},
 		Variants:         []string{"provimux-test-unstated-low", "provimux-test-unstated-high"},
@@ -325,15 +333,15 @@ func TestProvimuxPublishedFillsALearnedModel(t *testing.T) {
 	}
 
 	generated := liveModelListNow().UTC().Truncate(time.Second)
-	pd.serveListings(`"v1"`, generated, provimuxV2Provider("devin",
-		provimuxV2Unstated(32768),
-		readings.Offer{
+	pd.serveListings(`"v1"`, generated, provimuxV3Provider("devin",
+		provimuxV3Unstated(32768),
+		provimuxTestRow{
 			ID: "provimux-test-learned", Name: provimuxStr("other"),
-			ContextWindow: provimuxInt64(1), MaxOutput: provimuxInt64(2),
+			Window: provimuxInt64(1), Output: provimuxInt64(2),
 			InputModalities: []string{"audio"}, OutputModalities: []string{"image"},
 		},
-		readings.Offer{
-			ID: "swe-2", MaxOutput: provimuxInt64(int64(catalogSWE.MaxCompletionTokens + 1000)),
+		provimuxTestRow{
+			ID: "swe-2", Output: provimuxInt64(int64(catalogSWE.MaxCompletionTokens + 1000)),
 		},
 	))
 	svc.refreshProvimuxReadingsNow(t.Context(), svc.cfg)
@@ -404,7 +412,7 @@ func TestProvimuxPublished304ChangesNothing(t *testing.T) {
 	liveModelListNow = func() time.Time { return now }
 	generated := now.Add(-time.Hour)
 
-	pd.serveListings(`"v1"`, generated, provimuxV2Provider("devin", provimuxV2Unstated(32768)))
+	pd.serveListings(`"v1"`, generated, provimuxV3Provider("devin", provimuxV3Unstated(32768)))
 	svc.refreshProvimuxReadingsNow(t.Context(), svc.cfg)
 	file := filepath.Join(dir, "readings", "current.json")
 	if _, err := os.ReadFile(file); err != nil {
@@ -442,7 +450,7 @@ func TestProvimuxPublished304ChangesNothing(t *testing.T) {
 	}
 	var metaReqs []*http.Request
 	for _, req := range reqs {
-		if req.URL.Path == "/api/v2/meta" {
+		if req.URL.Path == "/api/v3/meta" {
 			metaReqs = append(metaReqs, req)
 		}
 	}
@@ -476,26 +484,26 @@ func TestProvimuxPublishedMalformedShardKeepsHeldCatalog(t *testing.T) {
 	generated := liveModelListNow().UTC().Truncate(time.Second)
 
 	pd.serveListings(`"v1"`, generated,
-		provimuxV2Provider("devin", provimuxV2Unstated(32768)),
-		provimuxV2Provider("openai-codex", readings.Offer{ID: "gpt-9", MaxOutput: provimuxInt64(1000)}),
+		provimuxV3Provider("devin", provimuxV3Unstated(32768)),
+		provimuxV3Provider("openai-codex", provimuxTestRow{ID: "gpt-9", Output: provimuxInt64(1000)}),
 	)
 	svc.refreshProvimuxReadingsNow(t.Context(), svc.cfg)
 
 	for name, body := range map[string][]byte{
-		"truncated": []byte(`{"meta":{"contract_version":2`),
-		"wrong_id":  []byte(`{"meta":{"contract_version":2,"dataset_version":"ds-bad","generated_at":"` + generated.Add(time.Minute).Format(time.RFC3339) + `"},"data":{"provider":"wrong","readings":[]}}`),
+		"truncated": []byte(`{"meta":{"contract_version":3`),
+		"wrong_id":  []byte(`{"meta":{"contract_version":3,"dataset_version":"ds-bad","generated_at":"` + generated.Add(time.Minute).Format(time.RFC3339) + `"},"data":{"provider":"wrong","readings":[]}}`),
 	} {
 		pd.serveListings(`"v-`+name+`"`, generated.Add(time.Minute),
-			provimuxV2Provider("devin", provimuxV2Unstated(1)),
-			provimuxV2Provider("openai-codex", readings.Offer{ID: "gpt-9", MaxOutput: provimuxInt64(2000)}),
+			provimuxV3Provider("devin", provimuxV3Unstated(1)),
+			provimuxV3Provider("openai-codex", provimuxTestRow{ID: "gpt-9", Output: provimuxInt64(2000)}),
 		)
 		pd.serveShard("devin", http.StatusOK, `"v-`+name+`-bad"`, body)
 		svc.refreshProvimuxReadingsNow(t.Context(), svc.cfg)
 		if model := provimuxRegisteredModel(auth, "devin/provimux-test-unstated"); model == nil || model.MaxCompletionTokens != 32768 {
 			t.Fatalf("%s devin shard: the held catalog stays: %+v", name, model)
 		}
-		if offer := provimuxActiveReadings.lookupOffer("codex", "gpt-9"); offer == nil || offer.MaxOutput == nil || *offer.MaxOutput != 1000 {
-			t.Fatalf("%s devin shard: codex keeps the held snapshot atomically: %+v", name, offer)
+		if row, ok := provimuxActiveReadings.lookupGapRow("codex", "gpt-9"); !ok || row.Output != 1000 {
+			t.Fatalf("%s devin shard: codex keeps the held snapshot atomically: %+v", name, row)
 		}
 		if state := provimuxReadingsStateOf(); state.State != "held" || state.Failure == nil || state.Failure.Category != readings.FailureResponse {
 			t.Fatalf("%s: expected held + invalid_response failure, got %+v", name, state)
@@ -515,12 +523,12 @@ func TestProvimuxPublishedFailuresKeepTheHeldDocument(t *testing.T) {
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	liveModelListNow = func() time.Time { return now }
 	generated := now.Add(-24 * time.Hour)
-	pd.serveListings(`"v1"`, generated, provimuxV2Provider("devin", provimuxV2Unstated(32768)))
+	pd.serveListings(`"v1"`, generated, provimuxV3Provider("devin", provimuxV3Unstated(32768)))
 	svc.refreshProvimuxReadingsNow(t.Context(), svc.cfg)
 	wantVersion := "ds-" + generated.Format(time.RFC3339)
 
 	olderMeta, _ := json.Marshal(readings.Meta{
-		Snapshot:  readings.Snapshot{ContractVersion: 2, DatasetVersion: "ds-older", GeneratedAt: readings.Instant(generated.Add(-24 * time.Hour).Format(time.RFC3339))},
+		Snapshot:  readings.Snapshot{ContractVersion: 3, DatasetVersion: "ds-older", GeneratedAt: readings.Instant(generated.Add(-24 * time.Hour).Format(time.RFC3339))},
 		Directory: readings.Directory{Providers: []string{"devin"}, PIRoutes: []readings.PIWay{}},
 	})
 	badVersionMeta, _ := json.Marshal(readings.Meta{
@@ -537,7 +545,7 @@ func TestProvimuxPublishedFailuresKeepTheHeldDocument(t *testing.T) {
 		wait     time.Duration
 	}{
 		{"500", http.StatusInternalServerError, []byte("internal"), readings.FailureHTTP, 500, 10 * time.Minute},
-		{"cut-off", http.StatusOK, []byte(`{"contract_version":2,"dataset_version":"x"`), readings.FailureResponse, 0, time.Hour},
+		{"cut-off", http.StatusOK, []byte(`{"contract_version":3,"dataset_version":"x"`), readings.FailureResponse, 0, time.Hour},
 		{"bad-version", http.StatusOK, badVersionMeta, readings.FailureResponse, 0, 6 * time.Hour},
 		{"older", http.StatusOK, olderMeta, readings.FailureResponse, 0, 6 * time.Hour},
 	}
@@ -558,7 +566,7 @@ func TestProvimuxPublishedFailuresKeepTheHeldDocument(t *testing.T) {
 		}
 	}
 	// A success clears the failure and the backoff.
-	pd.serveListings(`"v2"`, now, provimuxV2Provider("devin", provimuxV2Unstated(40000)))
+	pd.serveListings(`"v2"`, now, provimuxV3Provider("devin", provimuxV3Unstated(40000)))
 	svc.refreshProvimuxReadingsNow(t.Context(), svc.cfg)
 	if state := provimuxReadingsStateOf(); state.Failure != nil || svc.readingsRefresh.failures != 0 {
 		t.Fatalf("after success: %+v (failures=%d)", state, svc.readingsRefresh.failures)
@@ -576,7 +584,7 @@ func TestProvimuxPublishedUnreachableAtStart(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("WRITABLE_PATH", "")
 	generated := liveModelListNow().UTC().Add(-time.Hour).Truncate(time.Second)
-	provimuxSeedReadingsCache(t, dir, generated, provimuxV2Provider("devin", provimuxV2Unstated(32768)))
+	provimuxSeedReadingsCache(t, dir, generated, provimuxV3Provider("devin", provimuxV3Unstated(32768)))
 
 	// providers.dev hangs: it accepts the request and never answers.
 	pd := newProvimuxV2Transport()
@@ -654,7 +662,7 @@ func TestProvimuxPublishedRefreshHook(t *testing.T) {
 	provimuxPublishedReset(t)
 	pd := newProvimuxV2Transport()
 	generated := liveModelListNow().UTC().Truncate(time.Second)
-	pd.serveListings(`"v1"`, generated, provimuxV2Provider("devin", provimuxV2Unstated(32768)))
+	pd.serveListings(`"v1"`, generated, provimuxV3Provider("devin", provimuxV3Unstated(32768)))
 	cfg := provimuxOn()
 	cfg.Models.PublishedLists = new(true)
 	svc := &Service{cfg: cfg, coreManager: coreauth.NewManager(nil, nil, nil)}
@@ -713,9 +721,9 @@ func TestProvimuxPublishedLeavesTheCatalogWithoutALiveList(t *testing.T) {
 	svc.registerModelsForAuth(t.Context(), auth)
 	before := provimuxRegistered(auth)
 	generated := liveModelListNow().UTC().Truncate(time.Second)
-	pd.serveListings(`"v1"`, generated, provimuxV2Provider("devin",
-		readings.Offer{ID: "swe-2", MaxOutput: provimuxInt64(int64(catalogSWE.MaxCompletionTokens / 2))},
-		provimuxV2Unstated(32768),
+	pd.serveListings(`"v1"`, generated, provimuxV3Provider("devin",
+		provimuxTestRow{ID: "swe-2", Output: provimuxInt64(int64(catalogSWE.MaxCompletionTokens / 2))},
+		provimuxV3Unstated(32768),
 	))
 	svc.refreshProvimuxReadingsNow(t.Context(), svc.cfg)
 	if after := provimuxRegistered(auth); strings.Join(after, ",") != strings.Join(before, ",") {

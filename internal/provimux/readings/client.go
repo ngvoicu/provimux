@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	siteURL       = "https://providers.dev/api/v2"
+	siteURL       = "https://providers.dev/api/v3"
 	assetTimeout  = 30 * time.Second
 	maxAssetBytes = 8 << 20 // Largest shard at the site pin is under 2 MiB.
 	maxClockSkew  = 24 * time.Hour
@@ -242,14 +242,8 @@ func (c *Client) Refresh(ctx context.Context) error {
 
 func (c *Client) round(ctx context.Context, prior cacheFile) (cacheFile, *Catalog, bool, error) {
 	now := c.now().UTC()
-	file := cacheFile{
-		Format: 1, Exact: true, CheckedAt: Instant(now.Format(time.RFC3339Nano)), Providers: map[string]asset{},
-	}
-	priorMeta := prior.Meta
-	if !prior.Exact {
-		priorMeta.ETag = nil
-	}
-	metaAsset, reused, err := c.fetch(ctx, "/meta", priorMeta)
+	file := cacheFile{Format: cacheFormat, CheckedAt: Instant(now.Format(time.RFC3339Nano)), Providers: map[string]asset{}}
+	metaAsset, reused, err := c.fetch(ctx, "/meta", prior.Meta)
 	if err != nil {
 		return cacheFile{}, nil, false, err
 	}
@@ -273,11 +267,7 @@ func (c *Client) round(ctx context.Context, prior cacheFile) (cacheFile, *Catalo
 	allReused := reused
 	candidate := newCatalog(meta.Snapshot)
 	for _, id := range providers {
-		priorProvider := prior.Providers[id]
-		if !prior.Exact {
-			priorProvider.ETag = nil
-		}
-		providerAsset, reused, err := c.fetch(ctx, "/readings/"+id, priorProvider)
+		providerAsset, reused, err := c.fetch(ctx, "/readings/"+id, prior.Providers[id])
 		if err != nil {
 			return cacheFile{}, nil, false, err
 		}
@@ -290,7 +280,7 @@ func (c *Client) round(ctx context.Context, prior cacheFile) (cacheFile, *Catalo
 	if allReused {
 		return file, c.Held(), true, nil
 	}
-	candidate.keepRaw(file.Meta, file.Providers, providers, true)
+	candidate.keepRaw(file.Meta, file.Providers, providers)
 	return file, candidate, false, nil
 }
 
@@ -302,7 +292,7 @@ func decodeMeta(body []byte, now time.Time) (Meta, error) {
 	if err != nil {
 		return Meta{}, fmt.Errorf("decode meta: %w", err)
 	}
-	if _, ok := meta.GeneratedAt.calendar(); meta.ContractVersion != 2 || !ok {
+	if _, ok := meta.GeneratedAt.calendar(); meta.ContractVersion != 3 || !ok {
 		return Meta{}, fmt.Errorf("invalid meta snapshot")
 	}
 	if meta.GeneratedAt.key() > Instant(now.UTC().Add(maxClockSkew).Format(time.RFC3339Nano)).key() {

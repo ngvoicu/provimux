@@ -255,7 +255,10 @@
       ],
       "properties": {
         "contract_version": {
-          "const": 2
+          "enum": [
+            2,
+            3
+          ]
         },
         "dataset_version": {
           "type": "string"

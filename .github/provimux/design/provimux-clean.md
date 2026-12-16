@@ -17,7 +17,7 @@ The independent design review reproduced **346/346 cases and 585/585 specified f
 
 ## One catalog reader
 
-The only catalog HTTP operations are `GET /api/v2/meta` (direct object) and `GET /api/v2/readings/{provider}` (`{meta,data}`). One file contains all of a provider's entries and offers, including listing-only models. All calls to the site come from the background refresh. The service passes the same immutable `*Catalog` to registration, listing, forecasting and valuation. An attempt retains the pointer current when it started, including across a refresh. There is no request-time join to an API twin, listing fetch, summary parser, entry paging, `next_change` computation or second price cache.
+The only catalog HTTP operations are `GET /api/v3/meta` (direct object) and `GET /api/v3/readings/{provider}` (`{meta,data}`, contract 3; this section first described the v2 reader, which the v3 reader replaced). One file contains all of a provider's readings in its listing order, entries and listing-only models (`listing_only: true`) alike. All calls to the site come from the background refresh. The service passes the same immutable `*Catalog` to registration, listing, forecasting and valuation. An attempt retains the pointer current when it started, including across a refresh. There is no request-time join to an API twin, listing fetch, summary parser, entry paging, `next_change` computation or second price cache.
 
 ### Go boundaries
 
@@ -26,43 +26,39 @@ Place wire types in `internal/provimux/readings/types.go`. The following are the
 ```go
 type Ref string                     // provider + "/" + the entire model ID
 type Instant string                 // validated UTC RFC 3339, preserve fractional precision
-type Snapshot struct { ContractVersion int; DatasetVersion string; GeneratedAt Instant }
+type Snapshot struct { ContractVersion int; DatasetVersion string; GeneratedAt Instant }   // contract 3
 type One[T any] struct { Meta Snapshot; Data T }
 type Directory struct { Providers []string; PIRoutes []PIWay }
 type PIWay struct { PIProvider string; APIKey, Login []string }
 type Meta struct { Snapshot; Directory Directory }
-type ProviderReadings struct { Provider string; Listing *Listing; Readings []Reading }
-type Listing struct { Basis string; ListedAt *string }
-type EntryLink struct { Provider, Model string }
-type Pair struct { Provider, SignIn, Model string }
-type Limits struct { Context, InputCap, InputWindow, MaxOutput *int64 }
-type Stamp struct { Source, Date *string }
-type LimitNote struct { Stamp; AtLeast bool; Reason *string }
+type ProviderReadings struct { Provider string; Readings []Reading }   // listing order
+type Limit struct { Value *int64; Source string; Date *string; AtLeast bool }
+type Limits struct { InputWindow, MaxOutput *Limit }   // the single safe limits
 type Modalities struct { Input, Output []string }
-type Reasoning struct { Supported *bool; Levels []string; BudgetMin, BudgetMax *int64; CanDisable, Dynamic *bool; DisableWith *string }
-type Offer struct {
-    ID string; Entry *EntryLink; Position int; Name, Owner, Canonical, Released *string
-    ContextWindow, MaxInput, MaxOutput *int64; Aliases, Variants, Plans []string
-    InputModalities, OutputModalities []string; Reasoning *Reasoning; WebSearch, Hidden *bool; RemovedOn *string
-}
-type Mode struct { Supported *bool; MinTokens, MaxBreakpoints *int64; Targets []string }
-type API struct { EffortDefault *string; EffortUpdates *bool; EffortLevels []string; Cache struct { Implicit, Explicit Mode } }
 type Setting struct { Location, Path, Scope string; Value json.RawMessage }
-type Option struct { Value string; When When; Settings []Setting; Profile *string }
-type Control struct { Support string; Default Table[*string]; Options []Option }
-type Profile struct { RetentionS, RelyOnS *int64; Through map[string]int64 }
-type Cache struct { Support string; ShortProfile, LongProfile *string; Profiles map[string]Profile; Regimes Table[*string] }
+type RetentionOption struct { Profile string; When When; Settings []Setting }
+type Retention struct { UnstatedDefault Unstated; Options []RetentionOption }   // "default": null
+type CheckCounts struct { Hits, Checks *int64 }   // pre-summed
+type Through struct { RelyOnS int64; CheckCounts }
+type Profile struct { RetentionS, RelyOnS *int64; CheckCounts; Through map[string]Through }
+type Cache struct {
+    Support string; ShortProfile, LongProfile *string; Profiles map[string]Profile
+    Regimes Table[*string]; Retention *Retention   // shorthands expanded on load
+}
 type Card struct { Input, Output, CacheRead *float64; CacheWrite map[string]*float64 }
 type Meter struct { Meter string; Currency, Unit *string; Per *float64; Rates Table[*float64] }
-type Withheld struct { Meter string; When When; Reason string; Fields []string }
-type Rates struct { Text Table[*Card]; Other []Meter; Withheld []Withheld }
-type Reference struct { Status string; Ref *Ref; Rates *Rates; Reason *string }
-type Pricing struct { Rates Rates; Billing Table[*string]; Reference *Reference; Stamp Stamp; Conditions []string }
+type Rates struct { Text Table[*Card]; Other []Meter }
+type Reference struct { Status string; Ref *Ref; Rates; Reason *string }   // own rates only where they differ
+type Price struct {
+    Rates; Source, Date *string; Billing Table[*string]; Reference *Reference
+    Conditions []string; Promotional bool
+}
 type Reading struct {
-    Provider, Model, Name string; Access, CanonicalID, Type, ReleaseDate, Family *string; Entry bool
-    Offers []Offer; PI []Pair; Limits Limits; LimitNotes struct { InputWindow, MaxOutput LimitNote }
-    Modalities Modalities; RecommendedAPI *string; APIs map[string]API; Controls map[string]Control
-    Cache Cache; Pricing Pricing
+    Provider string   // set by the catalog
+    Model, Name string; ListingOnly bool; Access, ReleaseDate *string; Variants []string
+    Limits Limits; Modalities Modalities; EffortLevels []string; EffortDefault *string
+    APIs []string; EffortUpdates map[string]*bool; ServiceTiers []string   // APIs[0] is the recommended API
+    Price Price; Cache Cache
 }
 type Row[T any] struct { When When; Value T }
 type Table[T any] []Row[T]
@@ -75,27 +71,27 @@ type Registration struct { EffortLevels, InputKinds []string; EffortUpdates *boo
 type Result struct {
     Billing, Access, ProfileID, RecommendedAPI *string; Reference *Reference
     Price [4]*float64                 // input, output, cache read, selected write (USD/MTok)
-    RetentionS, RelyOnS *int64; Limits Limits; Registration Registration
-    OutputKinds, Conditions []string; Withheld []Withheld
+    RetentionS, RelyOnS *int64; Limits LimitValues; Registration Registration
+    OutputKinds, Conditions []string; Promotional bool
 }
 ```
 
-This is a projection. The raw envelope on disk retains the site's evidence fields and comparison summaries. At decode time check required keys/types for the projection, valid nonnegative finite rates/counts, positive limits and `per`, reference union, ordered tables, known predicate keys, valid dates/windows, and no dangling selected profile. A missing required boolean or array must not silently acquire a Go zero value. Unknown display-only site fields do not affect selection. Reject malformed executable data as a failed refresh. A catalog lookup splits refs on the **first** slash. Escape segments individually when building an entry link. Keep names and case exactly as published. Keep the UTC instant text for equality/order: compare normalized whole seconds and fractional digits with trailing zeroes removed, as in the site selector. A Go calendar value suffices for weekday/minute extraction. Nanosecond truncation must never make an earlier request look covered.
+This is a projection. The raw envelope on disk retains the site's evidence fields and comparison summaries. At decode time check required keys/types for the projection, valid nonnegative finite rates/counts, positive limits and `per`, reference union, ordered tables, known predicate keys, valid dates/windows, and no dangling selected profile. A missing required boolean or array must not silently acquire a Go zero value. Unknown display-only site fields do not affect selection. Reject malformed executable data as a failed refresh. A catalog lookup splits refs on the **first** slash. Keep names and case exactly as published. Keep the UTC instant text for equality/order: compare normalized whole seconds and fractional digits with trailing zeroes removed, as in the site selector. A Go calendar value suffices for weekday/minute extraction. Nanosecond truncation must never make an earlier request look covered.
 
-The API to consumers is `(*Client).Refresh(ctx context.Context) error`, `(*Client).Held() *Catalog`, `(*Catalog).Lookup(ref Ref) (*Reading, bool)`, `(*Catalog).Offers(provider string) ([]Offer, bool)` and `Evaluate(r *Reading, f Facts, generatedAt Instant, client string, unknownRewrite bool) Result`. `Result` carries the four independent nullable text rates, selected billing, reference, profile, retention/safe seconds and registration fields. Use an ordinary ref map and a position-ordered offer index built on successful load. `Offers` reports listing absent separately from present with zero offers. All references held by readers are read-only.
+The API to consumers is `(*Client).Refresh(ctx context.Context) error`, `(*Client).Held() *Catalog`, `(*Catalog).Lookup(ref Ref) (*Reading, bool)`, `(*Catalog).Readings(provider string) ([]Reading, bool)`, `(*Catalog).ResolveSent(provider, id string) (*Reading, bool)` (a model or fixed-effort variant sent, never a listing-only model) and `Evaluate(r *Reading, f Facts, generatedAt Instant, client string, unknownRewrite bool) Result`. `Result` carries the four independent nullable text rates, selected billing, reference, profile, retention/safe seconds and registration fields. Use an ordinary ref map and each provider's readings in listing order, built on successful load. `Readings` reports a provider absent separately from present with zero readings. All references held by readers are read-only.
 
 Exact sent ID/alias/variant with an explicit same-provider offer link resolves to that entry. For a named entry prefer a linking offer, then an exact ID, lowest vendor position in either set. A loose display-name match or unlinked variant supplies no billing identity. Keep gateway authority/signer mapping from `figures_map.go`, the live login and key stores and live/configured/built-in registration precedence. A registry row uses the offer's vendor values. The client-facing reading uses the published safe limits independently (including output greater than context) and its source notes. Registration uses non-null matching offer input modalities, else reading modalities, API-specific effort levels, else offer reasoning (`supported:false` gives `[]`). Preserve unknown, empty and API-specific defaults/update support. Use site-normalized input kinds. Only Pi projects them down to text/image.
 
 ### Refresh and disk
 
 * Reuse the published-list switch, Home/test suppression, configured catalog proxy, explicit refresh, six-hour interval and existing failure backoff (10 minutes, one hour, then six hours). At startup it reads the validated disk file once when enabled and schedules an immediate asynchronous conditional round. Config disable cancels work and detaches the active catalog. A generation token prevents a late publication after disable, root change or shutdown. Concurrent triggers coalesce under one service-owned writer. An explicit refresh during a round can request one subsequent round. Hold the refresh context separately from request contexts. No credential, model choice, client key or virtual-model name goes to the site.
-* Select the fixed, installation-independent union of the gateway's attribution-provider map and listing-provider map intersected with `meta.directory.providers`. A test can supply the fixture's full directory instead. Directory absence is a known absence. A missing asset for a provider **in** the directory invalidates the candidate. Verify provider ID before constructing a path, HTTPS/site origin for remote redirects, exact `data.provider`, unique reading refs and complete, unique vendor positions. A `listing:null` or well-formed empty listing is data. Do not retain withdrawn offers under the new snapshot.
-* Use a bounded response reader and request deadline per asset. Validate the cap against the largest emitted production shard at build time. Keep validators per URL/representation. A `304` is usable only with the corresponding validated response and matching `(contract_version=2,dataset_version,generated_at)` for this round. If a body is missing, retry that asset unconditionally. A changed generation requires a full consistent set. On skew, restart once at `/meta` with fresh validators or unconditional requests. Reject older generations, implausible future clocks and incompatible contract versions. Reject conflicting datasets at the same instant. An exhausted retry, timeout, malformed body, 404 for a promised asset or 503 keeps the complete held v2 set. A cold start without one yields unknown catalog values. Retain the current 30-second per-site-request timeout and 24-hour future-generation tolerance. These checks use the scheduler’s injected clock. Requests continue.
-* Use one atomically replaceable `readings/current.json` under the same writable parent that owns `model-lists/`. Its format is `{format:1, checked_at:<UTC>, meta:{etag:<string|null>,body:<raw /meta object>}, providers:{<id>:{etag:<string|null>,body:<raw One<ProviderReadings>>}}}`. An absent ETag means an unconditional request next time. The one-file commit avoids a manifest that points to half of a generation. Call the existing `internal/misc.WriteFileAtomic(path, data, 0600)` as a client: it creates a private directory, writes a same-directory temp, syncs, closes and renames. No edit to the protected helper and no import of `modellists` from `readings`. Check the full candidate before swap. If persistence fails, keep the old durable file and expose the write error; the valid in-memory generation may serve until restart. A round of all `304`s advances freshness, never changes snapshot identity. No old `figures.json` or `published.json` import. Only orphaned temps owned by this writer can be reclaimed. `model-lists/live-*.json` is separate login state.
+* Select the fixed, installation-independent union of the gateway's attribution-provider map and listing-provider map intersected with `meta.directory.providers`. A test can supply the fixture's full directory instead. Directory absence is a known absence. A missing asset for a provider **in** the directory invalidates the candidate. Verify provider ID before constructing a path, HTTPS/site origin for remote redirects, exact `data.provider` and unique reading refs. A well-formed empty readings list is data. Do not retain withdrawn readings under the new snapshot.
+* Use a bounded response reader and request deadline per asset. Validate the cap against the largest emitted production shard at build time. Keep validators per URL/representation. A `304` is usable only with the corresponding validated response and matching `(contract_version=3,dataset_version,generated_at)` for this round. If a body is missing, retry that asset unconditionally. A changed generation requires a full consistent set. On skew, restart once at `/meta` with fresh validators or unconditional requests. Reject older generations, implausible future clocks and incompatible contract versions. Reject conflicting datasets at the same instant. An exhausted retry, timeout, malformed body, 404 for a promised asset or 503 keeps the complete held set. A cold start without one yields unknown catalog values. Retain the current 30-second per-site-request timeout and 24-hour future-generation tolerance. These checks use the scheduler’s injected clock. Requests continue.
+* Use one atomically replaceable `readings/current.json` under the same writable parent that owns `model-lists/`. Its format is `{format:2, checked_at:<UTC>, meta:{etag:<string|null>,body:<raw /meta object>,raw?:<exact bytes>}, providers:{<id>:{etag:<string|null>,body:<raw One<ProviderReadings>>,raw?:<exact bytes>}}}`, the v3 assets; a file of another format (the v2 reader's `format:1`) is refused and replaced by the next round, with no copy kept. An absent ETag means an unconditional request next time. The one-file commit avoids a manifest that points to half of a generation. Call the existing `internal/misc.WriteFileAtomic(path, data, 0600)` as a client: it creates a private directory, writes a same-directory temp, syncs, closes and renames. No edit to the protected helper and no import of `modellists` from `readings`. Check the full candidate before swap. If persistence fails, keep the old durable file and expose the write error; the valid in-memory generation may serve until restart. A round of all `304`s advances freshness, never changes snapshot identity. No old `figures.json` or `published.json` import. Only orphaned temps owned by this writer can be reclaimed. `model-lists/live-*.json` is separate login state.
 
 ### Ordered selection
 
-Use one generic selector for `pricing.billing`, text meters, native meter rates, cache regimes and control defaults. There is no Go price schedule. Absolute rates already include documented regional, tier, batch and time factors. A second rule engine in Savings, HTTP handlers or the console would change the result when facts are partial.
+Use one generic selector for `price.billing`, text meters, native meter rates and cache regimes. There is no Go price schedule. Absolute rates already include documented regional, tier, batch and time factors. A second rule engine in Savings, HTTP handlers or the console would change the result when facts are partial.
 
 The kernel below describes `select.go` (about 40–60 Go lines for matching and traversal, excluding typed accessors and representative generation). `test` returns true, false or missing. `P` is a nullable projected value; `nil` also represents an uncovered assignment. `equal` compares decoded values structurally. `f.with` returns a copy. Predicate order within a row only chooses which missing dimension to bind first.
 

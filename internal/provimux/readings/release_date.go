@@ -7,10 +7,10 @@ import "time"
 var releaseDateLayouts = []string{time.DateOnly, "2006-01"}
 
 // ReleaseDateOf is the release date the named refs state, as providers.dev writes it: a day (2006-01-02) or a month
-// (2006-01), never a month padded to a day; "" where none states one. A ref's date is its reading's release_date, else
-// the released of the offer that stands for it (entryOf). Of several refs the earliest date counts and a ref stating
-// none is passed over: a date describes the model and constrains no request. A day is preferred to the month that
-// holds it, being the more precise statement of the same release.
+// (2006-01), never a month padded to a day; "" where none states one. A ref's date is its reading's release_date. Of
+// several refs the earliest date counts and a ref stating none is passed over: a date describes the model and
+// constrains no request. A day is preferred to the month that holds it, being the more precise statement of the same
+// release.
 func (c *Catalog) ReleaseDateOf(refs []string) string {
 	earliest := ""
 	for _, ref := range refs {
@@ -22,14 +22,8 @@ func (c *Catalog) ReleaseDateOf(refs []string) string {
 }
 
 func (c *Catalog) releaseDateOfRef(ref string) string {
-	reading, offer := c.entryOf(ref)
-	if reading != nil {
-		if date := releaseDate(reading.ReleaseDate); date != "" {
-			return date
-		}
-	}
-	if offer != nil {
-		return releaseDate(offer.Released)
+	if reading, ok := c.Lookup(Ref(ref)); ok && reading != nil {
+		return releaseDate(reading.ReleaseDate)
 	}
 	return ""
 }

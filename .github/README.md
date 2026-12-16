@@ -1532,8 +1532,8 @@ Antigravity account, that go to neither a model provider nor providers.dev:
 
 Provimux also refreshes its providers.dev readings catalog unless `models.published-lists: false` (and never in home
 mode): at startup, every 6 hours and on `POST /v8/management/models/refresh`, it checks
-`GET https://providers.dev/api/v2/meta` and fetches the published provider readings snapshots
-(`GET https://providers.dev/api/v2/readings/{provider}`) for the fixed list of providers, through your configured proxy,
+`GET https://providers.dev/api/v3/meta` and fetches the published provider readings snapshots
+(`GET https://providers.dev/api/v3/readings/{provider}`) for the fixed list of providers, through your configured proxy,
 with `User-Agent: provimux/<version>` and conditional `ETag` headers. Nothing about your keys, accounts, models or
 requests is sent. providers.dev sees what any web server sees, the address the request comes from. The verified snapshot
 is kept in `readings/current.json`, so a start without network has the readings of the last run, and serves

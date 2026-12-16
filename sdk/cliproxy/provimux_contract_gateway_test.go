@@ -363,7 +363,7 @@ func (g *figuresGateway) hold() {
 			continue
 		}
 		r := provimuxTestReading(provider, model, &window, &maxOutput)
-		r.APIs = map[string]readings.API{"responses": {EffortLevels: []string{"low", "medium", "high"}}}
+		r.APIs, r.EffortLevels = []string{"responses"}, []string{"low", "medium", "high"}
 		r.Modalities.Input = []string{"text", "image"}
 		byProvider[provider] = append(byProvider[provider], r)
 	}

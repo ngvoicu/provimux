@@ -63,14 +63,14 @@ func receiptCatalog(t *testing.T, providers ...string) (*readings.Catalog, time.
 		var body []byte
 		var err error
 		switch req.URL.Path {
-		case "/api/v2/meta":
+		case "/api/v3/meta":
 			body, err = json.Marshal(fixture.Meta)
 		default:
-			if alternate != nil && req.URL.Path == "/api/v2/readings/deepseek" {
+			if alternate != nil && req.URL.Path == "/api/v3/readings/deepseek" {
 				body = alternate
 				break
 			}
-			id := strings.TrimPrefix(req.URL.Path, "/api/v2/readings/")
+			id := strings.TrimPrefix(req.URL.Path, "/api/v3/readings/")
 			for _, raw := range fixture.Providers {
 				var shard struct {
 					Provider string `json:"provider"`

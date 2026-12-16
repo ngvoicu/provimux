@@ -19,7 +19,7 @@ type provimuxReadingsView struct {
 	owner     *readingsRefresh
 	on        bool
 	catalog   *readings.Catalog
-	index     map[string]map[string]*readings.Offer
+	index     map[string]map[string]provimuxGapRow
 	fromCache bool
 	fetchedAt time.Time
 	failure   *management.ProvimuxLiveListFailure
@@ -40,7 +40,7 @@ func (v *provimuxReadingsView) set(owner *readingsRefresh, on bool, catalog *rea
 	}
 	if catalog != v.catalog {
 		v.catalog = catalog
-		v.index = buildProvimuxOfferIndex(catalog)
+		v.index = buildProvimuxGapIndex(catalog)
 	}
 }
 
@@ -81,21 +81,19 @@ func (v *provimuxReadingsView) heldCatalog() *readings.Catalog {
 	return v.catalog
 }
 
-func (v *provimuxReadingsView) lookupOffer(section, id string) *readings.Offer {
+// lookupGapRow is the gap-fill row of the reading of a section's listing provider that a model id names.
+func (v *provimuxReadingsView) lookupGapRow(section, id string) (provimuxGapRow, bool) {
 	provider := modellists.ListingProvider(section)
 	if provider == "" {
-		return nil
+		return provimuxGapRow{}, false
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.on || v.catalog == nil {
-		return nil
+		return provimuxGapRow{}, false
 	}
-	if offer := v.index[provider][provimuxPublishedKey(provider, id)]; offer != nil {
-		copied := *offer
-		return &copied
-	}
-	return nil
+	row, ok := v.index[provider][provimuxPublishedKey(provider, id)]
+	return row, ok
 }
 
 func (v *provimuxReadingsView) status() management.ProvimuxReadingsState {
@@ -118,28 +116,15 @@ func (v *provimuxReadingsView) status() management.ProvimuxReadingsState {
 	return state
 }
 
-func buildProvimuxOfferIndex(catalog *readings.Catalog) map[string]map[string]*readings.Offer {
+func buildProvimuxGapIndex(catalog *readings.Catalog) map[string]map[string]provimuxGapRow {
 	if catalog == nil {
 		return nil
 	}
-	index := map[string]map[string]*readings.Offer{}
+	index := map[string]map[string]provimuxGapRow{}
 	for _, provider := range modellists.ListingProviders() {
-		offers, ok := catalog.Offers(provider)
-		if !ok {
-			continue
+		if rows, ok := provimuxGapRows(catalog, provider); ok {
+			index[provider] = rows
 		}
-		byKey := map[string]*readings.Offer{}
-		for i := range offers {
-			offer := offers[i]
-			offerCopy := offer
-			for _, id := range append([]string{offer.ID}, offer.Aliases...) {
-				key := provimuxPublishedKey(provider, id)
-				if _, dup := byKey[key]; key != "" && !dup {
-					byKey[key] = &offerCopy
-				}
-			}
-		}
-		index[provider] = byKey
 	}
 	return index
 }

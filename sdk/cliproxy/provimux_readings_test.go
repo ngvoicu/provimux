@@ -39,7 +39,7 @@ func TestProvimuxReadingsLifecycle(t *testing.T) {
 	unblock := make(chan struct{})
 	finished := make(chan struct{})
 	clock := time.Now().UTC().Truncate(time.Second)
-	meta := readings.Meta{Snapshot: readings.Snapshot{ContractVersion: 2, DatasetVersion: "fixture",
+	meta := readings.Meta{Snapshot: readings.Snapshot{ContractVersion: 3, DatasetVersion: "fixture",
 		GeneratedAt: readings.Instant(clock.Format(time.RFC3339))}, Directory: readings.Directory{Providers: []string{}, PIRoutes: []readings.PIWay{}}}
 	raw, err := json.Marshal(meta)
 	if err != nil {
@@ -48,7 +48,7 @@ func TestProvimuxReadingsLifecycle(t *testing.T) {
 	s := &Service{}
 	s.readingsRefresh.transport = readingsTestTransport(func(req *http.Request) (*http.Response, error) {
 		count.Add(1)
-		if req.URL.String() != "https://providers.dev/api/v2/meta" || req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {
+		if req.URL.String() != "https://providers.dev/api/v3/meta" || req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {
 			return nil, fmt.Errorf("unexpected refresh request")
 		}
 		status := 200

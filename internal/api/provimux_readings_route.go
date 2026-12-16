@@ -8,17 +8,17 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 )
 
-// Provimux: the read-only v2 readings mirror (.github/provimux/design/prices-and-cache.md 6.4). A client key reads
+// Provimux: the read-only v3 readings mirror (.github/provimux/design/prices-and-cache.md 6.4). A client key reads
 // the providers.dev snapshot the gateway holds, byte for byte: /meta, and the readings of one provider of its fixed
 // set. Nothing is fetched on a request; what is not held is answered 404 or 503.
 
 // The mirror's routes, as registered on /v1 and matched by the Home-heartbeat gate (provimuxReadingsRequest).
 const (
-	provimuxReadingsMetaPath   = "/v1/provimux/readings/v2/meta"
-	provimuxReadingsShardRoute = "/v1/provimux/readings/v2/readings/:provider"
+	provimuxReadingsMetaPath   = "/v1/provimux/readings/v3/meta"
+	provimuxReadingsShardRoute = "/v1/provimux/readings/v3/readings/:provider"
 )
 
-// provimuxReadingsMeta is GET /v1/provimux/readings/v2/meta.
+// provimuxReadingsMeta is GET /v1/provimux/readings/v3/meta.
 func (s *Server) provimuxReadingsMeta(c *gin.Context) {
 	catalog, ok := s.provimuxReadingsHeld(c)
 	if !ok {
@@ -28,7 +28,7 @@ func (s *Server) provimuxReadingsMeta(c *gin.Context) {
 	provimuxServeReading(c, catalog.Snapshot(), meta)
 }
 
-// provimuxReadingsProvider is GET /v1/provimux/readings/v2/readings/:provider.
+// provimuxReadingsProvider is GET /v1/provimux/readings/v3/readings/:provider.
 func (s *Server) provimuxReadingsProvider(c *gin.Context) {
 	catalog, ok := s.provimuxReadingsHeld(c)
 	if !ok {

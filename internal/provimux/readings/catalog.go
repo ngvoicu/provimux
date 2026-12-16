@@ -5,16 +5,16 @@ import (
 	"slices"
 )
 
-type offerKey struct{ provider, id string }
+type sentKey struct{ provider, id string }
 
 // Catalog is an immutable, complete selection of a publication. Lookup and
-// Offers return borrowed views that callers must treat as read-only.
+// Readings return borrowed views that callers must treat as read-only.
 type Catalog struct {
-	snapshot Snapshot
-	readings map[Ref]*Reading
-	listings map[string][]Offer
-	sentIDs  map[offerKey]Ref
-	raw      rawAssets // the assets as received, for the v2 mirror (raw.go)
+	snapshot  Snapshot
+	readings  map[Ref]*Reading
+	providers map[string][]Reading // each provider's readings in its listing order
+	sentIDs   map[sentKey]Ref
+	raw       rawAssets // the assets as received, for the mirror (raw.go)
 }
 
 func (c *Catalog) Snapshot() Snapshot {
@@ -32,26 +32,26 @@ func (c *Catalog) Lookup(ref Ref) (*Reading, bool) {
 	return reading, ok
 }
 
-// Offers reports false if no listing is available. A known empty listing returns [] and true.
-func (c *Catalog) Offers(provider string) ([]Offer, bool) {
+// Readings returns a provider's readings in its listing order, false when the catalog holds none for it.
+func (c *Catalog) Readings(provider string) ([]Reading, bool) {
 	if c == nil {
 		return nil, false
 	}
-	offers, ok := c.listings[provider]
-	return offers, ok
+	readings, ok := c.providers[provider]
+	return readings, ok
 }
 
-// ResolveOffer finds a billing identity from an exact, unambiguous linked
-// offer ID, alias or variant observed on the named provider.
-func (c *Catalog) ResolveOffer(provider, id string) (*Reading, bool) {
+// ResolveSent finds the billing identity of a model ID sent to the named provider: the catalog entry whose model
+// ID or fixed-effort variant it is, when exactly one is. A listing-only model is never a billing identity.
+func (c *Catalog) ResolveSent(provider, id string) (*Reading, bool) {
 	if c == nil {
 		return nil, false
 	}
-	return c.Lookup(c.sentIDs[offerKey{provider, id}])
+	return c.Lookup(c.sentIDs[sentKey{provider, id}])
 }
 
 func newCatalog(snapshot Snapshot) *Catalog {
-	return &Catalog{snapshot, map[Ref]*Reading{}, map[string][]Offer{}, map[offerKey]Ref{}, rawAssets{}}
+	return &Catalog{snapshot, map[Ref]*Reading{}, map[string][]Reading{}, map[sentKey]Ref{}, rawAssets{}}
 }
 
 // BuildCatalog validates and constructs an immutable Catalog from provider
@@ -70,45 +70,31 @@ func (c *Catalog) addProvider(provider string, data ProviderReadings) error {
 	if provider != data.Provider {
 		return fmt.Errorf("provider identity differs from asset path")
 	}
-	offers := []Offer{}
-	for i := range data.Readings {
-		r := &data.Readings[i]
+	if _, held := c.providers[provider]; held {
+		return fmt.Errorf("duplicate provider %q", provider)
+	}
+	readings := slices.Clone(data.Readings)
+	for i := range readings {
+		r := &readings[i]
 		ref := Ref(provider + "/" + r.Model)
-		if r.Provider != provider || c.readings[ref] != nil {
-			return fmt.Errorf("invalid or duplicate reading %q", ref)
+		if c.readings[ref] != nil {
+			return fmt.Errorf("duplicate reading %q", ref)
 		}
+		r.Provider = provider
+		r.Cache.expand()
 		if err := r.validate(); err != nil {
 			return fmt.Errorf("%s: %w", ref, err)
 		}
 		c.readings[ref] = r
-		for _, offer := range r.Offers {
-			if data.Listing == nil {
-				return fmt.Errorf("%s: offer without listing", ref)
-			}
-			offers = append(offers, offer)
-			if offer.Entry == nil {
-				continue
-			}
-			if !r.Entry || offer.Entry.Provider != provider || offer.Entry.Model != r.Model {
-				return fmt.Errorf("%s: offer %q links outside its entry", ref, offer.ID)
-			}
-			c.addSentID(provider, offer.ID, ref)
-			for _, ids := range [][]string{offer.Aliases, offer.Variants} {
-				for _, id := range ids {
-					c.addSentID(provider, id, ref)
-				}
-			}
+		if r.ListingOnly {
+			continue
+		}
+		c.addSentID(provider, r.Model, ref)
+		for _, id := range r.Variants {
+			c.addSentID(provider, id, ref)
 		}
 	}
-	if data.Listing != nil {
-		slices.SortFunc(offers, func(a, b Offer) int { return a.Position - b.Position })
-		for position, offer := range offers {
-			if offer.Position != position {
-				return fmt.Errorf("missing or duplicate offer position %d", position)
-			}
-		}
-		c.listings[provider] = offers
-	}
+	c.providers[provider] = readings
 	return nil
 }
 
@@ -116,9 +102,29 @@ func (c *Catalog) addSentID(provider, id string, ref Ref) {
 	if id == "" {
 		return
 	}
-	key := offerKey{provider, id}
+	key := sentKey{provider, id}
 	if previous, ok := c.sentIDs[key]; ok && previous != ref {
 		ref = ""
 	}
 	c.sentIDs[key] = ref
+}
+
+// expand applies the wire's cache shorthands: an omitted cache is unknown; support "no" has zero-second short
+// and long profiles and no regime; support "yes" without profiles is a bare implicit cache; profiles without
+// regimes always take the short profile.
+func (c *Cache) expand() {
+	switch c.Support {
+	case "":
+		*c = Cache{Support: "unknown"}
+	case "no":
+		none := Profile{RetentionS: new(int64(0)), RelyOnS: new(int64(0))}
+		*c = Cache{Support: "no", ShortProfile: new("short"), LongProfile: new("long"), Profiles: map[string]Profile{"short": none, "long": none}}
+	default:
+		if c.Support == "yes" && c.Profiles == nil {
+			c.ShortProfile, c.Profiles = new("implicit"), map[string]Profile{"implicit": {}}
+		}
+		if c.Regimes == nil && c.ShortProfile != nil {
+			c.Regimes = CacheTable{{Value: c.ShortProfile}}
+		}
+	}
 }
