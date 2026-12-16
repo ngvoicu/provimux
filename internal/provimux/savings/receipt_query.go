@@ -91,7 +91,7 @@ type receiptRegime struct {
 	Basis       string             `json:"basis"`
 	Reference   *receiptReference  `json:"reference"`
 	Rates       *UnitRates         `json:"rates"`
-	Stamp       *readings.Stamp    `json:"stamp"`
+	Stamp       *receiptStamp      `json:"stamp"`
 }
 
 func stableRowID(tuple ...any) string {

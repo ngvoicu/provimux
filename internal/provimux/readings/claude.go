@@ -160,7 +160,7 @@ func SettleClaudeWrite(r *Reading, f Facts, generatedAt Instant, answer AttemptK
 	}
 	f.API, f.BillingMode = receipt.API, receipt.BillingMode
 	result := ClaudeWrite{
-		SettledMode: receipt.BillingMode, Billing: Select(r.Pricing.Billing, f),
+		SettledMode: receipt.BillingMode, Billing: Select(r.Price.Billing, f),
 		BlockTTLs: receipt.BlockTTLs, WriteTokens: receipt.WriteTokens,
 	}
 	if total != nil && (*total < 0 || *total > maxSafeInteger) {

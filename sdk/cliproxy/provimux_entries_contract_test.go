@@ -354,7 +354,7 @@ models:
 	// on an unnegotiated response would immediately diverge from stock registry/config values.
 	altWin, altOut := 999999, 88888
 	altReading := provimuxTestReading("anthropic", "provimux-test-claude-sent", &altWin, &altOut)
-	altReading.APIs = map[string]readings.API{"responses": {EffortLevels: []string{"minimal"}}}
+	altReading.APIs, altReading.EffortLevels = []string{"responses"}, []string{"minimal"}
 	altReading.Modalities.Input = []string{"text"}
 	altCatalog := provimuxBuildTestCatalog(t, readings.ProviderReadings{
 		Provider: "anthropic",
@@ -803,14 +803,10 @@ func TestProvimuxLearnedModelShapesWhatIsSent(t *testing.T) {
 			provimuxPublishedReset(t)
 			login := sentLogins(t, h)["claude"]
 			const id = "provimux-test-claude-login"
-			win64, lim64 := int64(131072), int64(limit)
-			r := provimuxTestReading("claude-subscription", id, nil, nil)
-			r.Offers = []readings.Offer{{ID: id, Position: 0, ContextWindow: &win64, MaxOutput: &lim64}}
-			cat := provimuxBuildTestCatalog(t, readings.ProviderReadings{
-				Provider: "claude-subscription",
-				Listing:  &readings.Listing{Basis: "api"},
-				Readings: []readings.Reading{r},
-			})
+			window := 131072
+			r := provimuxTestReading("claude-subscription", id, &window, &limit)
+			r.ListingOnly = true
+			cat := provimuxBuildTestCatalog(t, readings.ProviderReadings{Provider: "claude-subscription", Readings: []readings.Reading{r}})
 			provimuxActiveReadings.set(nil, true, cat, false, time.Time{}, nil)
 			info := provimuxComposeLearned("claude", &registry.ModelInfo{ID: id, Object: "model", Type: "claude"})
 			if info.MaxCompletionTokens != limit {
@@ -833,43 +829,31 @@ func TestProvimuxLearnedModelShapesWhatIsSent(t *testing.T) {
 	}
 }
 
-// A Devin answer's identity: X-Provimux-Entry and protocol-3 forecast.answered follow the row of providers.dev's Devin
-// readings offers and never Devin's catalog. An offer naming no entry gives none; one naming another entry gives that
-// one. With no catalog held, none. Legacy ?include=accounts carries no accounts or answered.
+// A Devin answer's identity: X-Provimux-Entry and protocol-3 forecast.answered follow providers.dev's Devin readings
+// (the reading whose model or fixed-effort variant was sent) and never Devin's catalog. A listing-only reading gives
+// none; a variant of another model's reading gives that model. With no catalog held, none. Legacy
+// ?include=accounts carries no accounts or answered.
 func TestProvimuxDevinEntryByContract(t *testing.T) {
 	for _, c := range []struct {
-		name  string
-		entry *readings.EntryLink
-		held  bool
-		want  string // expected entry ref, "" none
+		name        string
+		model       string // the reading the sent swe-2-1-high is a variant of, "" no catalog held
+		listingOnly bool
+		want        string // expected entry ref, "" none
 	}{
-		{"no catalog held", nil, false, ""},
-		{"an offer row naming no entry", nil, true, ""},
-		{"an offer row naming another entry", &readings.EntryLink{Provider: "devin", Model: "explicit-declaration"}, true, "devin/explicit-declaration"},
+		{"no catalog held", "", false, ""},
+		{"a listing-only reading", "swe-2-1", true, ""},
+		{"a variant of another model's reading", "explicit-declaration", false, "devin/explicit-declaration"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newSentHarness(t, sentMatrixConfig)
 			useAnsweredBook(t, newSentClock()) // a record of this case's own
 			_ = sentLogins(t, h)
-			if !c.held {
+			if c.model == "" {
 				provimuxSetTestCatalog(t, h, nil)
 			} else {
-				targetModel := "swe-2-1"
-				if c.entry != nil {
-					targetModel = c.entry.Model
-				}
-				r := provimuxTestReading("devin", targetModel, nil, nil)
-				r.Offers = []readings.Offer{{
-					ID:       "swe-2-1",
-					Position: 0,
-					Entry:    c.entry,
-					Variants: []string{"swe-2-1-high"},
-				}}
-				provimuxSetTestCatalog(t, h, provimuxBuildTestCatalog(t, readings.ProviderReadings{
-					Provider: "devin",
-					Listing:  &readings.Listing{Basis: "api"},
-					Readings: []readings.Reading{r},
-				}))
+				r := provimuxTestReading("devin", c.model, nil, nil)
+				r.Variants, r.ListingOnly = []string{"swe-2-1-high"}, c.listingOnly
+				provimuxSetTestCatalog(t, h, provimuxBuildTestCatalog(t, readings.ProviderReadings{Provider: "devin", Readings: []readings.Reading{r}}))
 			}
 			var model string
 			for _, tc := range sentMatrix() {

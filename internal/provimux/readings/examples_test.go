@@ -15,9 +15,14 @@ import (
 //go:embed testdata/examples.json
 var exampleJSON []byte
 
+type route struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
 type vector struct {
 	ID           string                     `json:"id"`
-	Route        EntryLink                  `json:"route"`
+	Route        route                      `json:"route"`
 	Facts        Facts                      `json:"facts"`
 	Expected     map[string]json.RawMessage `json:"expect"`
 	Snapshot     json.RawMessage            `json:"snapshot"`
@@ -40,20 +45,26 @@ type vector struct {
 	Total *int64 `json:"total"`
 }
 
-func TestExamples(t *testing.T) {
-	const digest = "1dd9f9abdd5982848c42a9da0c39e0ea74bf5631688770bef1063aafdfc4c4a1"
-	if got := fmt.Sprintf("%x", sha256.Sum256(exampleJSON)); got != digest {
-		t.Fatalf("fixture SHA-256 = %s, want %s", got, digest)
+// The shared conformance oracle: providers.dev's /api/v3/examples.json, pinned by its SHA-256.
+const examplesDigest = "ec44ac1e9249369a85469e61e207cf39bf7c8035a2b34157ece66ec9b022b1a7"
+
+type examples struct {
+	Meta
+	Providers []json.RawMessage `json:"providers"`
+	Cases     []vector          `json:"cases"`
+}
+
+// exampleCatalog decodes the pinned fixture and loads each of its providers as the client loads a shard.
+func exampleCatalog(t *testing.T) (examples, *Catalog) {
+	t.Helper()
+	if got := fmt.Sprintf("%x", sha256.Sum256(exampleJSON)); got != examplesDigest {
+		t.Fatalf("fixture SHA-256 = %s, want %s", got, examplesDigest)
 	}
-	var fixture struct {
-		Meta
-		Providers []json.RawMessage `json:"providers"`
-		Cases     []vector          `json:"cases"`
-	}
+	var fixture examples
 	if err := json.Unmarshal(exampleJSON, &fixture); err != nil {
 		t.Fatal(err)
 	}
-	if len(fixture.Cases) != 346 || len(fixture.Providers) != 45 ||
+	if fixture.ContractVersion != 3 || len(fixture.Cases) != 213 || len(fixture.Providers) != 40 ||
 		len(fixture.Directory.Providers) != len(fixture.Providers) {
 		t.Fatal("unexpected fixture inventory")
 	}
@@ -65,6 +76,11 @@ func TestExamples(t *testing.T) {
 			t.Fatalf("fixture provider %s: %v", id, err)
 		}
 	}
+	return fixture, catalog
+}
+
+func TestExamples(t *testing.T) {
+	fixture, catalog := exampleCatalog(t)
 	alternates := map[string]*Catalog{}
 	ids := map[string]bool{}
 	for _, c := range fixture.Cases {
@@ -117,8 +133,127 @@ func TestExamples(t *testing.T) {
 		}
 	}
 	t.Logf("%d/%d cases, %d/%d expected fields", cases, len(fixture.Cases), fields, expectedFields)
-	if cases != 346 || fields != 585 || expectedFields != 585 {
+	if cases != 213 || fields != 543 || expectedFields != 543 {
 		t.Fail()
+	}
+}
+
+// TestExamplesCacheShorthands reads the decoded readings of the pinned fixture, not an evaluation of them: an
+// explicit null retention default stays unstated (never the short profile), and support "no" and a bare
+// support "yes" expand to their whole form.
+// TestExamplesDecodedFields decodes the pinned readings' single safe limits with their dates and the measured
+// lower bounds of input windows (at_least), their service tiers and their profiles' pre-summed cache checks.
+func TestExamplesDecodedFields(t *testing.T) {
+	fixture, catalog := exampleCatalog(t)
+	var windows, outputs, dated, atLeast, tiered, checked int
+	for _, provider := range fixture.Directory.Providers {
+		readings, _ := catalog.Readings(provider)
+		for _, r := range readings {
+			if len(r.ServiceTiers) > 0 {
+				tiered++
+			}
+			for _, profile := range r.Cache.Profiles {
+				if profile.Checks != nil {
+					checked++
+				}
+			}
+			for _, limit := range []*Limit{r.Limits.InputWindow, r.Limits.MaxOutput} {
+				if limit == nil {
+					continue
+				}
+				if limit.Date != nil {
+					dated++
+				}
+				if limit.AtLeast {
+					atLeast++
+					if limit != r.Limits.InputWindow || limit.Source != "measured" {
+						t.Fatalf("%s/%s: at_least on a limit other than a measured input window", provider, r.Model)
+					}
+				}
+			}
+			if r.Limits.InputWindow != nil {
+				windows++
+			}
+			if r.Limits.MaxOutput != nil {
+				outputs++
+			}
+		}
+	}
+	if windows != 1656 || outputs != 1525 || dated != windows+outputs || atLeast != 22 || tiered != 120 || checked != 55 {
+		t.Fatalf("%d input windows, %d max outputs, %d dated, %d at_least; %d tiered readings, %d checked profiles",
+			windows, outputs, dated, atLeast, tiered, checked)
+	}
+}
+
+func TestExamplesCacheShorthands(t *testing.T) {
+	fixture, catalog := exampleCatalog(t)
+	shorthands := map[string][]Ref{}
+	for i, raw := range fixture.Providers {
+		var wire struct {
+			Readings []struct {
+				Model string         `json:"model"`
+				Cache map[string]any `json:"cache"`
+			} `json:"readings"`
+		}
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range wire.Readings {
+			ref := Ref(fixture.Directory.Providers[i] + "/" + r.Model)
+			retention, _ := r.Cache["retention"].(map[string]any)
+			switch _, stated := retention["default"]; {
+			case len(r.Cache) == 1 && r.Cache["support"] == "no":
+				shorthands["no"] = append(shorthands["no"], ref)
+			case len(r.Cache) == 1 && r.Cache["support"] == "yes":
+				shorthands["yes"] = append(shorthands["yes"], ref)
+			case stated:
+				shorthands["null"] = append(shorthands["null"], ref)
+			case retention != nil:
+				shorthands["default"] = append(shorthands["default"], ref)
+			}
+		}
+	}
+	if len(shorthands["no"]) != 52 || len(shorthands["yes"]) != 440 || len(shorthands["default"]) != 75 ||
+		!reflect.DeepEqual(shorthands["null"], []Ref{
+			"aimlapi/anthropic/claude-haiku-5.5", "aimlapi/anthropic/claude-opus-5.5", "aimlapi/anthropic/claude-sonnet-5.5",
+			"alibaba/qwen4-35b-a3b", "alibaba/qwen4-max", "alibaba-cn/qwen4-max",
+		}) {
+		t.Fatalf("unexpected shorthand inventory: %d no, %d yes, %d stated default, null %v",
+			len(shorthands["no"]), len(shorthands["yes"]), len(shorthands["default"]), shorthands["null"])
+	}
+	reading := func(ref Ref) *Reading {
+		r, ok := catalog.Lookup(ref)
+		if !ok {
+			t.Fatalf("missing %s", ref)
+		}
+		return r
+	}
+	for _, ref := range shorthands["null"] {
+		c := reading(ref).Cache
+		if c.Support != "yes" || c.ShortProfile == nil || c.Retention == nil || !c.Retention.UnstatedDefault ||
+			len(c.Retention.Options) == 0 {
+			t.Errorf("%s: retention default is not an unstated null: %s", ref, mustJSON(t, c))
+		}
+	}
+	for _, ref := range shorthands["default"] {
+		if c := reading(ref).Cache; c.Retention == nil || c.Retention.UnstatedDefault {
+			t.Errorf("%s: an omitted retention default reads as unstated", ref)
+		}
+	}
+	none := Profile{RetentionS: new(int64(0)), RelyOnS: new(int64(0))}
+	for _, ref := range shorthands["no"] {
+		want := Cache{Support: "no", ShortProfile: new("short"), LongProfile: new("long"),
+			Profiles: map[string]Profile{"short": none, "long": none}}
+		if c := reading(ref).Cache; !reflect.DeepEqual(c, want) {
+			t.Errorf("%s: support no = %s", ref, mustJSON(t, c))
+		}
+	}
+	for _, ref := range shorthands["yes"] {
+		want := Cache{Support: "yes", ShortProfile: new("implicit"), Profiles: map[string]Profile{"implicit": {}},
+			Regimes: CacheTable{{Value: new("implicit")}}}
+		if c := reading(ref).Cache; !reflect.DeepEqual(c, want) {
+			t.Errorf("%s: bare support yes = %s", ref, mustJSON(t, c))
+		}
 	}
 }
 
@@ -234,7 +369,7 @@ func verifyPublication(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	catalog := newCatalog(meta.Snapshot)
-	if meta.DatasetVersion != "9f4c2363eb5bd5b7" || len(meta.Directory.Providers) != 336 {
+	if meta.DatasetVersion != "96a2acdff9a69a27" || len(meta.Directory.Providers) != 340 {
 		t.Fatalf("unexpected production publication %s (%d shards)", meta.DatasetVersion, len(meta.Directory.Providers))
 	}
 	var biggest int

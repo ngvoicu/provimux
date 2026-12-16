@@ -29,8 +29,11 @@ func ObserveCacheBody(r *Reading, f Facts, body, block json.RawMessage) Facts {
 		}
 		f.CacheHint = cacheHint(ttl)
 	default:
-		options := r.Controls["cache.retention"].Options
-		var best *Option
+		var options []RetentionOption
+		if r.Cache.Retention != nil {
+			options = r.Cache.Retention.Options
+		}
+		var best *RetentionOption
 		for i := range options {
 			option := &options[i]
 			if len(option.Settings) == 0 || best != nil && len(option.Settings) <= len(best.Settings) ||
@@ -51,7 +54,7 @@ func ObserveCacheBody(r *Reading, f Facts, body, block json.RawMessage) Facts {
 		}
 		f.CacheHint = new("none")
 		if best != nil {
-			f.CacheHint = &best.Value
+			f.CacheHint = &best.Profile
 		}
 	}
 	return f

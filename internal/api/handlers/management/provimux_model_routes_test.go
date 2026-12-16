@@ -237,30 +237,9 @@ func TestProvimuxModelRoutesTellNoRegistryValue(t *testing.T) {
 // provimuxTestCatalog constructs an immutable readings catalog for route-value tests.
 func provimuxTestCatalog(t *testing.T, providers ...readings.ProviderReadings) *readings.Catalog {
 	t.Helper()
-	defaultControls := map[string]readings.Control{
-		"cache.retention": {Support: "unknown", Default: readings.Table[*string]{{Value: nil}}},
-		"service_tier":    {Support: "unknown", Default: readings.Table[*string]{{Value: nil}}},
-	}
-	for i := range providers {
-		for j := range providers[i].Readings {
-			r := &providers[i].Readings[j]
-			if r.Controls == nil {
-				r.Controls = defaultControls
-			}
-			if r.Cache.Support == "" {
-				r.Cache.Support = "unknown"
-			}
-			if len(r.Cache.Regimes) == 0 {
-				r.Cache.Regimes = readings.CacheTable{{Value: nil}}
-			}
-			if len(r.Pricing.Billing) == 0 {
-				r.Pricing.Billing = readings.Table[*string]{{Value: nil}}
-			}
-		}
-	}
 	// date-safe: synthetic snapshot timestamp for catalog validation; no wall-clock comparison.
 	catalog, err := readings.BuildCatalog(readings.Snapshot{
-		ContractVersion: 2,
+		ContractVersion: 3,
 		DatasetVersion:  "test-routes",
 		// date-safe: matches provimuxTestNow for deterministic test catalog.
 		GeneratedAt: "2026-11-19T18:00:00Z",
@@ -271,39 +250,28 @@ func provimuxTestCatalog(t *testing.T, providers ...readings.ProviderReadings) *
 	return catalog
 }
 
-// A route's values are its entries' (R7: the offer where the reading's limit is null); the model's are R8 over its
-// routes: the smallest, unknown where one route names no entry. Levels come from the offer; no budget is told.
+// A route's values are its entries' (each reading's single safe limits, a listing's values folded in by
+// providers.dev); the model's are R8 over its routes: the smallest, unknown where one route names no entry. Levels
+// come from the reading; no budget is told.
 func TestProvimuxModelRoutesValuesOfTheNamedEntries(t *testing.T) {
-	wBig, oBig := int64(1_000_000), int64(64_000)
-	wSmall, oSmall := int64(200_000), int64(32_000)
-	oListed, maxInput := int64(128_000), int64(272_000)
+	limit := func(value int64) *readings.Limit { return &readings.Limit{Value: &value, Source: "providers.dev"} }
+	listed := func(value int64) *readings.Limit { return &readings.Limit{Value: &value, Source: "listing"} }
 	catalog := provimuxTestCatalog(t,
 		readings.ProviderReadings{
 			Provider: "anthropic",
 			Readings: []readings.Reading{
-				{Provider: "anthropic", Model: "big", Name: "Big", Entry: true, Limits: readings.Limits{InputWindow: &wBig, MaxOutput: &oBig}},
-				{Provider: "anthropic", Model: "small", Name: "Small", Entry: true, Limits: readings.Limits{InputWindow: &wSmall, MaxOutput: &oSmall}},
+				{Model: "big", Name: "Big", Limits: readings.Limits{InputWindow: limit(1_000_000), MaxOutput: limit(64_000)}},
+				{Model: "small", Name: "Small", Limits: readings.Limits{InputWindow: limit(200_000), MaxOutput: limit(32_000)}},
 			},
 		},
 		readings.ProviderReadings{
 			Provider: "openai",
-			Listing:  &readings.Listing{Basis: "live"},
-			Readings: []readings.Reading{
-				{
-					Provider: "openai",
-					Model:    "listed",
-					Name:     "Listed",
-					Entry:    true,
-					Limits:   readings.Limits{MaxOutput: &oListed},
-					Offers: []readings.Offer{{
-						ID:        "listed",
-						Position:  0,
-						Entry:     &readings.EntryLink{Provider: "openai", Model: "listed"},
-						MaxInput:  &maxInput,
-						Reasoning: &readings.Reasoning{Levels: []string{"low", "high"}},
-					}},
-				},
-			},
+			Readings: []readings.Reading{{
+				Model:        "listed",
+				Name:         "Listed",
+				Limits:       readings.Limits{InputWindow: listed(272_000), MaxOutput: limit(128_000)},
+				EffortLevels: []string{"low", "high"},
+			}},
 		},
 	)
 	named := func(ref string) provimuxRoute {
