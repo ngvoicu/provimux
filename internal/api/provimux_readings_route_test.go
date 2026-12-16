@@ -23,14 +23,14 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-// Provimux: the read-only v2 readings mirror through the real router and middleware (prices-and-cache.md 6.4).
+// Provimux: the read-only v3 readings mirror through the real router and middleware (prices-and-cache.md 6.4).
 // The publication is invented and served by a transport in this process that counts every request it gets: a
 // mirror request never makes one. Keys are synthetic.
 
 const (
 	mirrorKey   = "sk-mirror-test"
-	mirrorMeta  = "/v1/provimux/readings/v2/meta"
-	mirrorShard = "/v1/provimux/readings/v2/readings/openai"
+	mirrorMeta  = "/v1/provimux/readings/v3/meta"
+	mirrorShard = "/v1/provimux/readings/v3/readings/openai"
 	mirrorYAML  = "config-version: 8\nmodels:\n  published-lists: true\naccess:\n  api-keys:\n    - " + mirrorKey + "\n"
 )
 
@@ -41,13 +41,13 @@ func mirrorGeneratedAt(rev int) string {
 	return mirrorClock.Add(time.Duration(rev) * time.Second).Format(time.RFC3339)
 }
 
-// mirrorPublication is revision rev of an invented v2 publication: /meta and openai's readings, keyed by the path
+// mirrorPublication is revision rev of an invented v3 publication: /meta and openai's readings, keyed by the path
 // the client asks for. Odd spacing and fields the gateway does not read leave a verbatim copy the only match.
 func mirrorPublication(rev int) map[string][]byte {
-	snapshot := fmt.Sprintf(`"contract_version": 2, "dataset_version": "rev-%d", "generated_at": %q`, rev, mirrorGeneratedAt(rev))
+	snapshot := fmt.Sprintf(`"contract_version": 3, "dataset_version": "rev-%d", "generated_at": %q`, rev, mirrorGeneratedAt(rev))
 	return map[string][]byte{
-		"/api/v2/meta":            fmt.Appendf(nil, "{ %s,\n  \"directory\": {\"providers\": [\"openai\"], \"pi_routes\": []}, \"unread\": [1, 2] }\n", snapshot),
-		"/api/v2/readings/openai": fmt.Appendf(nil, "{\"meta\": { %s },\n \"data\": {\"provider\": \"openai\", \"listing\": null, \"readings\": [], \"unread\": {}}}", snapshot),
+		"/api/v3/meta":            fmt.Appendf(nil, "{ %s,\n  \"directory\": {\"providers\": [\"openai\"], \"pi_routes\": []}, \"unread\": [1, 2] }\n", snapshot),
+		"/api/v3/readings/openai": fmt.Appendf(nil, "{\"meta\": { %s },\n \"data\": {\"provider\": \"openai\", \"readings\": [], \"unread\": {}}}", snapshot),
 	}
 }
 
@@ -174,16 +174,16 @@ func TestProvimuxReadingsMirrorServesHeldBytes(t *testing.T) {
 	f.refresh()
 	held := f.requests.Load()
 	publication := mirrorPublication(1)
-	assets := map[string][]byte{mirrorMeta: publication["/api/v2/meta"], mirrorShard: publication["/api/v2/readings/openai"]}
+	assets := map[string][]byte{mirrorMeta: publication["/api/v3/meta"], mirrorShard: publication["/api/v3/readings/openai"]}
 	for path, body := range assets {
 		wantHeld(t, f.get(path, mirrorKey), http.StatusOK, body, `"rev-1"`, 1)
 	}
 	for _, id := range []string{"OpenAI", "_openai", "op%C3%A9nai", "open%20ai"} {
-		wantRefusal(t, f.get("/v1/provimux/readings/v2/readings/"+id, mirrorKey), http.StatusNotFound, "not_found")
+		wantRefusal(t, f.get("/v1/provimux/readings/v3/readings/"+id, mirrorKey), http.StatusNotFound, "not_found")
 	}
 	// anthropic is in the gateway's set and not in the publication; the other is outside the set.
 	for _, id := range []string{"anthropic", "not-in-the-set"} {
-		wantRefusal(t, f.get("/v1/provimux/readings/v2/readings/"+id, mirrorKey), http.StatusNotFound, "reading_not_cached")
+		wantRefusal(t, f.get("/v1/provimux/readings/v3/readings/"+id, mirrorKey), http.StatusNotFound, "reading_not_cached")
 	}
 	if got := f.requests.Load(); got != held {
 		t.Fatalf("mirror requests reached the transport %d times", got-held)
@@ -224,7 +224,7 @@ func TestProvimuxReadingsMirrorConditional(t *testing.T) {
 			f.etag = stored
 			f.refresh()
 			publication := mirrorPublication(1)
-			for path, body := range map[string][]byte{mirrorMeta: publication["/api/v2/meta"], mirrorShard: publication["/api/v2/readings/openai"]} {
+			for path, body := range map[string][]byte{mirrorMeta: publication["/api/v3/meta"], mirrorShard: publication["/api/v3/readings/openai"]} {
 				for _, tc := range cases {
 					var header []string
 					for _, value := range tc.header {
@@ -244,7 +244,7 @@ func TestProvimuxReadingsMirrorConditional(t *testing.T) {
 		f.etag = `"a,b"`
 		f.refresh()
 		publication := mirrorPublication(1)
-		body := publication["/api/v2/meta"]
+		body := publication["/api/v3/meta"]
 		for _, tc := range []struct {
 			inm  string
 			want int
@@ -291,7 +291,7 @@ func TestProvimuxReadingsMirrorRefusals(t *testing.T) {
 		for _, path := range paths {
 			wantRefusal(t, f.get(path, mirrorKey), http.StatusServiceUnavailable, "readings_unavailable")
 		}
-		built, err := readings.BuildCatalog(readings.Snapshot{ContractVersion: 2, DatasetVersion: "built", GeneratedAt: readings.Instant(mirrorGeneratedAt(0))})
+		built, err := readings.BuildCatalog(readings.Snapshot{ContractVersion: 3, DatasetVersion: "built", GeneratedAt: readings.Instant(mirrorGeneratedAt(0))})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,7 +322,7 @@ func TestProvimuxReadingsMirrorHomeMode(t *testing.T) {
 		cfg.Home.Enabled = true
 		f := newMirrorFixtureWithConfig(t, cfg)
 		f.refresh()
-		for _, path := range []string{mirrorMeta, "/v1/provimux/readings/v2/%6deta", mirrorShard} {
+		for _, path := range []string{mirrorMeta, "/v1/provimux/readings/v3/%6deta", mirrorShard} {
 			if keyed {
 				if rec := f.get(path, ""); rec.Code != http.StatusUnauthorized || rec.Header().Get("Cache-Control") != "no-store" {
 					t.Fatalf("Home, no key %s: %d %q Cache-Control=%q", path, rec.Code, rec.Body.String(), rec.Header().Get("Cache-Control"))
@@ -419,8 +419,8 @@ func TestProvimuxReadingsMirrorHTTP1Wire(t *testing.T) {
 	client := srv.Client()
 	pub := mirrorPublication(1)
 	assets := map[string][]byte{
-		mirrorMeta:  pub["/api/v2/meta"],
-		mirrorShard: pub["/api/v2/readings/openai"],
+		mirrorMeta:  pub["/api/v3/meta"],
+		mirrorShard: pub["/api/v3/readings/openai"],
 	}
 	for path, wantBody := range assets {
 		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
@@ -490,9 +490,9 @@ func TestProvimuxReadingsMirrorConcurrentRefresh(t *testing.T) {
 					t.Errorf("%s: %d %q", path, rec.Code, rec.Header().Get("X-Dataset-Version"))
 					return
 				}
-				asset := mirrorPublication(rev)["/api/v2/meta"]
+				asset := mirrorPublication(rev)["/api/v3/meta"]
 				if path == mirrorShard {
-					asset = mirrorPublication(rev)["/api/v2/readings/openai"]
+					asset = mirrorPublication(rev)["/api/v3/readings/openai"]
 				}
 				if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), asset) || rec.Header().Get("X-Dataset-Generated-At") != mirrorGeneratedAt(rev) {
 					t.Errorf("%s: revision %d answered %d %q", path, rev, rec.Code, rec.Body.String())

@@ -1,0 +1,626 @@
+{
+ "answer": {
+  "observed_at": "2026-12-05T00:00:00Z",
+  "timezone": "UTC",
+  "utc_offset_seconds": 0,
+  "today": "2026-12-05",
+  "range": {
+   "period": "all",
+   "from": "2026-12-05",
+   "to": "2026-12-05"
+  },
+  "recording": {
+   "pending_receipts": 0,
+   "rejected_submissions": 0,
+   "coverage_gap": null,
+   "partial": false,
+   "integrity_error": false,
+   "since": "2026-12-05",
+   "persistent": true,
+   "saved_at": null,
+   "folded_days": 0
+  },
+  "prices": {
+   "currency": "USD",
+   "rates": "conditional",
+   "providers_dev": {
+    "url": "https://providers.dev",
+    "dataset_version": null,
+    "generated_at": null
+   }
+  },
+  "totals": {
+   "receipts": 3,
+   "valuations": {
+    "listed": {
+     "input": {
+      "usd": 2.278109,
+      "known_receipts": 3
+     },
+     "output": {
+      "usd": 0.01225,
+      "known_receipts": 3
+     },
+     "read": {
+      "usd": 0.01525,
+      "known_receipts": 3
+     },
+     "write": {
+      "usd": 1.22,
+      "known_receipts": 3
+     },
+     "total": {
+      "usd": 3.525609,
+      "known_receipts": 3
+     },
+     "without_cache": {
+      "usd": 3.610859,
+      "known_receipts": 3
+     },
+     "saved_by_caching": {
+      "usd": 0.08525,
+      "known_receipts": 3
+     }
+    },
+    "charged": {
+     "input": {
+      "usd": 1.958109,
+      "known_receipts": 3
+     },
+     "output": {
+      "usd": 0.00725,
+      "known_receipts": 3
+     },
+     "read": {
+      "usd": 0.01325,
+      "known_receipts": 3
+     },
+     "write": {
+      "usd": 0.22,
+      "known_receipts": 3
+     },
+     "total": {
+      "usd": 2.198609,
+      "known_receipts": 3
+     },
+     "without_cache": {
+      "usd": 2.405859,
+      "known_receipts": 2
+     },
+     "saved_by_caching": {
+      "usd": 0.20725,
+      "known_receipts": 2
+     }
+    },
+    "reference": {
+     "input": {
+      "usd": 0.32,
+      "known_receipts": 1
+     },
+     "output": {
+      "usd": 0.005,
+      "known_receipts": 1
+     },
+     "read": {
+      "usd": 0.002,
+      "known_receipts": 1
+     },
+     "write": {
+      "usd": 1,
+      "known_receipts": 1
+     },
+     "total": {
+      "usd": 1.327,
+      "known_receipts": 1
+     },
+     "without_cache": {
+      "usd": 1.205,
+      "known_receipts": 1
+     },
+     "saved_by_caching": {
+      "usd": -0.122,
+      "known_receipts": 1
+     }
+    }
+   },
+   "unknown_reasons": {
+    "unknown_reference": 1
+   },
+   "requests": 3,
+   "failures": 0,
+   "tokens": {
+    "input": {
+     "uncached": 262901,
+     "cache_read": 40100,
+     "cache_write": 120000,
+     "cache_write_5m": 100000,
+     "cache_write_1h": 0,
+     "cache_write_30m": 0,
+     "cache_write_12h": 0,
+     "total": 423001
+    },
+    "output": {
+     "total": 375,
+     "reasoning": 75
+    },
+    "unclassified": 0
+   },
+   "cache_hit_rate": 0.0948,
+   "estimate": {
+    "cost_usd": 3.525609,
+    "cost_without_cache_usd": 3.610859,
+    "saved_by_caching_usd": 0.08525,
+    "priced_requests": 3,
+    "unpriced_requests": 0,
+    "unpriced_tokens": 0,
+    "floating_requests": 0
+   },
+   "reported_cost": {
+    "charge_nanodollars": 0,
+    "byok_upstream_nanodollars": 0,
+    "usd": 0,
+    "byok_upstream_usd": 0,
+    "requests": 0
+   }
+  },
+  "breakdowns": [],
+  "models": [
+   {
+    "row_id": "0da072a6d08b88bcdb413ec3db803c2e90b249461364416f09fc2e9087265c70",
+    "regime": {
+     "entry": "openai/gpt-6.2-sol",
+     "snapshot": {
+      "contract_version": 2,
+      "dataset_version": "e055e6d6ed7313ee",
+      "generated_at": "2026-12-05T00:00:00.000Z"
+     },
+     "billing": "per_use",
+     "billing_mode": null,
+     "basis": "per_use",
+     "reference": null,
+     "rates": {
+      "input": 8.8,
+      "output": 33,
+      "cache_read": 0.44,
+      "cache_write": {
+       "*": 11
+      }
+     },
+     "stamp": {
+      "source": "models.dev",
+      "date": "2026-12-04"
+     }
+    },
+    "provider": "openai",
+    "model": "gpt-6.2-sol",
+    "requests": 1,
+    "tokens": 272126,
+    "price": null,
+    "unpriced_reasons": []
+   },
+   {
+    "row_id": "47f088c63f9a6ffaddbd7217fd596181e09afbde84ffeaf3c25d281753dbc63a",
+    "regime": {
+     "entry": "claude-subscription/claude-fable-5-2",
+     "snapshot": {
+      "contract_version": 2,
+      "dataset_version": "e055e6d6ed7313ee",
+      "generated_at": "2026-12-05T00:00:00.000Z"
+     },
+     "billing": "included",
+     "billing_mode": "included",
+     "basis": "included",
+     "reference": {
+      "ref": "anthropic/claude-fable-5-2",
+      "status": "known",
+      "reason": null,
+      "rates": {
+       "input": 8,
+       "output": 40,
+       "cache_read": 0.2,
+       "cache_write": {
+        "5m": 10
+       }
+      }
+     },
+     "rates": {
+      "input": 8,
+      "output": 40,
+      "cache_read": 0.2,
+      "cache_write": {
+       "5m": 10
+      }
+     },
+     "stamp": {
+      "source": "provider-docs",
+      "date": "2026-12-02"
+     }
+    },
+    "provider": "claude",
+    "model": "claude-fable-5-2",
+    "requests": 1,
+    "tokens": 150125,
+    "price": null,
+    "unpriced_reasons": []
+   },
+   {
+    "row_id": "c6b82c7a28fbd856c85d30eaee256a2eeb8b752d479063f79eadeb1e4fc8ec78",
+    "regime": {
+     "entry": "devin/swe-2-1-lightning",
+     "snapshot": {
+      "contract_version": 2,
+      "dataset_version": "e055e6d6ed7313ee",
+      "generated_at": "2026-12-05T00:00:00.000Z"
+     },
+     "billing": "per_use",
+     "billing_mode": null,
+     "basis": "per_use",
+     "reference": {
+      "ref": null,
+      "status": "unknown",
+      "reason": "no_api_model",
+      "rates": null
+     },
+     "rates": {
+      "input": 5,
+      "output": 25,
+      "cache_read": 0.5,
+      "cache_write": {}
+     },
+     "stamp": {
+      "source": "providers.dev",
+      "date": "2026-11-29"
+     }
+    },
+    "provider": "devin",
+    "model": "swe-2-1-lightning",
+    "requests": 1,
+    "tokens": 1125,
+    "price": null,
+    "unpriced_reasons": [
+     "unknown_reference"
+    ]
+   }
+  ],
+  "models_truncated": false,
+  "reported_cost_hosts": []
+ },
+ "at": "2026-12-05T00:00:00Z",
+ "receipts": [
+  {
+   "v": 2,
+   "id": "853c7c18-f5a3-4dd5-980e-e83760299117",
+   "request_id": "",
+   "attempt_id": null,
+   "day": "2026-12-05",
+   "tz": "UTC",
+   "utc_offset": 0,
+   "dispatched_at": "2026-12-05T00:00:00Z",
+   "outcome": "success",
+   "primary": true,
+   "kind": "oauth",
+   "provider": "claude",
+   "host": "unknown",
+   "model": "claude-fable-5-2",
+   "requested_model": "",
+   "key_id": "",
+   "key_tail": "",
+   "entry": "claude-subscription/claude-fable-5-2",
+   "account": "test-opaque-account",
+   "snapshot": {
+    "contract_version": 2,
+    "dataset_version": "e055e6d6ed7313ee",
+    "generated_at": "2026-12-05T00:00:00.000Z"
+   },
+   "facts": {
+    "billing_mode": "included",
+    "api": "messages",
+    "service_tier": "standard",
+    "region": "global",
+    "cache_hint": "30m",
+    "batch": false,
+    "input_tokens": 150000,
+    "at": "2026-12-05T00:00:00Z"
+   },
+   "attempt": {
+    "request_id": "",
+    "attempt_id": "",
+    "account": "test-opaque-account",
+    "entry": "claude-subscription/claude-fable-5-2",
+    "gateway_protocol": 3,
+    "api": "messages",
+    "billing_mode": "included",
+    "block_ttls": [
+     "5m"
+    ],
+    "write_tokens": {
+     "5m": 100000,
+     "1h": 0
+    }
+   },
+   "counts": {
+    "schema_version": 2,
+    "quality": "complete",
+    "total_tokens": 150125,
+    "input": {
+     "total_tokens": 150000,
+     "uncached_tokens": 40000,
+     "cache_read_tokens": 10000,
+     "cache_write_tokens": 100000
+    },
+    "output": {
+     "total_tokens": 125,
+     "non_reasoning_tokens": 100,
+     "reasoning_tokens": 25
+    },
+    "unclassified_tokens": 0,
+    "reported_cache_creation_tokens": 100000,
+    "write_tokens": {
+     "1h": 0,
+     "5m": 100000
+    }
+   },
+   "billing": "included",
+   "basis": "included",
+   "reference": {
+    "ref": "anthropic/claude-fable-5-2",
+    "status": "known",
+    "reason": null,
+    "rates": {
+     "input": 8,
+     "output": 40,
+     "cache_read": 0.2,
+     "cache_write": {
+      "5m": 10
+     }
+    }
+   },
+   "stamp": {
+    "source": "provider-docs",
+    "date": "2026-12-02"
+   },
+   "rates": {
+    "input": 8,
+    "output": 40,
+    "cache_read": 0.2,
+    "cache_write": {
+     "5m": 10
+    }
+   },
+   "amounts": {
+    "listed": {
+     "input_usd": 0.32,
+     "output_usd": 0.005,
+     "read_usd": 0.002,
+     "write_usd": 1,
+     "total_usd": 1.327,
+     "without_cache_usd": 1.2049999999999998,
+     "saved_by_caching_usd": -0.12200000000000011
+    },
+    "charged": {
+     "input_usd": 0,
+     "output_usd": 0,
+     "read_usd": 0,
+     "write_usd": 0,
+     "total_usd": 0,
+     "without_cache_usd": null,
+     "saved_by_caching_usd": null
+    },
+    "reference": {
+     "input_usd": 0.32,
+     "output_usd": 0.005,
+     "read_usd": 0.002,
+     "write_usd": 1,
+     "total_usd": 1.327,
+     "without_cache_usd": 1.2049999999999998,
+     "saved_by_caching_usd": -0.12200000000000011
+    }
+   },
+   "unknown_reasons": [],
+   "reported": {
+    "charge_nanodollars": null,
+    "byok_upstream_nanodollars": null
+   }
+  },
+  {
+   "v": 2,
+   "id": "de5570a5-f345-49a1-91b2-bbaeb896b761",
+   "request_id": "",
+   "attempt_id": null,
+   "day": "2026-12-05",
+   "tz": "UTC",
+   "utc_offset": 0,
+   "dispatched_at": "2026-12-05T00:00:00Z",
+   "outcome": "success",
+   "primary": true,
+   "kind": "oauth",
+   "provider": "devin",
+   "host": "unknown",
+   "model": "swe-2-1-lightning",
+   "requested_model": "",
+   "key_id": "",
+   "key_tail": "",
+   "entry": "devin/swe-2-1-lightning",
+   "account": "",
+   "snapshot": {
+    "contract_version": 2,
+    "dataset_version": "e055e6d6ed7313ee",
+    "generated_at": "2026-12-05T00:00:00.000Z"
+   },
+   "facts": {
+    "service_tier": "standard",
+    "region": "global",
+    "cache_hint": "30m",
+    "batch": false,
+    "input_tokens": 1000,
+    "at": "2026-12-05T00:00:00Z"
+   },
+   "attempt": null,
+   "counts": {
+    "schema_version": 2,
+    "quality": "complete",
+    "total_tokens": 1125,
+    "input": {
+     "total_tokens": 1000,
+     "uncached_tokens": 900,
+     "cache_read_tokens": 100,
+     "cache_write_tokens": 0
+    },
+    "output": {
+     "total_tokens": 125,
+     "non_reasoning_tokens": 100,
+     "reasoning_tokens": 25
+    },
+    "unclassified_tokens": 0,
+    "reported_cache_creation_tokens": null,
+    "write_tokens": {
+     "*": 0
+    }
+   },
+   "billing": "per_use",
+   "basis": "per_use",
+   "reference": {
+    "ref": null,
+    "status": "unknown",
+    "reason": "no_api_model",
+    "rates": null
+   },
+   "stamp": {
+    "source": "providers.dev",
+    "date": "2026-11-29"
+   },
+   "rates": {
+    "input": 5,
+    "output": 25,
+    "cache_read": 0.5,
+    "cache_write": {}
+   },
+   "amounts": {
+    "listed": {
+     "input_usd": 0.0045,
+     "output_usd": 0.003125,
+     "read_usd": 0.00005,
+     "write_usd": 0,
+     "total_usd": 0.0076749999999999995,
+     "without_cache_usd": 0.008125,
+     "saved_by_caching_usd": 0.00045000000000000075
+    },
+    "charged": {
+     "input_usd": 0.0045,
+     "output_usd": 0.003125,
+     "read_usd": 0.00005,
+     "write_usd": 0,
+     "total_usd": 0.0076749999999999995,
+     "without_cache_usd": 0.008125,
+     "saved_by_caching_usd": 0.00045000000000000075
+    },
+    "reference": null
+   },
+   "unknown_reasons": [
+    "unknown_reference"
+   ],
+   "reported": {
+    "charge_nanodollars": null,
+    "byok_upstream_nanodollars": null
+   }
+  },
+  {
+   "v": 2,
+   "id": "8bb9a178-a641-4c05-81f0-e5a353dc3485",
+   "request_id": "",
+   "attempt_id": null,
+   "day": "2026-12-05",
+   "tz": "UTC",
+   "utc_offset": 0,
+   "dispatched_at": "2026-12-05T00:00:00Z",
+   "outcome": "success",
+   "primary": true,
+   "kind": "apikey",
+   "provider": "openai",
+   "host": "api.openai.com",
+   "model": "gpt-6.2-sol",
+   "requested_model": "",
+   "key_id": "",
+   "key_tail": "",
+   "entry": "openai/gpt-6.2-sol",
+   "account": "",
+   "snapshot": {
+    "contract_version": 2,
+    "dataset_version": "e055e6d6ed7313ee",
+    "generated_at": "2026-12-05T00:00:00.000Z"
+   },
+   "facts": {
+    "api": "responses",
+    "service_tier": "priority",
+    "region": "regional",
+    "cache_hint": "30m",
+    "batch": false,
+    "input_tokens": 272001,
+    "at": "2026-12-05T00:00:00Z"
+   },
+   "attempt": null,
+   "counts": {
+    "schema_version": 2,
+    "quality": "complete",
+    "total_tokens": 272126,
+    "input": {
+     "total_tokens": 272001,
+     "uncached_tokens": 222001,
+     "cache_read_tokens": 30000,
+     "cache_write_tokens": 20000
+    },
+    "output": {
+     "total_tokens": 125,
+     "non_reasoning_tokens": 100,
+     "reasoning_tokens": 25
+    },
+    "unclassified_tokens": 0,
+    "reported_cache_creation_tokens": null,
+    "write_tokens": {
+     "*": 20000
+    }
+   },
+   "billing": "per_use",
+   "basis": "per_use",
+   "reference": null,
+   "stamp": {
+    "source": "models.dev",
+    "date": "2026-12-04"
+   },
+   "rates": {
+    "input": 8.8,
+    "output": 33,
+    "cache_read": 0.44,
+    "cache_write": {
+     "*": 11
+    }
+   },
+   "amounts": {
+    "listed": {
+     "input_usd": 1.9536088,
+     "output_usd": 0.004125,
+     "read_usd": 0.0132,
+     "write_usd": 0.22,
+     "total_usd": 2.1909338000000003,
+     "without_cache_usd": 2.3977338000000006,
+     "saved_by_caching_usd": 0.20680000000000032
+    },
+    "charged": {
+     "input_usd": 1.9536088,
+     "output_usd": 0.004125,
+     "read_usd": 0.0132,
+     "write_usd": 0.22,
+     "total_usd": 2.1909338000000003,
+     "without_cache_usd": 2.3977338000000006,
+     "saved_by_caching_usd": 0.20680000000000032
+    },
+    "reference": null
+   },
+   "unknown_reasons": [],
+   "reported": {
+    "charge_nanodollars": null,
+    "byok_upstream_nanodollars": null
+   }
+  }
+ ]
+}

@@ -29,7 +29,7 @@ func releaseDateTestCatalog(t *testing.T) *readings.Catalog {
 	t.Helper()
 	list := make([]readings.Reading, 0, len(releaseDateTestReadings))
 	for model, date := range releaseDateTestReadings {
-		list = append(list, readings.Reading{Provider: "p", Model: model, Name: model, Entry: true, ReleaseDate: date})
+		list = append(list, readings.Reading{Model: model, Name: model, ReleaseDate: date})
 	}
 	return provimuxTestCatalog(t, readings.ProviderReadings{Provider: "p", Readings: list})
 }
