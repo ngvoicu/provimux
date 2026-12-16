@@ -100,45 +100,15 @@ func TestEntryProviderEveryRowOfTheMap(t *testing.T) {
 }
 
 // The model of an entry: the id sent, exactly, but OpenRouter's routing suffix and a Devin request id, which is its
-// model in Devin's offers in the readings catalog.
+// model in Devin's readings (its model or a fixed-effort variant) in the readings catalog.
 func TestEntryModelAndRef(t *testing.T) {
-	perUse := "per_use"
-	// date-safe: fixed synthetic snapshot timestamp for pure catalog offer lookup test.
-	snap := readings.Snapshot{ContractVersion: 2, DatasetVersion: "ds-test", GeneratedAt: readings.Instant("2026-01-02T00:00:00Z")}
+	// date-safe: fixed synthetic snapshot timestamp for pure catalog reading lookup test.
+	snap := readings.Snapshot{ContractVersion: 3, DatasetVersion: "ds-test", GeneratedAt: readings.Instant("2026-01-02T00:00:00Z")}
 	catalog, err := readings.BuildCatalog(snap, readings.ProviderReadings{
 		Provider: "devin",
-		Listing:  &readings.Listing{Basis: "api"},
 		Readings: []readings.Reading{
-			{
-				Provider: "devin",
-				Model:    "swe-2-1",
-				Name:     "swe-2-1",
-				Entry:    true,
-				Controls: map[string]readings.Control{
-					"cache.retention": {Support: "unsupported"},
-					"service_tier":    {Support: "unsupported"},
-				},
-				Cache:   readings.Cache{Support: "no", Regimes: readings.CacheTable{{Value: nil}}},
-				Pricing: readings.Pricing{Billing: readings.Table[*string]{{Value: &perUse}}},
-				Offers: []readings.Offer{
-					{ID: "swe-2-1", Position: 0, Entry: &readings.EntryLink{Provider: "devin", Model: "swe-2-1"}, Variants: []string{"swe-2-1_HIGH"}},
-				},
-			},
-			{
-				Provider: "devin",
-				Model:    "provimux-test-unpublished",
-				Name:     "provimux-test-unpublished",
-				Entry:    false,
-				Controls: map[string]readings.Control{
-					"cache.retention": {Support: "unsupported"},
-					"service_tier":    {Support: "unsupported"},
-				},
-				Cache:   readings.Cache{Support: "no", Regimes: readings.CacheTable{{Value: nil}}},
-				Pricing: readings.Pricing{Billing: readings.Table[*string]{{Value: &perUse}}},
-				Offers: []readings.Offer{
-					{ID: "provimux-test-unpublished", Position: 1},
-				},
-			},
+			{Model: "swe-2-1", Name: "swe-2-1", Variants: []string{"swe-2-1_HIGH"}},
+			{Model: "provimux-test-unpublished", Name: "provimux-test-unpublished", ListingOnly: true},
 		},
 	})
 	if err != nil {

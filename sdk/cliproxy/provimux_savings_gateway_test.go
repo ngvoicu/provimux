@@ -49,14 +49,14 @@ func TestProvimuxSavingsGatewayPinsDispatchAcrossRefresh(t *testing.T) {
 	s.readingsRefresh.transport = readingsTestTransport(func(req *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		version := generation.Load()
-		snapshot := readings.Snapshot{ContractVersion: 2, DatasetVersion: fmt.Sprintf("gateway-%d", version),
+		snapshot := readings.Snapshot{ContractVersion: 3, DatasetVersion: fmt.Sprintf("gateway-%d", version),
 			GeneratedAt: readings.Instant(base.Add(time.Duration(version) * time.Second).Format(time.RFC3339))}
 		var body []byte
 		var err error
 		switch req.URL.Path {
-		case "/api/v2/meta":
+		case "/api/v3/meta":
 			body, err = json.Marshal(readings.Meta{Snapshot: snapshot, Directory: readings.Directory{Providers: []string{"anthropic"}, PIRoutes: []readings.PIWay{}}})
-		case "/api/v2/readings/anthropic":
+		case "/api/v3/readings/anthropic":
 			shard := anthropic
 			if version != 0 {
 				shard = bytes.ReplaceAll(anthropic, []byte(`"input":8,"output":40`), []byte(`"input":18,"output":40`))
