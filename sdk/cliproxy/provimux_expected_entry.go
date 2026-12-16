@@ -34,11 +34,11 @@ import (
 //     only) and OpenAI-compatible executors do. A Devin OAuth login returns an expected entry only when its host is
 //     server.codeium.com, the upstream model does not explicitly select fast mode, and every standard (non-fast)
 //     wire UID helps.ResolveDevinChatModelUID can emit resolves to that single devin/<model> entry in the held catalog
-//     (explicit opt-in fast-mode rewrites are excluded from standard offer.variants and remain unattributed on the wire
-//     answer if requested, since expected is never written onto answers). The Antigravity (a variant chosen from its
-//     stored catalog per request), Vertex (a route chosen by the alias), Copilot (the route's id), Meta (a base URL it
-//     may mint), Kimi and AI Studio executors do not, and a Codex login with the second sign-in chooses its host by
-//     the client: none for them.
+//     (explicit opt-in fast-mode rewrites are excluded from a reading's standard variants and remain unattributed on
+//     the wire answer if requested, since expected is never written onto answers). The Antigravity (a variant chosen
+//     from its stored catalog per request), Vertex (a route chosen by the alias), Copilot (the route's id), Meta (a
+//     base URL it may mint), Kimi and AI Studio executors do not, and a Codex login with the second sign-in chooses its
+//     host by the client: none for them.
 //
 // Then the entry is the map's (modellists.EntryProvider) for that host, kind and signer, and the model as EntryModel
 // reads it (or devinExpectedEntryModel for Devin), as an answer's would be.

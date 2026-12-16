@@ -21,7 +21,7 @@ import (
 // real v2 readings client from an in-process transport.
 func provimuxReviewLoad(t *testing.T, providers ...readings.ProviderReadings) {
 	t.Helper()
-	pd := newProvimuxV2Transport()
+	pd := newProvimuxV3Transport()
 	pd.serveListings(`"review"`, liveModelListNow().UTC().Truncate(time.Second), providers...)
 	cfg := &config.Config{}
 	cfg.Models.PublishedLists = new(true)

@@ -54,7 +54,7 @@ var entryProviders = []string{
 // the readings of exactly these, whatever accounts a user holds.
 func EntryProviders() []string { return append([]string(nil), entryProviders...) }
 
-// shapingListings maps a login type to the providers.dev provider whose offers fill the gaps of the catalog and
+// shapingListings maps a login type to the providers.dev provider whose readings fill the gaps of the catalog and
 // of a learned model in what the gateway registers to shape the requests it sends (model-lists.md 13.5).
 var shapingListings = map[string]string{
 	"claude":      "claude-subscription",
@@ -73,7 +73,7 @@ var shapingListings = map[string]string{
 	"google-ultra": "google-ai-ultra",
 }
 
-// ListingProvider returns the providers.dev provider whose offers shape the requests of a login type, or "".
+// ListingProvider returns the providers.dev provider whose readings shape the requests of a login type, or "".
 func ListingProvider(loginType string) string {
 	return shapingListings[strings.ToLower(strings.TrimSpace(loginType))]
 }
@@ -202,7 +202,7 @@ func GoogleVertexHost(host string) bool {
 }
 
 // EntryModel resolves a provider's outbound wire model ID to its canonical providers.dev entry model ID using the
-// held readings catalog (Devin offer lookup and OpenRouter routing suffixes).
+// held readings catalog (Devin variant lookup and OpenRouter routing suffixes).
 func EntryModel(catalog *readings.Catalog, provider, sentModel string) string {
 	return catalog.ResolveEntryModel(provider, sentModel)
 }

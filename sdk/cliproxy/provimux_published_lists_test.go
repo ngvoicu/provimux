@@ -43,7 +43,7 @@ type provimuxV3Transport struct {
 	err      error
 }
 
-func newProvimuxV2Transport() *provimuxV3Transport {
+func newProvimuxV3Transport() *provimuxV3Transport {
 	return &provimuxV3Transport{status: http.StatusOK, shards: map[string]provimuxV3Shard{}}
 }
 
@@ -235,7 +235,7 @@ func provimuxPublishedReset(t *testing.T) {
 
 func provimuxSeedReadingsCache(t *testing.T, root string, generated time.Time, providers ...readings.ProviderReadings) {
 	t.Helper()
-	pd := newProvimuxV2Transport()
+	pd := newProvimuxV3Transport()
 	pd.serveListings(`"v1"`, generated, providers...)
 	client, err := readings.NewClient(readings.Options{
 		CacheRoot: root,
@@ -313,7 +313,7 @@ func provimuxStatusRow(t *testing.T, auth *coreauth.Auth, id string) (row struct
 func TestProvimuxPublishedFillsALearnedModel(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
-	pd := newProvimuxV2Transport()
+	pd := newProvimuxV3Transport()
 	svc, auth := provimuxDevinLogin(t)
 	svc.setTestReadingsTransport(pd)
 
@@ -404,7 +404,7 @@ func TestProvimuxPublished304ChangesNothing(t *testing.T) {
 	provimuxPublishedReset(t)
 	dir := t.TempDir()
 	t.Setenv("WRITABLE_PATH", "")
-	pd := newProvimuxV2Transport()
+	pd := newProvimuxV3Transport()
 	svc, auth := provimuxDevinLoginAt(t, filepath.Join(dir, "config.yaml"))
 	svc.setTestReadingsTransport(pd)
 	// date-safe: the store's clock is set to it.
@@ -478,7 +478,7 @@ func TestProvimuxPublished304ChangesNothing(t *testing.T) {
 func TestProvimuxPublishedMalformedShardKeepsHeldCatalog(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
-	pd := newProvimuxV2Transport()
+	pd := newProvimuxV3Transport()
 	svc, auth := provimuxDevinLogin(t)
 	svc.setTestReadingsTransport(pd)
 	generated := liveModelListNow().UTC().Truncate(time.Second)
@@ -516,7 +516,7 @@ func TestProvimuxPublishedMalformedShardKeepsHeldCatalog(t *testing.T) {
 func TestProvimuxPublishedFailuresKeepTheHeldDocument(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
-	pd := newProvimuxV2Transport()
+	pd := newProvimuxV3Transport()
 	svc, auth := provimuxDevinLogin(t)
 	svc.setTestReadingsTransport(pd)
 	// date-safe: the store's clock is set to it.
@@ -587,7 +587,7 @@ func TestProvimuxPublishedUnreachableAtStart(t *testing.T) {
 	provimuxSeedReadingsCache(t, dir, generated, provimuxV3Provider("devin", provimuxV3Unstated(32768)))
 
 	// providers.dev hangs: it accepts the request and never answers.
-	pd := newProvimuxV2Transport()
+	pd := newProvimuxV3Transport()
 	release := make(chan struct{})
 	pd.hang = release
 	t.Cleanup(func() { close(release) })
@@ -639,7 +639,7 @@ func TestProvimuxPublishedUnreachableAtStart(t *testing.T) {
 func TestProvimuxPublishedUnreachableWithoutCache(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
-	pd := newProvimuxV2Transport()
+	pd := newProvimuxV3Transport()
 	pd.err = errors.New("connection refused")
 	svc, auth := provimuxDevinLogin(t)
 	svc.setTestReadingsTransport(pd)
@@ -660,7 +660,7 @@ func TestProvimuxPublishedUnreachableWithoutCache(t *testing.T) {
 func TestProvimuxPublishedRefreshHook(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
-	pd := newProvimuxV2Transport()
+	pd := newProvimuxV3Transport()
 	generated := liveModelListNow().UTC().Truncate(time.Second)
 	pd.serveListings(`"v1"`, generated, provimuxV3Provider("devin", provimuxV3Unstated(32768)))
 	cfg := provimuxOn()
@@ -709,7 +709,7 @@ func TestProvimuxVendorBeforePublishedOnlyWhereTheCatalogIsEmpty(t *testing.T) {
 func TestProvimuxPublishedLeavesTheCatalogWithoutALiveList(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
-	pd := newProvimuxV2Transport()
+	pd := newProvimuxV3Transport()
 	catalogSWE := registry.LookupDevinModel("swe-2")
 	cfg := &config.Config{}
 	cfg.Models.LiveLists = new(false)
