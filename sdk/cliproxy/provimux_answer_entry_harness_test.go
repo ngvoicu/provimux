@@ -439,57 +439,37 @@ func provimuxInt64Ptr(v *int) *int64 {
 	return &n
 }
 
+// provimuxTestReading is a per-use reading without a cache. provider is the one whose readings will hold it, as
+// the catalog sets it there.
 func provimuxTestReading(provider, model string, window, maxOutput *int) readings.Reading {
 	perUse := "per_use"
+	limit := func(value *int) *readings.Limit {
+		if value == nil {
+			return nil
+		}
+		return &readings.Limit{Value: provimuxInt64Ptr(value), Source: "providers.dev"}
+	}
 	return readings.Reading{
 		Provider: provider,
 		Model:    model,
 		Name:     model,
-		Entry:    true,
-		Limits: readings.Limits{
-			InputWindow: provimuxInt64Ptr(window),
-			MaxOutput:   provimuxInt64Ptr(maxOutput),
-		},
-		PI:     []readings.Pair{},
-		Offers: []readings.Offer{},
-		APIs:   map[string]readings.API{},
-		Controls: map[string]readings.Control{
-			"cache.retention": {Support: "unsupported", Default: readings.Table[*string]{}},
-			"service_tier":    {Support: "unsupported", Default: readings.Table[*string]{}},
-		},
-		Cache: readings.Cache{
-			Support:  "no",
-			Profiles: map[string]readings.Profile{},
-			Regimes:  readings.CacheTable{{Value: nil}},
-		},
-		Pricing: readings.Pricing{
-			Rates:      readings.Rates{Text: readings.RateTable{}, Other: []readings.Meter{}, Withheld: []readings.Withheld{}},
-			Billing:    readings.Table[*string]{{Value: &perUse}},
-			Conditions: []string{},
-		},
+		Limits:   readings.Limits{InputWindow: limit(window), MaxOutput: limit(maxOutput)},
+		Cache:    readings.Cache{Support: "no"},
+		Price:    readings.Price{Billing: readings.Table[*string]{{Value: &perUse}}},
 	}
 }
 
 func provimuxDefaultDevinCatalog(t *testing.T) *readings.Catalog {
 	t.Helper()
 	r := provimuxTestReading("devin", "swe-2-1", nil, nil)
-	r.Offers = []readings.Offer{{
-		ID:       "swe-2-1",
-		Position: 0,
-		Entry:    &readings.EntryLink{Provider: "devin", Model: "swe-2-1"},
-		Variants: []string{"swe-2-1-low", "swe-2-1-medium", "swe-2-1-high", "swe-2-1-xhigh", "swe-2-1-max"},
-	}}
-	return provimuxBuildTestCatalog(t, readings.ProviderReadings{
-		Provider: "devin",
-		Listing:  &readings.Listing{Basis: "api"},
-		Readings: []readings.Reading{r},
-	})
+	r.Variants = []string{"swe-2-1-low", "swe-2-1-medium", "swe-2-1-high", "swe-2-1-xhigh", "swe-2-1-max"}
+	return provimuxBuildTestCatalog(t, readings.ProviderReadings{Provider: "devin", Readings: []readings.Reading{r}})
 }
 
 func provimuxBuildTestCatalog(t *testing.T, providers ...readings.ProviderReadings) *readings.Catalog {
 	t.Helper()
 	// date-safe: fixed synthetic catalog snapshot timestamp for unit tests.
-	snap := readings.Snapshot{ContractVersion: 2, DatasetVersion: "ds-provimux-test", GeneratedAt: readings.Instant("2026-01-02T00:00:00Z")}
+	snap := readings.Snapshot{ContractVersion: 3, DatasetVersion: "ds-provimux-test", GeneratedAt: readings.Instant("2026-01-02T00:00:00Z")}
 	cat, err := readings.BuildCatalog(snap, providers...)
 	if err != nil {
 		t.Fatalf("build test catalog: %v", err)

@@ -1,7 +1,6 @@
 package readings
 
 import (
-	"net/url"
 	"strings"
 
 	"github.com/MoeForge/moego/json"
@@ -13,15 +12,6 @@ type Ref string
 func (r Ref) split() (provider, model string, ok bool) {
 	provider, model, found := strings.Cut(string(r), "/")
 	return provider, model, found && validProvider(provider) && model != ""
-}
-
-// EntryPath returns the site's entry path with each identifier escaped separately.
-func (r Ref) EntryPath() string {
-	provider, model, ok := r.split()
-	if !ok {
-		return ""
-	}
-	return "/api/v2/entries/" + url.PathEscape(provider) + "/" + url.PathEscape(model)
 }
 
 // Instant preserves the wire's UTC timestamp, including sub-nanosecond precision.
@@ -49,111 +39,54 @@ type PIWay struct {
 	Login      []string `json:"login" wire:"nullable"`
 }
 
-// Meta is the runtime projection of /api/v2/meta.
+// Meta is the runtime projection of /api/v3/meta.
 type Meta struct {
 	Snapshot
 	Directory Directory `json:"directory"`
 }
 
+// ProviderReadings is the data of /api/v3/readings/{provider}: the provider's readings in its listing order.
 type ProviderReadings struct {
 	Provider string    `json:"provider" wire:"nonempty"`
-	Listing  *Listing  `json:"listing"`
 	Readings []Reading `json:"readings"`
 }
 
-type Listing struct {
-	Basis    string  `json:"basis" wire:"nonempty"`
-	ListedAt *string `json:"listed_at" wire:"day"`
+// Limit is one safe token limit. Value is nil where providers.dev withholds the limit on purpose; AtLeast marks a
+// measured lower bound of an input window.
+type Limit struct {
+	Value   *int64  `json:"value" wire:"positive"`
+	Source  string  `json:"source" wire:"measured|providers.dev|provider-docs|models.dev|pi.dev|listing"`
+	Date    *string `json:"date,omitempty" wire:"day"`
+	AtLeast bool    `json:"at_least,omitempty" wire:"true"`
 }
 
-type EntryLink struct {
-	Provider string `json:"provider" wire:"nonempty"`
-	Model    string `json:"model" wire:"nonempty"`
-}
-
-type Pair struct {
-	Provider string `json:"provider" wire:"nonempty"`
-	SignIn   string `json:"sign_in" wire:"api_key|login"`
-	Model    string `json:"model" wire:"nonempty"`
-}
-
+// Limits are a reading's safe limits, each nil where providers.dev states none.
 type Limits struct {
-	Context     *int64 `json:"context" wire:"positive"`
-	InputCap    *int64 `json:"input_cap" wire:"positive"`
-	InputWindow *int64 `json:"input_window" wire:"positive"`
-	MaxOutput   *int64 `json:"max_output" wire:"positive"`
+	InputWindow *Limit `json:"input_window,omitempty"`
+	MaxOutput   *Limit `json:"max_output,omitempty"`
 }
 
-type Stamp struct {
-	Source *string `json:"source" wire:"measured|providers.dev|provider-docs|models.dev|pi.dev|listing"`
-	Date   *string `json:"date" wire:"day"`
+// LimitValues are the token counts of a reading's limits, nil where unknown.
+type LimitValues struct {
+	InputWindow *int64 `json:"input_window"`
+	MaxOutput   *int64 `json:"max_output"`
 }
 
-type LimitNote struct {
-	Stamp
-	AtLeast bool    `json:"at_least"`
-	Reason  *string `json:"reason" wire:"nonempty"`
+// Values returns the limits' token counts.
+func (l Limits) Values() LimitValues {
+	value := func(limit *Limit) *int64 {
+		if limit == nil {
+			return nil
+		}
+		return limit.Value
+	}
+	return LimitValues{InputWindow: value(l.InputWindow), MaxOutput: value(l.MaxOutput)}
 }
 
-type LimitNotes struct {
-	InputWindow LimitNote `json:"input_window"`
-	MaxOutput   LimitNote `json:"max_output"`
-}
-
+// Modalities: nil is unknown, an empty list is known to be empty (omitzero keeps the two apart on encoding).
 type Modalities struct {
-	Input  []string `json:"input" wire:"nullable,nonempty"`
-	Output []string `json:"output" wire:"nullable,nonempty"`
-}
-
-type Reasoning struct {
-	Supported   *bool    `json:"supported"`
-	Levels      []string `json:"levels" wire:"nullable"`
-	BudgetMin   *int64   `json:"budget_min"`
-	BudgetMax   *int64   `json:"budget_max"`
-	CanDisable  *bool    `json:"can_disable"`
-	Dynamic     *bool    `json:"dynamic"`
-	DisableWith *string  `json:"disable_with"`
-}
-
-type Offer struct {
-	ID               string     `json:"id" wire:"nonempty"`
-	Entry            *EntryLink `json:"entry"`
-	Position         int        `json:"position"`
-	Name             *string    `json:"name"`
-	Owner            *string    `json:"owner"`
-	Canonical        *string    `json:"canonical"`
-	Released         *string    `json:"released"`
-	ContextWindow    *int64     `json:"context_window" wire:"positive"`
-	MaxInput         *int64     `json:"max_input" wire:"positive"`
-	MaxOutput        *int64     `json:"max_output" wire:"positive"`
-	Aliases          []string   `json:"aliases"`
-	Variants         []string   `json:"variants"`
-	Plans            []string   `json:"plans"`
-	InputModalities  []string   `json:"input_modalities" wire:"nullable"`
-	OutputModalities []string   `json:"output_modalities" wire:"nullable"`
-	Reasoning        *Reasoning `json:"reasoning"`
-	WebSearch        *bool      `json:"web_search"`
-	Hidden           *bool      `json:"hidden"`
-	RemovedOn        *string    `json:"removed_on" wire:"day"`
-}
-
-type Mode struct {
-	Supported      *bool    `json:"supported"`
-	MinTokens      *int64   `json:"min_tokens"`
-	MaxBreakpoints *int64   `json:"max_breakpoints"`
-	Targets        []string `json:"targets" wire:"nullable,nonempty"`
-}
-
-type APICache struct {
-	Implicit Mode `json:"implicit"`
-	Explicit Mode `json:"explicit"`
-}
-
-type API struct {
-	EffortDefault *string  `json:"effort_default" wire:"nonempty"`
-	EffortUpdates *bool    `json:"effort_updates"`
-	EffortLevels  []string `json:"effort_levels" wire:"nullable,nonempty"`
-	Cache         APICache `json:"cache"`
+	Input  []string `json:"input,omitzero"`
+	Output []string `json:"output,omitzero"`
 }
 
 type Setting struct {
@@ -163,38 +96,66 @@ type Setting struct {
 	Value    json.RawMessage `json:"value"`
 }
 
-type Option struct {
-	Value    string    `json:"value" wire:"nonempty"`
-	When     When      `json:"when"`
+// RetentionOption is one choice of the cache.retention request parameter: the profile it selects, when it
+// applies, and the settings a request carries to choose it.
+type RetentionOption struct {
+	Profile  string    `json:"profile" wire:"nonempty"`
+	When     When      `json:"when,omitzero"`
 	Settings []Setting `json:"settings"`
-	Profile  *string   `json:"profile" wire:"nonempty"`
 }
 
-type Control struct {
-	Support string         `json:"support" wire:"supported|unsupported|unknown"`
-	Default Table[*string] `json:"default" wire:"nonempty"`
-	Options []Option       `json:"options" wire:"nullable"`
+// Unstated decodes a field providers.dev sends only as null, to say a value is not known: true when present.
+type Unstated bool
+
+func (u *Unstated) UnmarshalJSON([]byte) error {
+	*u = true
+	return nil
+}
+
+func (u Unstated) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
+
+// Retention is the cache.retention request parameter. A request without a setting gets the short profile,
+// unless UnstatedDefault says that default is not known.
+type Retention struct {
+	UnstatedDefault Unstated          `json:"default,omitempty" wire:"null"`
+	Options         []RetentionOption `json:"options"`
+}
+
+// CheckCounts are the pre-summed qualifying cache checks and their hits, nil where none were measured.
+type CheckCounts struct {
+	Hits   *int64 `json:"hits,omitempty"`
+	Checks *int64 `json:"checks,omitempty"`
+}
+
+// Through is one client's own reliance on a profile.
+type Through struct {
+	RelyOnS int64 `json:"rely_on_s"`
+	CheckCounts
 }
 
 type Profile struct {
-	RetentionS *int64           `json:"retention_s"`
-	RelyOnS    *int64           `json:"rely_on_s"`
-	Through    map[string]int64 `json:"through"`
+	RetentionS *int64 `json:"retention_s,omitempty"`
+	RelyOnS    *int64 `json:"rely_on_s,omitempty"`
+	CheckCounts
+	Through map[string]Through `json:"through,omitempty"`
 }
 
+// Cache is a reading's caching. The catalog expands the wire's shorthands (expand), so a held reading's cache
+// always names its profiles and regimes.
 type Cache struct {
 	Support      string             `json:"support" wire:"yes|no|unknown"`
-	ShortProfile *string            `json:"short_profile" wire:"nonempty"`
-	LongProfile  *string            `json:"long_profile" wire:"nonempty"`
-	Profiles     map[string]Profile `json:"profiles"`
-	Regimes      CacheTable         `json:"regimes" wire:"nonempty"`
+	ShortProfile *string            `json:"short_profile,omitempty" wire:"nonempty"`
+	LongProfile  *string            `json:"long_profile,omitempty" wire:"nonempty"`
+	Profiles     map[string]Profile `json:"profiles,omitempty"`
+	Regimes      CacheTable         `json:"regimes,omitempty" wire:"nonempty"`
+	Retention    *Retention         `json:"retention,omitempty"`
 }
 
 type Card struct {
 	Input      *float64            `json:"input"`
 	Output     *float64            `json:"output"`
 	CacheRead  *float64            `json:"cache_read"`
-	CacheWrite map[string]*float64 `json:"cache_write"`
+	CacheWrite map[string]*float64 `json:"cache_write,omitempty"`
 }
 
 type Meter struct {
@@ -205,54 +166,58 @@ type Meter struct {
 	Rates    Table[*float64] `json:"rates"`
 }
 
-type Withheld struct {
-	Meter  string   `json:"meter" wire:"nonempty"`
-	When   When     `json:"when"`
-	Reason string   `json:"reason"`
-	Fields []string `json:"fields" wire:"nonempty"`
-}
-
 type Rates struct {
-	Text     RateTable  `json:"text"`
-	Other    []Meter    `json:"other"`
-	Withheld []Withheld `json:"withheld"`
+	Text  RateTable `json:"text,omitempty"`
+	Other []Meter   `json:"other,omitempty"`
 }
 
+// Reference is the API-equivalent valuation of a reading. A known reference without rates of its own is valued
+// at the reading's own rates.
 type Reference struct {
-	Status string  `json:"status" wire:"known|unknown"`
-	Ref    *Ref    `json:"ref"`
-	Rates  *Rates  `json:"rates,omitempty"`
+	Status string `json:"status" wire:"known|unknown"`
+	Ref    *Ref   `json:"ref,omitempty"`
+	Rates
 	Reason *string `json:"reason,omitempty" wire:"not_listed|no_api_model|not_established|unpriced"`
 }
 
-type Pricing struct {
-	Rates      Rates          `json:"rates"`
-	Billing    Table[*string] `json:"billing" wire:"per_use|included"`
-	Reference  *Reference     `json:"reference"`
-	Stamp      Stamp          `json:"stamp"`
-	Conditions []string       `json:"conditions" wire:"nonempty"`
+// OwnRates reports whether the reference carries rate tables of its own.
+func (r *Reference) OwnRates() bool { return len(r.Text) > 0 || len(r.Other) > 0 }
+
+type Price struct {
+	Rates
+	Source      *string        `json:"source,omitempty" wire:"measured|providers.dev|provider-docs|models.dev|pi.dev|listing"`
+	Date        *string        `json:"date,omitempty" wire:"day"`
+	Billing     Table[*string] `json:"billing,omitempty" wire:"per_use|included"`
+	Reference   *Reference     `json:"reference,omitempty"`
+	Conditions  []string       `json:"conditions,omitempty" wire:"nonempty"`
+	Promotional bool           `json:"promotional,omitempty" wire:"true"`
 }
 
 type Reading struct {
-	Provider       string             `json:"provider" wire:"nonempty"`
-	Model          string             `json:"model" wire:"nonempty"`
-	Name           string             `json:"name" wire:"nonempty"`
-	Access         *string            `json:"access" wire:"api|subscription"`
-	CanonicalID    *string            `json:"canonical_id" wire:"nonempty"`
-	Type           *string            `json:"type" wire:"nonempty"`
-	ReleaseDate    *string            `json:"release_date" wire:"nonempty"`
-	Family         *string            `json:"family" wire:"nonempty"`
-	Entry          bool               `json:"entry"`
-	Offers         []Offer            `json:"offers"`
-	PI             []Pair             `json:"pi"`
-	Limits         Limits             `json:"limits"`
-	LimitNotes     LimitNotes         `json:"limit_notes"`
-	Modalities     Modalities         `json:"modalities"`
-	RecommendedAPI *string            `json:"recommended_api" wire:"nonempty"`
-	APIs           map[string]API     `json:"apis"`
-	Controls       map[string]Control `json:"controls"`
-	Cache          Cache              `json:"cache"`
-	Pricing        Pricing            `json:"pricing"`
+	Provider      string           `json:"-"` // the provider whose readings hold it, set by the catalog
+	Model         string           `json:"model" wire:"nonempty"`
+	Name          string           `json:"name" wire:"nonempty"`
+	ListingOnly   bool             `json:"listing_only,omitempty" wire:"true"`
+	Access        *string          `json:"access,omitempty" wire:"api|subscription"`
+	ReleaseDate   *string          `json:"release_date,omitempty" wire:"nonempty"`
+	Variants      []string         `json:"variants,omitempty" wire:"nonempty"`
+	Limits        Limits           `json:"limits,omitzero"`
+	Modalities    Modalities       `json:"modalities,omitzero"`
+	EffortLevels  []string         `json:"effort_levels,omitzero"`
+	EffortDefault *string          `json:"effort_default,omitempty" wire:"nonempty"`
+	APIs          []string         `json:"apis,omitempty" wire:"nonempty"`
+	EffortUpdates map[string]*bool `json:"effort_updates,omitempty" wire:"true"`
+	ServiceTiers  []string         `json:"service_tiers,omitempty" wire:"nonempty"`
+	Price         Price            `json:"price,omitzero"`
+	Cache         Cache            `json:"cache,omitzero"`
+}
+
+// RecommendedAPI is the first of the reading's APIs, nil when it names none.
+func (r *Reading) RecommendedAPI() *string {
+	if len(r.APIs) == 0 {
+		return nil
+	}
+	return &r.APIs[0]
 }
 
 type Row[T any] struct {
@@ -315,9 +280,9 @@ type Result struct {
 	Price          [4]*float64  `json:"price"` // input, output, cache read, selected write in USD/MTok
 	RetentionS     *int64       `json:"retention_s"`
 	RelyOnS        *int64       `json:"rely_on_s"`
-	Limits         Limits       `json:"limits"`
+	Limits         LimitValues  `json:"limits"`
 	Registration   Registration `json:"registration"`
 	OutputKinds    []string     `json:"output_kinds"`
 	Conditions     []string     `json:"conditions"`
-	Withheld       []Withheld   `json:"withheld"`
+	Promotional    bool         `json:"promotional"`
 }

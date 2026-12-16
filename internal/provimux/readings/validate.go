@@ -12,8 +12,8 @@ import (
 	"github.com/MoeForge/moego/json"
 )
 
-// ValidProvider reports whether id has the syntax of a v2 provider ID: lower-case letters and digits, and after
-// the first character also '.', '_' and '-'.
+// ValidProvider reports whether id has the syntax of a providers.dev provider ID: lower-case letters and digits,
+// and after the first character also '.', '_' and '-'.
 func ValidProvider(id string) bool { return validProvider(id) }
 
 func validProvider(id string) bool {
@@ -53,9 +53,10 @@ func wireFields(typ reflect.Type) []wireField {
 	}
 	var fields []wireField
 	for _, field := range reflect.VisibleFields(typ) {
-		name, optional, _ := strings.Cut(field.Tag.Get("json"), ",")
-		if name != "" {
-			fields = append(fields, wireField{name, field.Tag.Get("wire"), field.Type, optional == "omitempty"})
+		name, options, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			optional := options == "omitempty" || options == "omitzero"
+			fields = append(fields, wireField{name, field.Tag.Get("wire"), field.Type, optional})
 		}
 	}
 	wireSchemas.Store(typ, fields)
@@ -66,6 +67,12 @@ func wireFields(typ reflect.Type) []wireField {
 // projection remains open to evidence fields the reader doesn't consume.
 func checkWire(value any, typ reflect.Type, rule string, optional bool) error {
 	if typ == reflect.TypeFor[json.RawMessage]() {
+		return nil
+	}
+	if rule == "null" { // a field that is present only as null
+		if value != nil {
+			return fmt.Errorf("expected null")
+		}
 		return nil
 	}
 	nullable := typ.Kind() == reflect.Pointer
@@ -152,8 +159,12 @@ func checkWire(value any, typ reflect.Type, rule string, optional bool) error {
 			return fmt.Errorf("invalid number")
 		}
 	case reflect.Bool:
-		if _, ok := value.(bool); !ok {
+		flag, ok := value.(bool)
+		if !ok {
 			return fmt.Errorf("expected boolean")
+		}
+		if rule == "true" && !flag { // a flag the contract states only as true
+			return fmt.Errorf("expected true")
 		}
 	}
 	return nil
@@ -243,41 +254,44 @@ func (r Rates) validate() error {
 			return fmt.Errorf("meter %s: %w", meter.Meter, err)
 		}
 	}
-	for _, item := range r.Withheld {
-		if item.Reason != "unsupported_condition" || len(item.Fields) == 0 {
-			return fmt.Errorf("invalid withheld meter")
-		}
-		if err := item.When.validate(); err != nil {
-			return err
-		}
+	return nil
+}
+
+// validate requires hits and checks together, hits never above checks.
+func (c CheckCounts) validate() error {
+	if (c.Hits == nil) != (c.Checks == nil) || c.Hits != nil && *c.Hits > *c.Checks {
+		return fmt.Errorf("invalid cache checks")
 	}
 	return nil
 }
 
 func (r *Reading) validate() error {
-	if r.RecommendedAPI != nil {
-		if _, ok := r.APIs[*r.RecommendedAPI]; !ok {
-			return fmt.Errorf("unknown recommended API")
+	for name, list := range map[string][]string{"variants": r.Variants, "apis": r.APIs, "service_tiers": r.ServiceTiers} {
+		if list != nil && len(list) == 0 { // present lists are never empty
+			return fmt.Errorf("empty %s", name)
 		}
 	}
-	if err := r.Pricing.Rates.validate(); err != nil {
+	for api := range r.EffortUpdates {
+		if !slices.Contains(r.APIs, api) {
+			return fmt.Errorf("effort update for unlisted API %q", api)
+		}
+	}
+	if err := r.Price.Rates.validate(); err != nil {
 		return err
 	}
-	if err := validateTable(r.Pricing.Billing); err != nil {
+	if err := validateTable(r.Price.Billing); err != nil {
 		return fmt.Errorf("billing: %w", err)
 	}
-	if ref := r.Pricing.Reference; ref != nil {
+	if ref := r.Price.Reference; ref != nil {
 		switch {
 		case ref.Status == "known" && ref.Ref != nil && ref.Reason == nil:
 			if _, _, valid := ref.Ref.split(); !valid {
 				return fmt.Errorf("invalid reference")
 			}
-			if ref.Rates != nil {
-				if err := ref.Rates.validate(); err != nil {
-					return fmt.Errorf("reference rates: %w", err)
-				}
+			if err := ref.Rates.validate(); err != nil {
+				return fmt.Errorf("reference rates: %w", err)
 			}
-		case ref.Status == "unknown" && ref.Ref == nil && ref.Reason != nil && ref.Rates == nil:
+		case ref.Status == "unknown" && ref.Ref == nil && ref.Reason != nil && !ref.OwnRates():
 		default:
 			return fmt.Errorf("invalid reference")
 		}
@@ -293,6 +307,16 @@ func (r *Reading) validate() error {
 		}
 		return nil
 	}
+	for id, profile := range r.Cache.Profiles {
+		if err := profile.CheckCounts.validate(); err != nil {
+			return fmt.Errorf("cache profile %q: %w", id, err)
+		}
+		for client, through := range profile.Through {
+			if err := through.CheckCounts.validate(); err != nil {
+				return fmt.Errorf("cache profile %q through %q: %w", id, client, err)
+			}
+		}
+	}
 	for _, id := range []*string{r.Cache.ShortProfile, r.Cache.LongProfile} {
 		if err := checkProfile(id); err != nil {
 			return err
@@ -303,19 +327,15 @@ func (r *Reading) validate() error {
 			return err
 		}
 	}
-	for _, name := range []string{"cache.retention", "service_tier"} {
-		control, ok := r.Controls[name]
-		if !ok {
-			return fmt.Errorf("missing %s control", name)
+	if retention := r.Cache.Retention; retention != nil {
+		if len(retention.Options) == 0 {
+			return fmt.Errorf("cache retention without options")
 		}
-		if err := validateTable(control.Default); err != nil {
-			return fmt.Errorf("%s default: %w", name, err)
-		}
-		for _, option := range control.Options {
+		for _, option := range retention.Options {
 			if err := option.When.validate(); err != nil {
 				return err
 			}
-			if err := checkProfile(option.Profile); err != nil {
+			if err := checkProfile(&option.Profile); err != nil {
 				return err
 			}
 		}

@@ -76,6 +76,7 @@ func TestPriceFineGrainedSnapshotCoverage(t *testing.T) {
 
 func TestClaudeWriteUnknownVersusZero(t *testing.T) {
 	r := testReading(testModel, 1)
+	r.Provider = testProvider // the catalog sets it on the readings it holds
 	ref := Ref(testProvider + "/" + testModel)
 	answer := AttemptKey{"request", "attempt", "account", &ref}
 	receipt := AnsweredAttempt{

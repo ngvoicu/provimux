@@ -46,15 +46,15 @@ func TestProvimuxSavingsGatewayValuesCompressedClaudeTurns(t *testing.T) {
 			break
 		}
 	}
-	snapshot := readings.Snapshot{ContractVersion: 2, DatasetVersion: "gateway-gzip",
+	snapshot := readings.Snapshot{ContractVersion: 3, DatasetVersion: "gateway-gzip",
 		GeneratedAt: readings.Instant(time.Now().UTC().Truncate(time.Second).Add(-time.Hour).Format(time.RFC3339))}
 	s.readingsRefresh.transport = readingsTestTransport(func(req *http.Request) (*http.Response, error) {
 		var body []byte
 		var err error
 		switch req.URL.Path {
-		case "/api/v2/meta":
+		case "/api/v3/meta":
 			body, err = json.Marshal(readings.Meta{Snapshot: snapshot, Directory: readings.Directory{Providers: []string{"anthropic"}, PIRoutes: []readings.PIWay{}}})
-		case "/api/v2/readings/anthropic":
+		case "/api/v3/readings/anthropic":
 			body, err = json.Marshal(readings.One[json.RawMessage]{Meta: snapshot, Data: anthropic})
 		default:
 			return nil, fmt.Errorf("unexpected catalog path: %s", req.URL.Path)

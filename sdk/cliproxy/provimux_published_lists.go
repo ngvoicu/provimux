@@ -16,7 +16,7 @@ import (
 // never the thinking block or web search, for any model. A model the catalog has: the vendor's list where
 // the catalog leaves a field empty (13.1), then the catalog, then providers.dev for a field both leave
 // empty (the registry's catalog overlay, provimuxCatalogOverlayOf). A model the catalog lacks (a learned
-// model): the vendor's live list first; then providers.dev's listing offer, for those fields the vendor's
+// model): the vendor's live list first; then the model's providers.dev reading, for those fields the vendor's
 // list does not state, within the guards of provimuxComposeLearned; then the parser's placeholder (a name
 // equal to the id, text output), never an invented limit. Which models a login offers is not decided here:
 // its live list, else the catalog.
@@ -33,7 +33,7 @@ func provimuxPublishedListsOn(cfg *config.Config) bool {
 	return cfg.Models.PublishedListsOn() && !cfg.Home.Enabled
 }
 
-// provimuxPublishedKey is the key an offer and a learned model are matched by: lower case, and for
+// provimuxPublishedKey is the key a reading and a learned model are matched by: lower case, and for
 // Devin without the devin/ namespace.
 func provimuxPublishedKey(provider, id string) string {
 	key := strings.ToLower(strings.TrimSpace(id))
@@ -44,7 +44,7 @@ func provimuxPublishedKey(provider, id string) string {
 }
 
 // provimuxPublishedChanged recomputes the learned models of the sections and registers the models of
-// their logins again, so a learned model's fields follow the updated readings offers.
+// their logins again, so a learned model's fields follow the updated readings.
 func (s *Service) provimuxPublishedChanged(sections []string) {
 	if len(sections) == 0 {
 		return
@@ -99,33 +99,48 @@ func provimuxPositiveInt64(value *int64) (int, bool) {
 	return int(*value), true
 }
 
-// provimuxRowWindow is an offer's context window: max_input where it is stated and smaller than
-// context_window (or the only one stated), else context_window; 0 when the offer states neither.
-func provimuxRowWindow(row *readings.Offer) int {
-	window := 0
-	if v, ok := provimuxPositiveInt64(row.ContextWindow); ok {
-		window = v
-	}
-	if v, ok := provimuxPositiveInt64(row.MaxInput); ok && (window == 0 || v < window) {
-		window = v
-	}
-	return window
+// provimuxGapRow is what providers.dev may fill in a model's empty fields: its reading's name, safe input
+// window and safe output limit (0 where it states none), and kinds of input and output (nil where unknown).
+type provimuxGapRow struct {
+	Name                    string
+	Window, Output          int
+	InputKinds, OutputKinds []string
 }
 
-// provimuxRowOutput is an offer's output limit, or 0 when it states none or states one that is not
-// below the window (window: the model's, else the offer's own): such a figure is the window, not a limit.
-func provimuxRowOutput(row *readings.Offer, window int) int {
-	out, ok := provimuxPositiveInt64(row.MaxOutput)
+func provimuxGapRowOf(reading *readings.Reading) provimuxGapRow {
+	limits := reading.Limits.Values()
+	window, _ := provimuxPositiveInt64(limits.InputWindow)
+	output, _ := provimuxPositiveInt64(limits.MaxOutput)
+	return provimuxGapRow{strings.TrimSpace(reading.Name), window, output, reading.Modalities.Input, reading.Modalities.Output}
+}
+
+// provimuxGapRows are the gap-fill rows of a listing provider's readings by published key, false when the
+// catalog holds none for it.
+func provimuxGapRows(catalog *readings.Catalog, provider string) (map[string]provimuxGapRow, bool) {
+	held, ok := catalog.Readings(provider)
 	if !ok {
-		return 0
+		return nil, false
 	}
+	rows := make(map[string]provimuxGapRow, len(held))
+	for i := range held {
+		key := provimuxPublishedKey(provider, held[i].Model)
+		if _, dup := rows[key]; key != "" && !dup {
+			rows[key] = provimuxGapRowOf(&held[i])
+		}
+	}
+	return rows, true
+}
+
+// outputLimit is the row's output limit, or 0 when it states none or states one that is not below the
+// window (window: the model's, else the row's own): such a figure is the window, not a limit.
+func (row provimuxGapRow) outputLimit(window int) int {
 	if window <= 0 {
-		window = provimuxRowWindow(row)
+		window = row.Window
 	}
-	if window > 0 && out >= window {
+	if window > 0 && row.Output >= window {
 		return 0
 	}
-	return out
+	return row.Output
 }
 
 // provimuxLiveStates reports whether the vendor's list stated a field of a learned model, as against
@@ -154,10 +169,10 @@ func provimuxLiveStates(section string, live *ModelInfo, field string) bool {
 }
 
 // provimuxComposeLearned returns a learned model (one the catalog lacks) with providers.dev's values in
-// the fields the vendor's list does not state, and only these: name, window (a stated max_input smaller
-// than context_window is the window), output limit (refused when not below the window), input and output
-// modalities. The thinking block and web search are never providers.dev's: the vendor's list's, or none.
-// Without a matching offer it is the vendor's model, unchanged.
+// the fields the vendor's list does not state, and only these: name, the reading's safe input window, its safe
+// output limit (refused when not below the window), input and output modalities. The thinking block and web
+// search are never providers.dev's: the vendor's list's, or none. Without a matching reading it is the
+// vendor's model, unchanged.
 func provimuxComposeLearned(section string, live *ModelInfo) *ModelInfo {
 	if live == nil {
 		return nil
@@ -167,30 +182,30 @@ func provimuxComposeLearned(section string, live *ModelInfo) *ModelInfo {
 		capabilities := *live.NativeCapabilities
 		out.NativeCapabilities = &capabilities
 	}
-	row := provimuxActiveReadings.lookupOffer(section, live.ID)
-	if row == nil {
+	row, ok := provimuxActiveReadings.lookupGapRow(section, live.ID)
+	if !ok {
 		return out
 	}
-	if !provimuxLiveStates(section, live, "display_name") && row.Name != nil && strings.TrimSpace(*row.Name) != "" {
-		out.DisplayName = strings.TrimSpace(*row.Name)
+	if !provimuxLiveStates(section, live, "display_name") && row.Name != "" {
+		out.DisplayName = row.Name
 	}
-	if window := provimuxRowWindow(row); !provimuxLiveStates(section, live, "context") && window > 0 {
+	if window := row.Window; !provimuxLiveStates(section, live, "context") && window > 0 {
 		out.ContextLength = window
 		if out.Type == "gemini" {
 			out.InputTokenLimit = window
 		}
 	}
-	if output := provimuxRowOutput(row, provimuxFirstPositive(out.ContextLength, out.InputTokenLimit)); !provimuxLiveStates(section, live, "output") && output > 0 {
+	if output := row.outputLimit(provimuxFirstPositive(out.ContextLength, out.InputTokenLimit)); !provimuxLiveStates(section, live, "output") && output > 0 {
 		out.MaxCompletionTokens = output
 		if out.Type == "gemini" || out.OutputTokenLimit > 0 || section == "copilot" {
 			out.OutputTokenLimit = output
 		}
 	}
-	if !provimuxLiveStates(section, live, "input_modalities") && len(row.InputModalities) > 0 {
-		out.SupportedInputModalities = append([]string(nil), row.InputModalities...)
+	if !provimuxLiveStates(section, live, "input_modalities") && len(row.InputKinds) > 0 {
+		out.SupportedInputModalities = append([]string(nil), row.InputKinds...)
 	}
-	if !provimuxLiveStates(section, live, "output_modalities") && len(row.OutputModalities) > 0 {
-		out.SupportedOutputModalities = append([]string(nil), row.OutputModalities...)
+	if !provimuxLiveStates(section, live, "output_modalities") && len(row.OutputKinds) > 0 {
+		out.SupportedOutputModalities = append([]string(nil), row.OutputKinds...)
 	}
 	// The thinking block and web search are never providers.dev's: a learned model's thinking is the
 	// vendor's list's, or none (a level list on a budget model, or Devin level suffixes as ids, would change
@@ -273,8 +288,8 @@ func provimuxCatalogOverlayOf(section string, raw *ModelInfo) *ModelInfo {
 	if raw == nil {
 		return nil
 	}
-	row := provimuxActiveReadings.lookupOffer(section, raw.ID)
-	if row == nil {
+	row, ok := provimuxActiveReadings.lookupGapRow(section, raw.ID)
+	if !ok {
 		return nil
 	}
 	out := cloneLiveModel(raw)
@@ -283,28 +298,28 @@ func provimuxCatalogOverlayOf(section string, raw *ModelInfo) *ModelInfo {
 		out.NativeCapabilities = &capabilities
 	}
 	changed := false
-	if raw.DisplayName == "" && row.Name != nil && strings.TrimSpace(*row.Name) != "" {
-		out.DisplayName, changed = strings.TrimSpace(*row.Name), true
+	if raw.DisplayName == "" && row.Name != "" {
+		out.DisplayName, changed = row.Name, true
 	}
-	if window := provimuxRowWindow(row); raw.ContextLength == 0 && raw.InputTokenLimit == 0 && window > 0 {
+	if window := row.Window; raw.ContextLength == 0 && raw.InputTokenLimit == 0 && window > 0 {
 		out.ContextLength, changed = window, true
 		if out.Type == "gemini" {
 			out.InputTokenLimit = window
 		}
 	}
 	if raw.MaxCompletionTokens == 0 && raw.OutputTokenLimit == 0 {
-		if output := provimuxRowOutput(row, provimuxFirstPositive(out.ContextLength, out.InputTokenLimit)); output > 0 {
+		if output := row.outputLimit(provimuxFirstPositive(out.ContextLength, out.InputTokenLimit)); output > 0 {
 			out.MaxCompletionTokens, changed = output, true
 			if out.Type == "gemini" {
 				out.OutputTokenLimit = output
 			}
 		}
 	}
-	if len(raw.SupportedInputModalities) == 0 && len(row.InputModalities) > 0 {
-		out.SupportedInputModalities, changed = append([]string(nil), row.InputModalities...), true
+	if len(raw.SupportedInputModalities) == 0 && len(row.InputKinds) > 0 {
+		out.SupportedInputModalities, changed = append([]string(nil), row.InputKinds...), true
 	}
-	if len(raw.SupportedOutputModalities) == 0 && len(row.OutputModalities) > 0 {
-		out.SupportedOutputModalities, changed = append([]string(nil), row.OutputModalities...), true
+	if len(raw.SupportedOutputModalities) == 0 && len(row.OutputKinds) > 0 {
+		out.SupportedOutputModalities, changed = append([]string(nil), row.OutputKinds...), true
 	}
 	if !changed {
 		return nil

@@ -23,7 +23,7 @@ const testModel = "Family/model:preview"
 var fixtureClock = time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC) // date-safe: fixed clock for catalog snapshots
 
 func testSnapshot(revision int) Snapshot {
-	return Snapshot{2, fmt.Sprintf("rev-%d", revision),
+	return Snapshot{3, fmt.Sprintf("rev-%d", revision),
 		Instant(fixtureClock.Add(time.Duration(revision) * time.Second).Format(time.RFC3339Nano))}
 }
 
@@ -40,36 +40,23 @@ func testMeta(snapshot Snapshot, providers ...string) Meta {
 }
 
 func testReading(id string, revision int) Reading {
-	return Reading{
-		Provider: testProvider, Model: id, Name: fmt.Sprintf("rev-%d", revision), Entry: true,
-		PI: []Pair{}, Offers: []Offer{}, APIs: map[string]API{},
-		Controls: map[string]Control{
-			"cache.retention": {Support: "unknown", Default: Table[*string]{}},
-			"service_tier":    {Support: "unknown", Default: Table[*string]{}},
-		},
-		Cache: Cache{Support: "unknown", Profiles: map[string]Profile{}, Regimes: CacheTable{}},
-		Pricing: Pricing{
-			Rates:   Rates{Text: RateTable{}, Other: []Meter{}, Withheld: []Withheld{}},
-			Billing: Table[*string]{}, Conditions: []string{},
-		},
-	}
+	return Reading{Model: id, Name: fmt.Sprintf("rev-%d", revision), Cache: Cache{Support: "unknown"}}
 }
 
 func testProviderData(revision int) ProviderReadings {
 	r := testReading(testModel, revision)
-	r.Offers = []Offer{
-		{ID: "listed-id", Entry: &EntryLink{testProvider, testModel}, Position: 0,
-			Aliases: []string{"alias"}, Variants: []string{"variant"}, Plans: []string{}},
-	}
-	return ProviderReadings{testProvider, &Listing{Basis: "listed"}, []Reading{r}}
+	r.Variants = []string{"variant"}
+	listed := testReading("listed-only", revision)
+	listed.ListingOnly = true
+	return ProviderReadings{testProvider, []Reading{r, listed}}
 }
 
 func testPublication(t *testing.T, revision int) map[string][]byte {
 	t.Helper()
 	snapshot := testSnapshot(revision)
 	return map[string][]byte{
-		"/api/v2/meta":                     mustJSON(t, testMeta(snapshot, testProvider)),
-		"/api/v2/readings/" + testProvider: mustJSON(t, One[ProviderReadings]{snapshot, testProviderData(revision)}),
+		"/api/v3/meta":                     mustJSON(t, testMeta(snapshot, testProvider)),
+		"/api/v3/readings/" + testProvider: mustJSON(t, One[ProviderReadings]{snapshot, testProviderData(revision)}),
 	}
 }
 
@@ -136,18 +123,20 @@ func TestAtomicCacheAndConditionalReload(t *testing.T) {
 	if expected := Instant(c.now().Format(time.RFC3339Nano)); err != nil || cache.CheckedAt != expected {
 		t.Fatalf("checked_at = %q, want %q, error %v", cache.CheckedAt, expected, err)
 	}
-	ref := Ref(testProvider + "/" + testModel)
-	if ref.EntryPath() != "/api/v2/entries/openai/Family%2Fmodel:preview" {
-		t.Fatalf("entry path = %q", ref.EntryPath())
-	}
-	reading, ok := held.Lookup(ref)
-	if !ok || reading.Name != "rev-1" {
+	reading, ok := held.Lookup(Ref(testProvider + "/" + testModel))
+	if !ok || reading.Name != "rev-1" || reading.Provider != testProvider {
 		t.Fatal("reloaded model was not found verbatim")
 	}
-	for _, id := range []string{"listed-id", "alias", "variant"} {
-		if got, ok := held.ResolveOffer(testProvider, id); !ok || got != reading {
-			t.Fatalf("offer did not resolve: %q", id)
+	for _, id := range []string{testModel, "variant"} {
+		if got, ok := held.ResolveSent(testProvider, id); !ok || got != reading {
+			t.Fatalf("sent model did not resolve: %q", id)
 		}
+	}
+	if listed, ok := held.Lookup(Ref(testProvider + "/listed-only")); !ok || !listed.ListingOnly {
+		t.Fatal("listing-only reading was not held")
+	}
+	if _, ok := held.ResolveSent(testProvider, "listed-only"); ok {
+		t.Fatal("a listing-only model resolved as a billing identity")
 	}
 }
 
@@ -163,7 +152,7 @@ func TestRefreshRejectsMixedDataset(t *testing.T) {
 			if pathCount > 2 && req.Header.Get("If-None-Match") != "" {
 				conditionalAfterSkew++
 			}
-			if req.URL.Path == "/api/v2/meta" || repair && pathCount > 2 {
+			if req.URL.Path == "/api/v3/meta" || repair && pathCount > 2 {
 				resource = after[req.URL.Path]
 			} else if pathCount == 2 {
 				return respond(req, http.StatusNotModified, `"old"`, nil), nil
@@ -200,8 +189,8 @@ func TestCorruptCacheFallsBackUnconditionally(t *testing.T) {
 	}{
 		{"missing", ""},
 		{"malformed", `{"format":1`},
-		{"incomplete", string(mustJSON(t, cacheFile{Format: 1, CheckedAt: testSnapshot(1).GeneratedAt,
-			Meta: asset{ETag: new(`"prior"`), Body: testPublication(t, 1)["/api/v2/meta"]}, Providers: map[string]asset{}}))},
+		{"incomplete", string(mustJSON(t, cacheFile{Format: cacheFormat, CheckedAt: testSnapshot(1).GeneratedAt,
+			Meta: asset{ETag: new(`"prior"`), Body: testPublication(t, 1)["/api/v3/meta"]}, Providers: map[string]asset{}}))},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -237,7 +226,7 @@ func TestCorruptCacheFallsBackUnconditionally(t *testing.T) {
 }
 
 func TestRefreshRejectsInvalidCandidate(t *testing.T) {
-	metaPath, providerPath := "/api/v2/meta", "/api/v2/readings/"+testProvider
+	metaPath, providerPath := "/api/v3/meta", "/api/v3/readings/"+testProvider
 	for _, test := range []struct {
 		name  string
 		apply func(map[string][]byte)
@@ -249,27 +238,54 @@ func TestRefreshRejectsInvalidCandidate(t *testing.T) {
 			d[metaPath] = mustJSON(t, testMeta(s, testProvider))
 		}},
 		{"future snapshot", func(d map[string][]byte) { d[metaPath] = mustJSON(t, testMeta(testSnapshot(86401), testProvider)) }},
-		{"wrong version", func(d map[string][]byte) {
+		{"contract 2", func(d map[string][]byte) {
 			s := testSnapshot(2)
-			s.ContractVersion = 1
+			s.ContractVersion = 2
 			d[metaPath] = mustJSON(t, testMeta(s, testProvider))
 		}},
 		{"invalid provider id", func(d map[string][]byte) { d[metaPath] = mustJSON(t, testMeta(testSnapshot(2), "../bad")) }},
 		{"missing promised shard", func(d map[string][]byte) { delete(d, providerPath) }},
-		{"missing required entry bool", func(d map[string][]byte) {
-			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"entry":true,`), nil, 1)
+		{"missing required name", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"name":"rev-2",`), nil, 1)
+		}},
+		{"null required name", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"name":"rev-2"`), []byte(`"name":null`), 1)
 		}},
 		{"invalid unmodeled predicate", func(d map[string][]byte) {
-			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"billing":[]`), []byte(`"billing":[{"when":{"unexpected":true},"value":"included"}]`), 1)
-		}},
-		{"null required array", func(d map[string][]byte) {
-			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"pi":[]`), []byte(`"pi":null`), 1)
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{`), []byte(`"price":{"billing":[{"when":{"unexpected":true},"value":"included"}]},"cache":{`), 1)
 		}},
 		{"dangling profile", func(d map[string][]byte) {
-			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"regimes":[]`), []byte(`"regimes":[{"when":{},"value":"missing"}]`), 1)
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{"support":"unknown"}`), []byte(`"cache":{"support":"yes","regimes":[{"when":{},"value":"missing"}]}`), 1)
 		}},
-		{"missing vendor position", func(d map[string][]byte) {
-			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"position":0`), []byte(`"position":1`), 1)
+		{"effort update for an unlisted API", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{`), []byte(`"effort_updates":{"responses":true},"cache":{`), 1)
+		}},
+		{"stated retention default", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{"support":"unknown"}`), []byte(`"cache":{"support":"yes","retention":{"default":"5m","options":[{"profile":"implicit","settings":[]}]}}`), 1)
+		}},
+		{"listing_only stated false", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{`), []byte(`"listing_only":false,"cache":{`), 1)
+		}},
+		{"effort update stated false", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{`), []byte(`"apis":["chat"],"effort_updates":{"chat":false},"cache":{`), 1)
+		}},
+		{"limit at_least stated false", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{`), []byte(`"limits":{"input_window":{"value":1000,"source":"measured","at_least":false}},"cache":{`), 1)
+		}},
+		{"empty service tiers", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{`), []byte(`"service_tiers":[],"cache":{`), 1)
+		}},
+		{"empty variants", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"variants":["variant"]`), []byte(`"variants":[]`), 1)
+		}},
+		{"hits without checks", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{"support":"unknown"}`), []byte(`"cache":{"support":"yes","profiles":{"implicit":{"retention_s":300,"rely_on_s":300,"hits":3}}}`), 1)
+		}},
+		{"hits above checks through a client", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{"support":"unknown"}`), []byte(`"cache":{"support":"yes","profiles":{"implicit":{"retention_s":300,"rely_on_s":300,"through":{"pi":{"rely_on_s":60,"hits":4,"checks":3}}}}}`), 1)
+		}},
+		{"limit date not a day", func(d map[string][]byte) {
+			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{`), []byte(`"limits":{"max_output":{"value":1000,"source":"listing","date":"soon"}},"cache":{`), 1)
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -297,14 +313,14 @@ func TestRefreshRejectsInvalidCandidate(t *testing.T) {
 func TestDirectoryWithdrawalAndEmptyListing(t *testing.T) {
 	revision := 1
 	c := newTestClient(t, "", func(req *http.Request) (*http.Response, error) {
-		if revision == 3 && req.URL.Path == "/api/v2/meta" {
+		if revision == 3 && req.URL.Path == "/api/v3/meta" {
 			return respond(req, http.StatusOK, "", mustJSON(t, testMeta(testSnapshot(revision), "unrequested"))), nil
 		}
 		if revision == 3 {
 			t.Fatalf("requested a removed or unselected provider: %s", req.URL)
 		}
-		if revision == 2 && req.URL.Path == "/api/v2/readings/"+testProvider {
-			data := ProviderReadings{testProvider, &Listing{Basis: "listed"}, []Reading{}}
+		if revision == 2 && req.URL.Path == "/api/v3/readings/"+testProvider {
+			data := ProviderReadings{testProvider, []Reading{}}
 			return respond(req, http.StatusOK, "", mustJSON(t, One[ProviderReadings]{testSnapshot(revision), data})), nil
 		}
 		return respond(req, http.StatusOK, "", testPublication(t, revision)[req.URL.Path]), nil
@@ -318,14 +334,14 @@ func TestDirectoryWithdrawalAndEmptyListing(t *testing.T) {
 		return c.Held()
 	}
 	first, empty, absent := advance(), advance(), advance()
-	if offers, ok := first.Offers(testProvider); !ok || len(offers) != 1 {
-		t.Fatal("held offers did not survive refresh")
+	if readings, ok := first.Readings(testProvider); !ok || len(readings) != 2 {
+		t.Fatal("held readings did not survive refresh")
 	}
-	if offers, ok := empty.Offers(testProvider); !ok || offers == nil || len(offers) != 0 {
-		t.Fatal("present empty listing did not survive refresh")
+	if readings, ok := empty.Readings(testProvider); !ok || readings == nil || len(readings) != 0 {
+		t.Fatal("present empty readings did not survive refresh")
 	}
-	if offers, ok := absent.Offers(testProvider); ok || offers != nil {
-		t.Fatal("withdrawn listing still present")
+	if readings, ok := absent.Readings(testProvider); ok || readings != nil {
+		t.Fatal("withdrawn provider still present")
 	}
 }
 
@@ -334,7 +350,7 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 	c := newTestClient(t, "", func(req *http.Request) (*http.Response, error) {
 		n++
 		res := respond(req, http.StatusFound, "", nil)
-		res.Header.Set("Location", "https://example.invalid/api/v2/meta")
+		res.Header.Set("Location", "https://example.invalid/api/v3/meta")
 		return res, nil
 	})
 	if err := c.Refresh(t.Context()); err == nil || c.Held() != nil || n != 1 {
@@ -350,7 +366,7 @@ func TestConcurrentSnapshots(t *testing.T) {
 	}
 	revision := 0 // accessed by the refreshing goroutine alone
 	client := newTestClient(t, root, func(req *http.Request) (*http.Response, error) {
-		if req.URL.Path == "/api/v2/meta" {
+		if req.URL.Path == "/api/v3/meta" {
 			revision++
 		}
 		return respond(req, http.StatusOK, "", revisions[revision][req.URL.Path]), nil
@@ -360,8 +376,8 @@ func TestConcurrentSnapshots(t *testing.T) {
 	}
 	read := func(cat *Catalog) bool {
 		r, ok := cat.Lookup(Ref(testProvider + "/" + testModel))
-		offers, listed := cat.Offers(testProvider)
-		return ok && listed && len(offers) == 1 && r.Name == cat.Snapshot().DatasetVersion && rawAgrees(cat)
+		readings, listed := cat.Readings(testProvider)
+		return ok && listed && len(readings) == 2 && r.Name == cat.Snapshot().DatasetVersion && rawAgrees(cat)
 	}
 	old := client.Held()
 	done := make(chan struct{})
@@ -392,7 +408,7 @@ func TestConcurrentSnapshots(t *testing.T) {
 		ready.Done()
 		for {
 			_, file, err := openCache(root)
-			if err != nil || file.Format != 1 {
+			if err != nil || file.Format != cacheFormat {
 				t.Errorf("observed incomplete cache: %v", err)
 				return
 			}
@@ -449,9 +465,10 @@ func TestConcurrentRefreshCancellation(t *testing.T) {
 func TestWirePreservesNullEmptyAndZero(t *testing.T) {
 	r := testReading(testModel, 1)
 	r.Modalities.Input = []string{}
-	r.Pricing.Rates.Text = RateTable{{When: When{Equalities: Equalities{Batch: new(false)}}, Value: &Card{
+	r.Price.Text = RateTable{{When: When{Equalities: Equalities{Batch: new(false)}}, Value: &Card{
 		CacheWrite: map[string]*float64{"reported": new(0.0), "unknown": nil}, Input: new(0.0),
 	}}}
+	r.Cache.Retention = &Retention{UnstatedDefault: true, Options: []RetentionOption{{Profile: "implicit", Settings: []Setting{}}}}
 	body := mustJSON(t, r)
 	got, err := decode[Reading](body)
 	if err != nil {
@@ -460,13 +477,15 @@ func TestWirePreservesNullEmptyAndZero(t *testing.T) {
 	if !reflect.DeepEqual(r, got) || !reflect.DeepEqual(object(t, r), object(t, got)) {
 		t.Fatal("round-trip changed the reading")
 	}
-	for _, literal := range []string{`"input":[]`, `"output":null`, `"batch":false`, `"input":0`, `"reported":0`, `"unknown":null`} {
+	for _, literal := range []string{`"modalities":{"input":[]}`, `"batch":false`, `"input":0`, `"reported":0`, `"unknown":null`, `"default":null`} {
 		if !bytes.Contains(body, []byte(literal)) {
 			t.Errorf("encoded reading missing %s", literal)
 		}
 	}
-	if bytes.Contains(body, []byte(`"service_tier":null`)) {
-		t.Fatal("absent predicate became null")
+	for _, absent := range []string{`"service_tier"`, `"limits"`} {
+		if bytes.Contains(body, []byte(absent)) {
+			t.Fatalf("absent %s was encoded", absent)
+		}
 	}
 }
 
@@ -501,9 +520,9 @@ func rawAgrees(cat *Catalog) bool {
 	return errMeta == nil && errShard == nil && m.Snapshot == cat.Snapshot() && s.Meta == cat.Snapshot()
 }
 
-// The assets the v2 mirror serves: copies of exactly what was validated, kept with their snapshot.
+// The assets the readings mirror serves: copies of exactly what was validated, kept with their snapshot.
 func TestRawAssets(t *testing.T) {
-	metaPath, providerPath := "/api/v2/meta", "/api/v2/readings/"+testProvider
+	metaPath, providerPath := "/api/v3/meta", "/api/v3/readings/"+testProvider
 	tags := map[string]string{metaPath: `"meta-1"`, providerPath: `W/"shard-1"`}
 	data := testPublication(t, 1)
 	failing := false
@@ -521,7 +540,7 @@ func TestRawAssets(t *testing.T) {
 	verbatim := func(cat *Catalog, path string) bool {
 		raw, ok := cat.RawMeta()
 		if path != metaPath {
-			raw, ok = cat.RawProvider(strings.TrimPrefix(path, "/api/v2/readings/"))
+			raw, ok = cat.RawProvider(strings.TrimPrefix(path, "/api/v3/readings/"))
 		}
 		return ok && bytes.Equal(raw.Body, data[path]) && raw.ETag != nil && *raw.ETag == tags[path]
 	}
@@ -577,7 +596,7 @@ func TestRawAssets(t *testing.T) {
 
 	t.Run("only validated providers", func(t *testing.T) {
 		root := t.TempDir()
-		intruder := cacheFile{Format: 1, CheckedAt: testSnapshot(1).GeneratedAt, Meta: asset{Body: data[metaPath]},
+		intruder := cacheFile{Format: cacheFormat, CheckedAt: testSnapshot(1).GeneratedAt, Meta: asset{Body: data[metaPath]},
 			Providers: map[string]asset{testProvider: {Body: data[providerPath]}, "intruder": {Body: data[providerPath]}}}
 		if err := intruder.write(filepath.Join(root, "readings", "current.json")); err != nil {
 			t.Fatal(err)
@@ -693,7 +712,7 @@ func TestOversizedAsset(t *testing.T) {
 		}
 	}
 	data := testPublication(t, 1)
-	providerPath := "/api/v2/readings/" + testProvider
+	providerPath := "/api/v3/readings/" + testProvider
 	data[providerPath] = append(bytes.Repeat([]byte(" "), maxAssetBytes), data[providerPath]...)
 	c := newTestClient(t, "", func(req *http.Request) (*http.Response, error) {
 		return respond(req, http.StatusOK, "", data[req.URL.Path]), nil
@@ -714,9 +733,9 @@ func indentJSONWithNewline(t *testing.T, v any) []byte {
 	return append(b, '\n')
 }
 
-func TestDiskCacheLosslessRawAndLegacyUpgrade(t *testing.T) {
-	metaPath := "/api/v2/meta"
-	shardPath := "/api/v2/readings/" + testProvider
+func TestDiskCacheLosslessRaw(t *testing.T) {
+	metaPath := "/api/v3/meta"
+	shardPath := "/api/v3/readings/" + testProvider
 	snap := testSnapshot(1)
 	indentedMeta := indentJSONWithNewline(t, testMeta(snap, testProvider))
 	indentedShard := indentJSONWithNewline(t, One[ProviderReadings]{snap, testProviderData(1)})
@@ -802,7 +821,7 @@ func TestDiskCacheLosslessRawAndLegacyUpgrade(t *testing.T) {
 		assertExact(c4.Held())
 	})
 
-	t.Run("compact JSON omits raw and sets exact true", func(t *testing.T) {
+	t.Run("compact JSON omits raw", func(t *testing.T) {
 		root := t.TempDir()
 		compact := testPublication(t, 1)
 		c := newTestClient(t, root, func(req *http.Request) (*http.Response, error) {
@@ -816,15 +835,15 @@ func TestDiskCacheLosslessRawAndLegacyUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 		var rawDoc struct {
-			Exact     bool                      `json:"exact"`
+			Format    int                       `json:"format"`
 			Meta      map[string]any            `json:"meta"`
 			Providers map[string]map[string]any `json:"providers"`
 		}
 		if err := stdjson.Unmarshal(disk, &rawDoc); err != nil {
 			t.Fatal(err)
 		}
-		if !rawDoc.Exact {
-			t.Fatal("exact = false, want true")
+		if rawDoc.Format != cacheFormat {
+			t.Fatalf("format = %d, want %d", rawDoc.Format, cacheFormat)
 		}
 		if _, hasRaw := rawDoc.Meta["raw"]; hasRaw {
 			t.Fatal("compact meta unexpectedly wrote raw field")
@@ -834,85 +853,41 @@ func TestDiskCacheLosslessRawAndLegacyUpgrade(t *testing.T) {
 		}
 	})
 
-	t.Run("legacy format 1 weakens strong ETag offline and heals unconditionally online", func(t *testing.T) {
+	// A format 1 cache holds /api/v2 assets: it is refused, never read or kept, and the next round fetches
+	// unconditionally and replaces it.
+	t.Run("format 1 cache is refused and replaced", func(t *testing.T) {
 		root := t.TempDir()
-		compact := testPublication(t, 1)
-		legacyPath := filepath.Join(root, "readings", "current.json")
-		legacy := cacheFile{
+		path := filepath.Join(root, "readings", "current.json")
+		v2 := cacheFile{
 			Format:    1,
 			CheckedAt: snap.GeneratedAt,
-			Meta:      asset{ETag: new(`"legacy-meta"`), Body: compact[metaPath]},
-			Providers: map[string]asset{testProvider: {ETag: new(`W/"legacy-shard"`), Body: compact[shardPath]}},
+			Meta:      asset{ETag: new(`"v2-meta"`), Body: testPublication(t, 1)[metaPath]},
+			Providers: map[string]asset{testProvider: {ETag: new(`"v2-shard"`), Body: testPublication(t, 1)[shardPath]}},
 		}
-		if err := legacy.write(legacyPath); err != nil {
+		if err := v2.write(path); err != nil {
 			t.Fatal(err)
 		}
-		disk, err := os.ReadFile(legacyPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bytes.Contains(disk, []byte(`"exact"`)) || bytes.Contains(disk, []byte(`"raw"`)) {
-			t.Fatalf("legacy cache unexpectedly contains exact/raw: %s", disk)
-		}
-
-		failOnline := true
-		var sawIfNoneMatch bool
+		var conditional bool
 		c := newTestClient(t, root, func(req *http.Request) (*http.Response, error) {
-			if req.Header.Get("If-None-Match") != "" {
-				sawIfNoneMatch = true
-			}
-			if failOnline {
-				return respond(req, http.StatusServiceUnavailable, "", nil), nil
-			}
+			conditional = conditional || req.Header.Get("If-None-Match") != ""
 			if req.URL.Path == metaPath {
 				return respond(req, http.StatusOK, `"fresh-meta"`, indentedMeta), nil
 			}
 			return respond(req, http.StatusOK, `"fresh-shard"`, indentedShard), nil
 		})
-		if c.CacheLoadError() != nil || c.Held() == nil {
-			t.Fatalf("legacy load failed: %v", c.CacheLoadError())
+		if c.CacheLoadError() == nil || c.Held() != nil {
+			t.Fatalf("format 1 cache was held: %v", c.CacheLoadError())
 		}
-		m, ok := c.Held().RawMeta()
-		if !ok || m.ETag == nil || *m.ETag != `W/"legacy-meta"` {
-			t.Fatalf("legacy meta ETag = %v, want W/\"legacy-meta\"", m.ETag)
+		if err := c.Refresh(t.Context()); err != nil || conditional {
+			t.Fatalf("refresh after a refused cache: %v, conditional %v", err, conditional)
 		}
-		s, ok := c.Held().RawProvider(testProvider)
-		if !ok || s.ETag == nil || *s.ETag != `W/"legacy-shard"` {
-			t.Fatalf("legacy shard ETag = %v, want W/\"legacy-shard\"", s.ETag)
+		_, file, err := openCache(root)
+		if err != nil || file.Format != cacheFormat {
+			t.Fatalf("replaced cache: format %d, %v", file.Format, err)
 		}
-
-		// Failed refresh keeps legacy held catalog with weakened validators.
-		if err := c.Refresh(t.Context()); err == nil {
-			t.Fatal("expected failure when offline")
-		}
-		if mAfterFail, _ := c.Held().RawMeta(); mAfterFail.ETag == nil || *mAfterFail.ETag != `W/"legacy-meta"` {
-			t.Fatalf("after failed refresh meta ETag = %v", mAfterFail.ETag)
-		}
-
-		// First online refresh sends no If-None-Match and heals to exact: true with exact wire bytes.
-		failOnline = false
-		if err := c.Refresh(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if sawIfNoneMatch {
-			t.Fatal("legacy upgrade sent If-None-Match")
-		}
-		mHealed, _ := c.Held().RawMeta()
-		sHealed, _ := c.Held().RawProvider(testProvider)
-		if !bytes.Equal(mHealed.Body, indentedMeta) || mHealed.ETag == nil || *mHealed.ETag != `"fresh-meta"` {
-			t.Fatalf("healed meta mismatch: etag=%v", mHealed.ETag)
-		}
-		if !bytes.Equal(sHealed.Body, indentedShard) || sHealed.ETag == nil || *sHealed.ETag != `"fresh-shard"` {
-			t.Fatalf("healed shard mismatch: etag=%v", sHealed.ETag)
-		}
-		_, reloadedFile, err := openCache(root)
-		if err != nil || !reloadedFile.Exact {
-			t.Fatalf("healed cache file exact=%v err=%v", reloadedFile.Exact, err)
-		}
-		cRestart := newTestClient(t, root, nil)
-		mRestart, _ := cRestart.Held().RawMeta()
-		if !bytes.Equal(mRestart.Body, indentedMeta) || mRestart.ETag == nil || *mRestart.ETag != `"fresh-meta"` {
-			t.Fatalf("restarted healed meta mismatch: etag=%v", mRestart.ETag)
+		entries, err := os.ReadDir(filepath.Dir(path))
+		if err != nil || len(entries) != 1 || entries[0].Name() != "current.json" {
+			t.Fatalf("cache directory after replacement: %v, %v", entries, err)
 		}
 	})
 
@@ -920,8 +895,7 @@ func TestDiskCacheLosslessRawAndLegacyUpgrade(t *testing.T) {
 		root := t.TempDir()
 		compact := testPublication(t, 1)
 		edited := cacheFile{
-			Format:    1,
-			Exact:     true,
+			Format:    cacheFormat,
 			CheckedAt: snap.GeneratedAt,
 			Meta:      asset{ETag: new(`unquoted`), Body: compact[metaPath]},
 			Providers: map[string]asset{testProvider: {ETag: new(`"bad space"`), Body: compact[shardPath]}},
@@ -945,8 +919,7 @@ func TestDiskCacheLosslessRawAndLegacyUpgrade(t *testing.T) {
 		root := t.TempDir()
 		compact := testPublication(t, 1)
 		oversized := cacheFile{
-			Format:    1,
-			Exact:     true,
+			Format:    cacheFormat,
 			CheckedAt: snap.GeneratedAt,
 			Meta:      asset{Body: compact[metaPath], Raw: make([]byte, maxAssetBytes+1)},
 			Providers: map[string]asset{testProvider: {Body: compact[shardPath]}},
@@ -978,9 +951,8 @@ func TestDiskCacheLosslessRawAndLegacyUpgrade(t *testing.T) {
 		totalLogical := int64(len(metaBody))
 		for _, id := range defaultProviders {
 			r := testReading(testModel, 1)
-			r.Provider = id
 			r.Name = padding
-			pr := ProviderReadings{Provider: id, Listing: &Listing{Basis: "listed"}, Readings: []Reading{r}}
+			pr := ProviderReadings{Provider: id, Readings: []Reading{r}}
 			body := append(mustJSON(t, One[ProviderReadings]{snap, pr}), '\n')
 			shardBodies[id] = body
 			shardTags[id] = fmt.Sprintf("%q", "etag-"+id)
@@ -994,7 +966,7 @@ func TestDiskCacheLosslessRawAndLegacyUpgrade(t *testing.T) {
 			if req.URL.Path == metaPath {
 				return respond(req, http.StatusOK, metaTag, metaBody), nil
 			}
-			id := strings.TrimPrefix(req.URL.Path, "/api/v2/readings/")
+			id := strings.TrimPrefix(req.URL.Path, "/api/v3/readings/")
 			body, ok := shardBodies[id]
 			if !ok {
 				t.Fatalf("unexpected provider request %s", req.URL.Path)
@@ -1028,8 +1000,7 @@ func TestDiskCacheLosslessRawAndLegacyUpgrade(t *testing.T) {
 		}
 
 		overLogical := cacheFile{
-			Format:    1,
-			Exact:     true,
+			Format:    cacheFormat,
 			CheckedAt: snap.GeneratedAt,
 			Meta:      asset{Body: make([]byte, maxCacheBytes+1)},
 			Providers: map[string]asset{},

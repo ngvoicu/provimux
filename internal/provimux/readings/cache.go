@@ -14,6 +14,8 @@ import (
 )
 
 const (
+	// cacheFormat 2 holds /api/v3 assets. A file of another format is refused and replaced at the next refresh.
+	cacheFormat             = 2
 	maxCacheBytes           = 64 << 20
 	maxSerializedCacheBytes = 160 << 20
 )
@@ -26,9 +28,9 @@ type asset struct {
 	Raw  []byte          `json:"raw,omitempty"`
 }
 
+// cacheFile keeps each asset's exact bytes: Raw holds them where Body does not round-trip byte for byte.
 type cacheFile struct {
 	Format    int              `json:"format"`
-	Exact     bool             `json:"exact,omitempty"`
 	CheckedAt Instant          `json:"checked_at"`
 	Meta      asset            `json:"meta"`
 	Providers map[string]asset `json:"providers"`
@@ -55,7 +57,10 @@ func openCache(root string) (string, cacheFile, error) {
 	if err := json.Unmarshal(data, &file); err != nil {
 		return path, cacheFile{}, err
 	}
-	if _, ok := file.CheckedAt.calendar(); file.Format != 1 || !ok || file.Providers == nil {
+	if file.Format != cacheFormat {
+		return path, cacheFile{}, fmt.Errorf("readings cache of format %d, not %d: the next refresh replaces it", file.Format, cacheFormat)
+	}
+	if _, ok := file.CheckedAt.calendar(); !ok || file.Providers == nil {
 		return path, cacheFile{}, fmt.Errorf("invalid readings cache header")
 	}
 	if file.Meta, err = restoreAssetFromDisk(file.Meta); err != nil {
@@ -107,18 +112,10 @@ func (f cacheFile) write(path string) error {
 		return fmt.Errorf("readings cache exceeds %d bytes", maxCacheBytes)
 	}
 	out := f
+	out.Meta = prepareAssetForDisk(f.Meta)
 	out.Providers = make(map[string]asset, len(f.Providers))
-	if out.Exact {
-		out.Meta = prepareAssetForDisk(f.Meta)
-		for id, a := range f.Providers {
-			out.Providers[id] = prepareAssetForDisk(a)
-		}
-	} else {
-		out.Meta.Raw = nil
-		for id, a := range f.Providers {
-			a.Raw = nil
-			out.Providers[id] = a
-		}
+	for id, a := range f.Providers {
+		out.Providers[id] = prepareAssetForDisk(a)
 	}
 	data, err := json.Marshal(out)
 	if err != nil {
@@ -146,7 +143,7 @@ func (f cacheFile) catalog(wanted map[string]bool, clock time.Time) (*Catalog, e
 			return nil, err
 		}
 	}
-	candidate.keepRaw(f.Meta, f.Providers, providers, f.Exact)
+	candidate.keepRaw(f.Meta, f.Providers, providers)
 	return candidate, nil
 }
 

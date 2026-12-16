@@ -61,9 +61,8 @@ func newUltraHarness(t *testing.T) (*sentHarness, *ultraWire) {
 	sentUltraClient(h)
 	included := "included"
 	reading := provimuxTestReading("google-ai-ultra", "gemini-4-hydrogen", nil, nil)
-	reading.Pricing.Billing = readings.Table[*string]{{Value: &included}}
-	catalog := provimuxBuildTestCatalog(t, readings.ProviderReadings{Provider: "google-ai-ultra", Listing: &readings.Listing{Basis: "api"},
-		Readings: []readings.Reading{reading}})
+	reading.Price.Billing = readings.Table[*string]{{Value: &included}}
+	catalog := provimuxBuildTestCatalog(t, readings.ProviderReadings{Provider: "google-ai-ultra", Readings: []readings.Reading{reading}})
 	wire := &ultraWire{}
 	h.service.coreManager.SetProvimuxUsageHooks(&coreauth.ProvimuxUsageHooks{
 		Catalog:     func() *readings.Catalog { return catalog },
