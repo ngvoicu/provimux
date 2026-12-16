@@ -1,5 +1,7 @@
 package readings
 
+import "slices"
+
 // Evaluate projects a reading under the observed facts. Its returned references
 // share the reading's immutable data.
 func Evaluate(r *Reading, f Facts, generatedAt Instant, client string, unknownRewrite bool) Result {
@@ -8,9 +10,12 @@ func Evaluate(r *Reading, f Facts, generatedAt Instant, client string, unknownRe
 	}
 	f = f.normalized()
 	result := Result{
-		Billing: Select(r.Pricing.Billing, f), Access: r.Access, RecommendedAPI: r.RecommendedAPI,
-		Reference: r.Pricing.Reference, Limits: r.Limits, Registration: registration(r, f.API),
-		OutputKinds: r.Modalities.Output, Conditions: r.Pricing.Conditions, Withheld: r.Pricing.Rates.Withheld,
+		Billing: Select(r.Price.Billing, f), Access: r.Access, RecommendedAPI: r.RecommendedAPI(),
+		Reference: r.Price.Reference, Limits: r.Limits.Values(), Registration: r.registration(f.API),
+		OutputKinds: r.Modalities.Output, Conditions: r.Price.Conditions, Promotional: r.Price.Promotional,
+	}
+	if result.Conditions == nil {
+		result.Conditions = []string{}
 	}
 	if !unknownRewrite {
 		result.ProfileID = Select(r.Cache.Regimes, f)
@@ -21,7 +26,7 @@ func Evaluate(r *Reading, f Facts, generatedAt Instant, client string, unknownRe
 		profile := r.Cache.Profiles[writeKey]
 		result.RetentionS, result.RelyOnS = profile.RetentionS, profile.RelyOnS
 		if through, ok := profile.Through[client]; client != "" && ok {
-			result.RelyOnS = &through
+			result.RelyOnS = &through.RelyOnS
 		}
 	}
 	if !f.coveredBy(generatedAt) {
@@ -42,7 +47,7 @@ func Evaluate(r *Reading, f Facts, generatedAt Instant, client string, unknownRe
 		if i == 3 && unknownRewrite {
 			break
 		}
-		result.Price[i] = selectRows(r.Pricing.Rates.Text, f, func(card *Card) *float64 {
+		result.Price[i] = selectRows(r.Price.Text, f, func(card *Card) *float64 {
 			if card == nil {
 				return nil
 			}
@@ -52,43 +57,15 @@ func Evaluate(r *Reading, f Facts, generatedAt Instant, client string, unknownRe
 	return result
 }
 
-// MatchingOffer returns the lowest-position linked offer, or the lowest-position exact ID.
-func (r *Reading) MatchingOffer() *Offer {
-	var linked, exact *Offer
-	for i := range r.Offers {
-		offer := &r.Offers[i]
-		if offer.Entry != nil && offer.Entry.Provider == r.Provider && offer.Entry.Model == r.Model &&
-			(linked == nil || offer.Position < linked.Position) {
-			linked = offer
-		}
-		if offer.ID == r.Model && (exact == nil || offer.Position < exact.Position) {
-			exact = offer
-		}
-	}
-	if linked != nil {
-		return linked
-	}
-	return exact
-}
-
-func registration(r *Reading, api *string) Registration {
-	var spec API
-	if api != nil {
-		spec = r.APIs[*api]
-	}
-	result := Registration{
-		InputKinds: r.Modalities.Input, EffortLevels: spec.EffortLevels,
-		EffortDefault: spec.EffortDefault, EffortUpdates: spec.EffortUpdates,
-	}
-	if offer := r.MatchingOffer(); offer != nil {
-		if offer.InputModalities != nil {
-			result.InputKinds = offer.InputModalities
-		}
-		if reasoning := offer.Reasoning; result.EffortLevels == nil && reasoning != nil {
-			result.EffortLevels = reasoning.Levels
-			if reasoning.Supported != nil && !*reasoning.Supported {
-				result.EffortLevels = []string{}
-			}
+// registration is what a client registers the model with for a request on api: the effort default and whether
+// effort can change mid-conversation only for an API the reading names.
+func (r *Reading) registration(api *string) Registration {
+	result := Registration{InputKinds: r.Modalities.Input, EffortLevels: r.EffortLevels}
+	if api != nil && slices.Contains(r.APIs, *api) {
+		result.EffortDefault = r.EffortDefault
+		result.EffortUpdates = new(false)
+		if update, stated := r.EffortUpdates[*api]; stated {
+			result.EffortUpdates = update
 		}
 	}
 	return result

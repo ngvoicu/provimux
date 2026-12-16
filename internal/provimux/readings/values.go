@@ -21,7 +21,7 @@ type ModelValues struct {
 var openRouterRoutingSuffixes = []string{":nitro", ":floor"}
 
 // ResolveEntryModel maps a provider's outbound wire model ID to its canonical
-// entry model ID using the held catalog where offer resolution applies (Devin).
+// entry model ID using the held catalog where a fixed-effort variant can stand for a model (Devin).
 func (c *Catalog) ResolveEntryModel(provider, sentModel string) string {
 	id := strings.TrimSpace(sentModel)
 	if id == "" || id != sentModel {
@@ -29,11 +29,11 @@ func (c *Catalog) ResolveEntryModel(provider, sentModel string) string {
 	}
 	switch provider {
 	case "devin":
-		if reading, ok := c.ResolveOffer("devin", id); ok && reading != nil {
+		if reading, ok := c.ResolveSent("devin", id); ok && reading != nil {
 			return reading.Model
 		}
 		if bare, ok := strings.CutPrefix(id, "devin/"); ok {
-			if reading, ok := c.ResolveOffer("devin", bare); ok && reading != nil {
+			if reading, ok := c.ResolveSent("devin", bare); ok && reading != nil {
 				return reading.Model
 			}
 		}
@@ -65,72 +65,20 @@ func positiveInt(v *int64) *int {
 	return &n
 }
 
-// entryOf is ref's reading and the offer that stands for it: the reading's matching offer; with no reading, the
-// lowest-positioned offer of that id in its provider's listing. Both nil when c holds neither.
-func (c *Catalog) entryOf(ref string) (*Reading, *Offer) {
-	if c == nil || ref == "" {
-		return nil, nil
-	}
-	if reading, ok := c.Lookup(Ref(ref)); ok && reading != nil {
-		return reading, reading.MatchingOffer()
-	}
-	provider, model, found := strings.Cut(ref, "/")
-	if !found {
-		return nil, nil
-	}
-	offers, _ := c.Offers(provider)
-	var offer *Offer
-	for i := range offers {
-		if offers[i].ID == model && (offer == nil || offers[i].Position < offer.Position) {
-			offer = &offers[i]
-		}
-	}
-	return nil, offer
-}
-
 func (c *Catalog) valuesOfRef(ref string) readingValues {
 	var out readingValues
-	reading, offer := c.entryOf(ref)
-	if reading != nil {
-		out.window = positiveInt(reading.Limits.InputWindow)
-		out.output = positiveInt(reading.Limits.MaxOutput)
-		api := reading.RecommendedAPI
-		if api == nil && len(reading.APIs) == 1 {
-			for k := range reading.APIs {
-				name := k
-				api = &name
-			}
-		}
-		reg := registration(reading, api)
-		if reg.InputKinds != nil {
-			out.inputKinds = append([]string{}, reg.InputKinds...)
-			out.inputKindsKnown = true
-		}
-		if reg.EffortLevels != nil {
-			out.levels = append([]string{}, reg.EffortLevels...)
-			out.levelsKnown = true
-		}
+	reading, ok := c.Lookup(Ref(ref))
+	if !ok || reading == nil {
+		return out
 	}
-	if offer != nil {
-		if out.window == nil {
-			out.window = positiveInt(offer.MaxInput)
-			if out.window == nil {
-				out.window = positiveInt(offer.ContextWindow)
-			}
-		}
-		if out.output == nil {
-			out.output = positiveInt(offer.MaxOutput)
-		}
-		if !out.levelsKnown && offer.Reasoning != nil {
-			if offer.Reasoning.Supported != nil && !*offer.Reasoning.Supported {
-				out.levels, out.levelsKnown = []string{}, true
-			} else if offer.Reasoning.Levels != nil {
-				out.levels, out.levelsKnown = append([]string{}, offer.Reasoning.Levels...), true
-			}
-		}
-		if !out.inputKindsKnown && offer.InputModalities != nil {
-			out.inputKinds, out.inputKindsKnown = append([]string{}, offer.InputModalities...), true
-		}
+	limits := reading.Limits.Values()
+	out.window = positiveInt(limits.InputWindow)
+	out.output = positiveInt(limits.MaxOutput)
+	if kinds := reading.Modalities.Input; kinds != nil {
+		out.inputKinds, out.inputKindsKnown = append([]string{}, kinds...), true
+	}
+	if levels := reading.EffortLevels; levels != nil {
+		out.levels, out.levelsKnown = append([]string{}, levels...), true
 	}
 	return out
 }

@@ -11,7 +11,7 @@ Contract 1 (`include=figures`, `GET /v8/management/provimux/figures`, the figure
 
 Provimux's own readers take the summaries as they are, by the same rules (4.0): the window, output limit, levels and kinds of input a model list tells a client, and the prices Savings counts a row at. `models.published-lists: false` turns the requests, the held summaries and listings, and every value read from them off.
 
-The contract is `prices-and-cache/openapi.yaml`, with the example files beside it. Section 4 says what is held and how Provimux reads it, section 5 the lists, section 6 how an answer's entry is found, how the summaries are fetched and kept, and the read-only mirror of the held v2 readings (6.4), section 7 the known limits.
+The contract is `prices-and-cache/openapi.yaml`, with the example files beside it. Section 4 says what is held and how Provimux reads it, section 5 the lists, section 6 how an answer's entry is found, how the summaries are fetched and kept, and the read-only mirror of the held v3 readings (6.4), section 7 the known limits.
 
 ## 4. What is held, and how it is read
 
@@ -23,7 +23,7 @@ Provimux reads them by providers.dev's reading rules and by nothing else: a valu
 
 | Reader | What it reads | Rules |
 |---|---|---|
-| What a client or the console is told of a model: the Claude-format list's `max_input_tokens` and `max_tokens`; the Gemini-format list's `inputTokenLimit`, `outputTokenLimit` and `supportedInputModalities`; the Codex client catalog's `context_window`, `max_context_window`, `max_tokens`, `supported_reasoning_levels` and `input_modalities`; the Grok Shell list's `context_window` and `reasoning_efforts`; the console's `model-routes` limits and reasoning, per route and per model | the entries a model's routes name: for each account that serves it, in the order they are tried, the entries the caller's own answers from it named (the console: every key's), else the one the gateway expects (5.2); `safe.input_window.value`, `safe.max_output.value`; where one is null, the listing row of the entry (`max_input`, else `context_window`; `max_output`); `reasoning`, `input_modalities` of the row | R2, R7, R8: the smallest limit, unknown where one states none; levels and kinds of input only where all agree. **An account that may serve the name and names no entry makes every value of the name unknown**: it states none. No entry: null, an empty level list, or the field left out where the format has no null. Never the catalog's value, the vendor's list's, an operator's window setting, Home's, or a default (the 200,000 and 64,000 of the Claude format are gone). Home holds no providers.dev entry, so a Home list tells none of these. |
+| What a client or the console is told of a model: the Claude-format list's `max_input_tokens` and `max_tokens`; the Gemini-format list's `inputTokenLimit`, `outputTokenLimit` and `supportedInputModalities`; the Codex client catalog's `context_window`, `max_context_window`, `max_tokens`, `supported_reasoning_levels` and `input_modalities`; the Grok Shell list's `context_window` and `reasoning_efforts`; the console's `model-routes` limits and reasoning, per route and per model | the entries a model's routes name: for each account that serves it, in the order they are tried, the entries the caller's own answers from it named (the console: every key's), else the one the gateway expects (5.2); the reading's single safe limits, `limits.input_window.value` and `limits.max_output.value` (providers.dev folds a listing's values into them); its `effort_levels` and `modalities.input` | R2, R7, R8: the smallest limit, unknown where one states none; levels and kinds of input only where all agree. **An account that may serve the name and names no entry makes every value of the name unknown**: it states none. No entry: null, an empty level list, or the field left out where the format has no null. Never the catalog's value, the vendor's list's, an operator's window setting, Home's, or a default (the 200,000 and 64,000 of the Claude format are gone). Home holds no providers.dev entry, so a Home list tells none of these. |
 | Savings (`savings/02-prices.md`) | the entry each row's answers named: `price_at_publication.rates` (`text.input`, `text.output`, `text.cache_read`, `text.cache_write` by lifetime), `next_change` at its instant, `pricing.billing` | rows 6, 7 and 10; R4, R5. No entry or no price: the row is unpriced. |
 | An answer's entry from a Devin request id (6.1) | the Devin listing's row whose `id`, `aliases` or `variants` is the id sent, and its `entry` | row 3 |
 
@@ -218,18 +218,18 @@ No model list, no route and no request to a vendor depends on any of it. No exec
 
 Log: `prices and cache lifetimes from providers.dev: dataset 89105175… of 2026-11-25, 584 entries`, and on a failed fetch `prices and cache lifetimes from providers.dev: fetch failed (<code>); keeping dataset …` (or `no figures are held`).
 
-### 6.4 The read-only v2 readings mirror
+### 6.4 The read-only v3 readings mirror
 
-A client whose direct path to providers.dev is blocked can read the v2 readings snapshot the gateway holds instead (`internal/api/provimux_readings_route.go`):
+A client whose direct path to providers.dev is blocked can read the v3 readings snapshot the gateway holds instead (`internal/api/provimux_readings_route.go`):
 
 ```
-GET /v1/provimux/readings/v2/meta
-GET /v1/provimux/readings/v2/readings/<provider>
+GET /v1/provimux/readings/v3/meta
+GET /v1/provimux/readings/v3/readings/<provider>
 Authorization: Bearer <a client key>        (as for every /v1 request)
 If-None-Match: <the ETag it holds>          (optional)
 ```
 
-- **Byte for byte.** The body is what providers.dev sent for `/api/v2/meta` or `/api/v2/readings/<provider>`, as the background refresh accepted it (`readings.Catalog.RawMeta`, `RawProvider`), never re-encoded. The catalog copies the assets when it validates them, so a later refresh never changes what a reader holds, and a key of the disk copy outside the validated providers is never served. A failed fetch or validation keeps the held snapshot, and the mirror keeps serving it; if a new generation validates and only persisting `current.json` fails, the validated new generation is served in memory while the previous durable copy remains on disk. On upgrade from an older disk copy written without exact-byte tracking, the mirror may serve compacted bytes with weakened `W/"..."` validators until the first successful refresh replaces it unconditionally.
+- **Byte for byte.** The body is what providers.dev sent for `/api/v3/meta` or `/api/v3/readings/<provider>`, as the background refresh accepted it (`readings.Catalog.RawMeta`, `RawProvider`), never re-encoded. The catalog copies the assets when it validates them, so a later refresh never changes what a reader holds, and a key of the disk copy outside the validated providers is never served. A failed fetch or validation keeps the held snapshot, and the mirror keeps serving it; if a new generation validates and only persisting `current.json` fails, the validated new generation is served in memory while the previous durable copy remains on disk. A disk copy of another format (the `format: 1` file of the v2 reader) is never read or served: the gateway holds no snapshot until the first successful refresh replaces it.
 - **The fixed set.** Only the gateway's 20 providers (`readings.defaultProviders`), and of those the ones the held `/meta` lists. The set does not depend on the accounts configured.
 - **No request-time egress.** A request never makes one: what is not held is answered 404 or 503 from memory.
 - **Headers.** `200` carries `Content-Type: application/json; charset=utf-8`, `Cache-Control: private, no-cache`, `X-Content-Type-Options: nosniff`, `X-Dataset-Version`, `X-Dataset-Generated-At`, and providers.dev's `ETag` verbatim where one was held. `If-None-Match` listing `*`, that tag or its weak form answers `304` with those same headers except `Content-Type` (omitted on bodyless `304` responses by Go `net/http`); an asset held without an `ETag` never matches.

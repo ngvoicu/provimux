@@ -181,9 +181,9 @@ func provimuxChangedListingSections(prev, cur *readings.Catalog) []string {
 		if provider == "" {
 			continue
 		}
-		prevOffers, prevOK := prev.Offers(provider)
-		curOffers, curOK := cur.Offers(provider)
-		if prevOK != curOK || !reflect.DeepEqual(prevOffers, curOffers) {
+		prevRows, prevOK := provimuxGapRows(prev, provider)
+		curRows, curOK := provimuxGapRows(cur, provider)
+		if prevOK != curOK || !reflect.DeepEqual(prevRows, curRows) {
 			sections = append(sections, section)
 		}
 	}

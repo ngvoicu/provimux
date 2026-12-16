@@ -32,8 +32,8 @@ models:
   # never dropped. fixed-models: true on a key (or its group) turns this off for it. Other API keys keep the
   # catalog. false here turns it off for every login and key.
   # live-lists: false
-  # On unless set to false. Ask providers.dev for its v2 readings catalog (/api/v2/meta and
-  # /api/v2/readings/{provider}, the same for every user) at startup, every 6 hours and on
+  # On unless set to false. Ask providers.dev for its v3 readings catalog (/api/v3/meta and
+  # /api/v3/readings/{provider}, the same for every user) at startup, every 6 hours and on
   # POST /v8/management/models/refresh (a 304 changes nothing). It fills gaps only, never overrides: a field
   # both the catalog and the vendor's list leave empty, and a learned model's fields its vendor's list leaves
   # out; only name, window, output limit and modalities, never thinking or web search. It never decides which
