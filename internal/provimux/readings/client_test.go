@@ -242,6 +242,7 @@ func TestRefreshRejectsInvalidCandidate(t *testing.T) {
 			s := testSnapshot(2)
 			s.ContractVersion = 2
 			d[metaPath] = mustJSON(t, testMeta(s, testProvider))
+			d[providerPath] = mustJSON(t, One[ProviderReadings]{s, testProviderData(2)})
 		}},
 		{"invalid provider id", func(d map[string][]byte) { d[metaPath] = mustJSON(t, testMeta(testSnapshot(2), "../bad")) }},
 		{"missing promised shard", func(d map[string][]byte) { delete(d, providerPath) }},
