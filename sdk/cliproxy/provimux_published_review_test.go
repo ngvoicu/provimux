@@ -33,15 +33,15 @@ func provimuxReviewLoad(t *testing.T, providers ...readings.ProviderReadings) {
 	}
 }
 
-// provimuxReviewRow is an offer row that states every field, each different from the catalog model's.
-func provimuxReviewRow(raw *ModelInfo) readings.Offer {
+// provimuxReviewRow is a reading that states every field, each different from the catalog model's.
+func provimuxReviewRow(raw *ModelInfo) provimuxTestRow {
 	window := int64(provimuxFirstPositive(raw.ContextLength, raw.InputTokenLimit)*2 + 1000)
 	output := int64(provimuxFirstPositive(raw.MaxCompletionTokens, raw.OutputTokenLimit)/2 + 1)
-	return readings.Offer{
+	return provimuxTestRow{
 		ID:               raw.ID,
 		Name:             provimuxStr(raw.DisplayName + " (providers.dev)"),
-		ContextWindow:    &window,
-		MaxOutput:        &output,
+		Window:           &window,
+		Output:           &output,
 		InputModalities:  []string{"text", "pdf"},
 		OutputModalities: []string{"text", "image"},
 	}
@@ -114,7 +114,7 @@ func provimuxOutputOf(model *ModelInfo) int {
 // model through the channel lookup, against what the lookup gave before the catalog load.
 func provimuxReviewSection(t *testing.T, section, channel, provider string, ids ...string) {
 	t.Helper()
-	var rows []readings.Offer
+	var rows []provimuxTestRow
 	var raws, before []*ModelInfo
 	for _, model := range provimuxReviewCatalog(section) {
 		if len(ids) > 0 && !containsFold(ids, model.ID) {
@@ -131,7 +131,7 @@ func provimuxReviewSection(t *testing.T, section, channel, provider string, ids 
 	if len(raws) == 0 {
 		t.Fatalf("%s: no catalog model of %v", section, ids)
 	}
-	provimuxReviewLoad(t, provimuxV2Provider(provider, rows...))
+	provimuxReviewLoad(t, provimuxV3Provider(provider, rows...))
 	for i, raw := range raws {
 		// What a reader saw without providers.dev (the catalog, or the definition Provimux keeps in code for
 		// the same id) must be what it sees with it.
@@ -174,8 +174,8 @@ func TestProvimuxReviewGeminiArgonOutputUnchanged(t *testing.T) {
 		func(m *ModelInfo) bool { return provimuxOutputOf(m) > 1 })
 	output := int64(provimuxOutputOf(raw) / 2)
 	row := provimuxReviewRow(raw)
-	row.MaxOutput = &output
-	provimuxReviewLoad(t, provimuxV2Provider("google", row))
+	row.Output = &output
+	provimuxReviewLoad(t, provimuxV3Provider("google", row))
 	for _, channel := range []string{"aistudio", "gemini"} {
 		if seen := registry.LookupStaticModelInfoByChannel(raw.ID, channel); seen != nil && provimuxOutputOf(seen) != provimuxOutputOf(raw) {
 			t.Fatalf("%s %s output = %d/%d, catalog %d/%d", channel, raw.ID, seen.MaxCompletionTokens, seen.OutputTokenLimit,
@@ -195,8 +195,8 @@ func TestProvimuxReviewCodex61WindowUnchanged(t *testing.T) {
 		func(m *ModelInfo) bool { return m.ContextLength > 0 })
 	window := int64(raw.ContextLength*4 + 1000)
 	row := provimuxReviewRow(raw)
-	row.ContextWindow = &window
-	provimuxReviewLoad(t, provimuxV2Provider("openai-codex", row))
+	row.Window = &window
+	provimuxReviewLoad(t, provimuxV3Provider("openai-codex", row))
 	for name, models := range map[string][]*ModelInfo{"pro": registry.GetCodexProModels(), "plus": registry.GetCodexPlusModels(), "team": registry.GetCodexTeamModels()} {
 		for _, model := range models {
 			if model.ID == raw.ID {
@@ -221,16 +221,15 @@ func TestProvimuxReviewXAIAndCopilotUnchanged(t *testing.T) {
 }
 
 // providers.dev still fills a gap both leave: a catalog model without a window or output limit (Vertex's
-// Imagen models, imagen-4.0-ultra-generate-001 when written, taken from the catalog) takes the row's, with a
-// smaller max_input as the window; its name stays the catalog's.
+// Imagen models, imagen-4.0-ultra-generate-001 when written, taken from the catalog) takes the reading's safe
+// input window and output limit; its name stays the catalog's.
 func TestProvimuxReviewGapsAreFilled(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
 	raw := provimuxCatalogModel(t, "vertex", provimuxReviewRawCatalog("vertex"), "imagen-4.0-ultra-generate-001", "without a window or an output limit",
 		func(m *ModelInfo) bool { return provimuxWindowOf(m) == 0 && provimuxOutputOf(m) == 0 })
-	provimuxReviewLoad(t, provimuxV2Provider("google-vertex", readings.Offer{
-		ID: raw.ID, ContextWindow: provimuxInt64(8192), MaxInput: provimuxInt64(4096), MaxOutput: provimuxInt64(2048),
-		Name: provimuxStr("other"),
+	provimuxReviewLoad(t, provimuxV3Provider("google-vertex", provimuxTestRow{
+		ID: raw.ID, Window: provimuxInt64(4096), Output: provimuxInt64(2048), Name: provimuxStr("other"),
 	}))
 	seen := registry.LookupStaticModelInfoByChannel(raw.ID, "vertex")
 	if seen == nil || provimuxFirstPositive(seen.ContextLength, seen.InputTokenLimit) != 4096 ||
@@ -240,18 +239,18 @@ func TestProvimuxReviewGapsAreFilled(t *testing.T) {
 }
 
 // Learned models: providers.dev never supplies the thinking block (the vendor's list's, or none); a
-// max_output not below the window is refused; a smaller max_input is the window.
+// max_output not below the window is refused; the reading's safe input window is the window.
 func TestProvimuxReviewLearnedModelGuards(t *testing.T) {
 	provimuxLiveReset(t)
 	provimuxPublishedReset(t)
-	provimuxReviewLoad(t, provimuxV2Provider("devin",
-		readings.Offer{ID: "no-window", ContextWindow: provimuxInt64(1000000), MaxInput: provimuxInt64(800000), MaxOutput: provimuxInt64(900000)},
-		readings.Offer{ID: "has-thinking", MaxOutput: provimuxInt64(1000)},
+	provimuxReviewLoad(t, provimuxV3Provider("devin",
+		provimuxTestRow{ID: "no-window", Window: provimuxInt64(800000), Output: provimuxInt64(900000)},
+		provimuxTestRow{ID: "has-thinking", Output: provimuxInt64(1000)},
 	))
 
 	got := provimuxComposeLearned("devin", &ModelInfo{ID: "no-window", Type: "devin"})
 	if got.ContextLength != 800000 {
-		t.Errorf("a smaller max_input is the window: %d", got.ContextLength)
+		t.Errorf("the safe input window is the window: %d", got.ContextLength)
 	}
 	if got.MaxCompletionTokens != 0 {
 		t.Errorf("a max_output not below the window is refused: %d", got.MaxCompletionTokens)
@@ -281,14 +280,14 @@ func TestProvimuxReviewLearnedGeminiGetsNoLevels(t *testing.T) {
 	provimuxPublishedReset(t)
 	ids := []string{"gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.1-pro-preview-customtools", "gemini-3-pro-image",
 		"gemini-nano-banana-2.1", "gemini-robotics-er-2-preview"}
-	var rows []readings.Offer
+	var rows []provimuxTestRow
 	for _, id := range ids {
-		rows = append(rows, readings.Offer{
-			ID: id, ContextWindow: provimuxInt64(1048576), MaxOutput: provimuxInt64(65536),
+		rows = append(rows, provimuxTestRow{
+			ID: id, Window: provimuxInt64(1048576), Output: provimuxInt64(65536),
 			InputModalities: []string{"text", "image"}, OutputModalities: []string{"text"},
 		})
 	}
-	provimuxReviewLoad(t, provimuxV2Provider("google", rows...))
+	provimuxReviewLoad(t, provimuxV3Provider("google", rows...))
 	for _, id := range ids {
 		got := provimuxComposeLearned("gemini", &ModelInfo{ID: id, Type: "gemini", DisplayName: id, InputTokenLimit: 1048576, ContextLength: 1048576})
 		if got.Thinking != nil || got.NativeCapabilities != nil {
@@ -315,8 +314,8 @@ func TestProvimuxReviewColdStartFirstLogin(t *testing.T) {
 	t.Setenv("WRITABLE_PATH", "")
 	window, output := 4096, 1024
 	generated := liveModelListNow().UTC().Add(-time.Hour).Truncate(time.Second)
-	provimuxSeedReadingsCache(t, dir, generated, provimuxV2Provider("google-vertex", readings.Offer{
-		ID: raw.ID, ContextWindow: provimuxInt64(int64(window)), MaxOutput: provimuxInt64(int64(output)),
+	provimuxSeedReadingsCache(t, dir, generated, provimuxV3Provider("google-vertex", provimuxTestRow{
+		ID: raw.ID, Window: provimuxInt64(int64(window)), Output: provimuxInt64(int64(output)),
 	}))
 	cfg := &config.Config{}
 	cfg.Models.PublishedLists = new(true)

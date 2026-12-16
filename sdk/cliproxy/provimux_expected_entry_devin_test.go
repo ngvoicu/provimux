@@ -12,36 +12,16 @@ import (
 
 func buildDevinTestCatalog(t *testing.T, specs []struct {
 	entry    string
-	offerID  string
 	variants []string
 }) *readings.Catalog {
 	t.Helper()
-	byEntry := map[string]*readings.Reading{}
-	order := make([]string, 0, len(specs))
-	for pos, spec := range specs {
-		r, ok := byEntry[spec.entry]
-		if !ok {
-			reading := provimuxTestReading("devin", spec.entry, nil, nil)
-			byEntry[spec.entry] = &reading
-			r = byEntry[spec.entry]
-			order = append(order, spec.entry)
-		}
-		r.Offers = append(r.Offers, readings.Offer{
-			ID:       spec.offerID,
-			Position: pos,
-			Entry:    &readings.EntryLink{Provider: "devin", Model: spec.entry},
-			Variants: spec.variants,
-		})
+	list := make([]readings.Reading, 0, len(specs))
+	for _, spec := range specs {
+		reading := provimuxTestReading("devin", spec.entry, nil, nil)
+		reading.Variants = spec.variants
+		list = append(list, reading)
 	}
-	list := make([]readings.Reading, 0, len(order))
-	for _, entry := range order {
-		list = append(list, *byEntry[entry])
-	}
-	return provimuxBuildTestCatalog(t, readings.ProviderReadings{
-		Provider: "devin",
-		Listing:  &readings.Listing{Basis: "api"},
-		Readings: list,
-	})
+	return provimuxBuildTestCatalog(t, readings.ProviderReadings{Provider: "devin", Readings: list})
 }
 
 func registerDevinOAuth(t *testing.T, h *sentHarness, id string, attrs map[string]string, meta map[string]any, models ...*registry.ModelInfo) *coreauth.Auth {
@@ -86,22 +66,18 @@ func TestProvimuxExpectedEntryDevinDirectAndProtocol3(t *testing.T) {
 	h := newSentHarness(t, sentMatrixConfig)
 	cat := buildDevinTestCatalog(t, []struct {
 		entry    string
-		offerID  string
 		variants []string
 	}{
 		{
 			entry:    "claude-fable-5-2",
-			offerID:  "claude-fable-5-2",
 			variants: []string{"claude-fable-5-2-low", "claude-fable-5-2-medium", "claude-fable-5-2-high", "claude-fable-5-2-xhigh", "claude-fable-5-2-max"},
 		},
 		{
 			entry:    "swe-2-1",
-			offerID:  "swe-2-1",
 			variants: []string{"swe-2-1-low", "swe-2-1-medium", "swe-2-1-high", "swe-2-1-xhigh", "swe-2-1-max"},
 		},
 		{
 			entry:    "swe-2-1-lightning",
-			offerID:  "swe-2-1-lightning",
 			variants: []string{"swe-2-1-low-lightning", "swe-2-1-medium-lightning", "swe-2-1-high-lightning", "swe-2-1-xhigh-lightning", "swe-2-1-max-lightning"},
 		},
 	})
@@ -152,12 +128,10 @@ func TestProvimuxExpectedEntryDevinDirectAndProtocol3(t *testing.T) {
 func TestProvimuxExpectedEntryDevinForkedAliasAndForceMapping(t *testing.T) {
 	cat := buildDevinTestCatalog(t, []struct {
 		entry    string
-		offerID  string
 		variants []string
 	}{
 		{
 			entry:    "claude-fable-5-2",
-			offerID:  "claude-fable-5-2",
 			variants: []string{"claude-fable-5-2-low", "claude-fable-5-2-medium", "claude-fable-5-2-high", "claude-fable-5-2-xhigh", "claude-fable-5-2-max"},
 		},
 	})
@@ -212,15 +186,15 @@ func TestProvimuxExpectedEntryDevinFailClosedCases(t *testing.T) {
 		}
 	})
 
-	t.Run("empty variants", func(t *testing.T) {
+	t.Run("no variants", func(t *testing.T) {
 		h := newSentHarness(t, sentMatrixConfig)
 		provimuxSetTestCatalog(t, h, buildDevinTestCatalog(t, []struct {
-			entry, offerID string
-			variants       []string
+			entry    string
+			variants []string
 		}{
-			{entry: "claude-fable-5-2", offerID: "claude-fable-5-2", variants: []string{}},
+			{entry: "claude-fable-5-2", variants: nil},
 		}))
-		auth := registerDevinOAuth(t, h, "devin-empty-variants", nil, nil, devinModelInfo("devin/claude-fable-5-2"))
+		auth := registerDevinOAuth(t, h, "devin-no-variants", nil, nil, devinModelInfo("devin/claude-fable-5-2"))
 		if got := h.service.coreManager.ProvimuxExpectedEntry(auth, "devin/claude-fable-5-2"); got != "" {
 			t.Fatalf("got %q, want empty", got)
 		}
@@ -229,11 +203,11 @@ func TestProvimuxExpectedEntryDevinFailClosedCases(t *testing.T) {
 	t.Run("missing one effort variant", func(t *testing.T) {
 		h := newSentHarness(t, sentMatrixConfig)
 		provimuxSetTestCatalog(t, h, buildDevinTestCatalog(t, []struct {
-			entry, offerID string
-			variants       []string
+			entry    string
+			variants []string
 		}{
-			{entry: "claude-fable-5-2", offerID: "claude-fable-5-2", variants: []string{"claude-fable-5-2-low", "claude-fable-5-2-medium", "claude-fable-5-2-high", "claude-fable-5-2-xhigh"}},
-			{entry: "swe-2-1-lightning", offerID: "swe-2-1-lightning", variants: []string{"swe-2-1-low-lightning", "swe-2-1-medium-lightning", "swe-2-1-high-lightning", "swe-2-1-xhigh-lightning"}},
+			{entry: "claude-fable-5-2", variants: []string{"claude-fable-5-2-low", "claude-fable-5-2-medium", "claude-fable-5-2-high", "claude-fable-5-2-xhigh"}},
+			{entry: "swe-2-1-lightning", variants: []string{"swe-2-1-low-lightning", "swe-2-1-medium-lightning", "swe-2-1-high-lightning", "swe-2-1-xhigh-lightning"}},
 		}))
 		auth := registerDevinOAuth(t, h, "devin-missing-max", nil, nil,
 			devinModelInfo("devin/claude-fable-5-2"),
@@ -249,11 +223,11 @@ func TestProvimuxExpectedEntryDevinFailClosedCases(t *testing.T) {
 	t.Run("variants split across two entries", func(t *testing.T) {
 		h := newSentHarness(t, sentMatrixConfig)
 		provimuxSetTestCatalog(t, h, buildDevinTestCatalog(t, []struct {
-			entry, offerID string
-			variants       []string
+			entry    string
+			variants []string
 		}{
-			{entry: "claude-fable-5-2", offerID: "claude-fable-5-2", variants: []string{"claude-fable-5-2-low", "claude-fable-5-2-medium", "claude-fable-5-2-high", "claude-fable-5-2-xhigh"}},
-			{entry: "claude-fable-5-2-max-tier", offerID: "claude-fable-5-2-max-tier", variants: []string{"claude-fable-5-2-max"}},
+			{entry: "claude-fable-5-2", variants: []string{"claude-fable-5-2-low", "claude-fable-5-2-medium", "claude-fable-5-2-high", "claude-fable-5-2-xhigh"}},
+			{entry: "claude-fable-5-2-max-tier", variants: []string{"claude-fable-5-2-max"}},
 		}))
 		auth := registerDevinOAuth(t, h, "devin-split-entries", nil, nil, devinModelInfo("devin/claude-fable-5-2"))
 		if got := h.service.coreManager.ProvimuxExpectedEntry(auth, "devin/claude-fable-5-2"); got != "" {
@@ -264,10 +238,10 @@ func TestProvimuxExpectedEntryDevinFailClosedCases(t *testing.T) {
 	t.Run("private alias absent from catalog", func(t *testing.T) {
 		h := newSentHarness(t, sentMatrixConfig)
 		provimuxSetTestCatalog(t, h, buildDevinTestCatalog(t, []struct {
-			entry, offerID string
-			variants       []string
+			entry    string
+			variants []string
 		}{
-			{entry: "claude-haiku-4-5", offerID: "claude-haiku-4-5", variants: []string{}},
+			{entry: "claude-haiku-4-5", variants: nil},
 		}))
 		auth := registerDevinOAuth(t, h, "devin-private-alias", nil, nil, devinModelInfo("devin/claude-haiku-4-5"))
 		if got := h.service.coreManager.ProvimuxExpectedEntry(auth, "devin/claude-haiku-4-5"); got != "" {
@@ -278,10 +252,10 @@ func TestProvimuxExpectedEntryDevinFailClosedCases(t *testing.T) {
 	t.Run("claude-opus-4-6-1m missing thinking-1m variant", func(t *testing.T) {
 		h := newSentHarness(t, sentMatrixConfig)
 		bareOnly := buildDevinTestCatalog(t, []struct {
-			entry, offerID string
-			variants       []string
+			entry    string
+			variants []string
 		}{
-			{entry: "claude-opus-4-6-1m", offerID: "claude-opus-4-6-1m", variants: []string{}},
+			{entry: "claude-opus-4-6-1m", variants: nil},
 		})
 		provimuxSetTestCatalog(t, h, bareOnly)
 		if uid := helps.ResolveDevinChatModelUID("devin/claude-opus-4-6-1m", "", 0); uid != "claude-opus-4-6-1m" {
@@ -303,10 +277,10 @@ func TestProvimuxExpectedEntryDevinFailClosedCases(t *testing.T) {
 			}
 		}
 		withThinking := buildDevinTestCatalog(t, []struct {
-			entry, offerID string
-			variants       []string
+			entry    string
+			variants []string
 		}{
-			{entry: "claude-opus-4-6-1m", offerID: "claude-opus-4-6-1m", variants: []string{"claude-opus-4-6-thinking-1m"}},
+			{entry: "claude-opus-4-6-1m", variants: []string{"claude-opus-4-6-thinking-1m"}},
 		})
 		provimuxSetTestCatalog(t, h, withThinking)
 		if got := h.service.coreManager.ProvimuxExpectedEntry(auth, "devin/claude-opus-4-6-1m"); got != "devin/claude-opus-4-6-1m" {
@@ -318,10 +292,10 @@ func TestProvimuxExpectedEntryDevinFailClosedCases(t *testing.T) {
 		h := newSentHarness(t, sentMatrixConfig)
 		withFast := append(append([]string(nil), fableAll...), "claude-fable-5-2-fast", "claude-fable-5-2-medium-fast", "claude-fable-5-2-high-fast")
 		provimuxSetTestCatalog(t, h, buildDevinTestCatalog(t, []struct {
-			entry, offerID string
-			variants       []string
+			entry    string
+			variants []string
 		}{
-			{entry: "claude-fable-5-2", offerID: "claude-fable-5-2", variants: withFast},
+			{entry: "claude-fable-5-2", variants: withFast},
 		}))
 		fastModels := []string{
 			"devin/claude-fable-5-2-fast",
@@ -365,10 +339,10 @@ func TestProvimuxExpectedEntryDevinFailClosedCases(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				h := newSentHarness(t, sentMatrixConfig)
 				provimuxSetTestCatalog(t, h, buildDevinTestCatalog(t, []struct {
-					entry, offerID string
-					variants       []string
+					entry    string
+					variants []string
 				}{
-					{entry: "claude-fable-5-2", offerID: "claude-fable-5-2", variants: fableAll},
+					{entry: "claude-fable-5-2", variants: fableAll},
 				}))
 				auth := registerDevinOAuth(t, h, "devin-host-check", tc.attrs, tc.meta, devinModelInfo("devin/claude-fable-5-2"))
 				if got := h.service.coreManager.ProvimuxExpectedEntry(auth, "devin/claude-fable-5-2"); got != "" {

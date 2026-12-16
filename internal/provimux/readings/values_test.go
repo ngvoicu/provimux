@@ -10,29 +10,21 @@ func i64p(v int64) *int64 { return &v }
 
 func valuesTestReading(provider, model string, win, out *int64, levels, inputs []string) Reading {
 	perUse := "per_use"
+	limit := func(value *int64) *Limit {
+		if value == nil {
+			return nil
+		}
+		return &Limit{Value: value, Source: "providers.dev"}
+	}
 	r := Reading{
-		Provider: provider,
-		Model:    model,
-		Name:     model,
-		Entry:    true,
-		Limits: Limits{
-			InputWindow: win,
-			MaxOutput:   out,
-		},
-		Controls: map[string]Control{
-			"cache.retention": {Support: "unsupported"},
-			"service_tier":    {Support: "unsupported"},
-		},
-		Cache: Cache{
-			Support: "no",
-			Regimes: CacheTable{{Value: nil}},
-		},
-		Pricing: Pricing{
-			Billing: Table[*string]{{Value: &perUse}},
-		},
+		Model:  model,
+		Name:   model,
+		Limits: Limits{InputWindow: limit(win), MaxOutput: limit(out)},
+		Cache:  Cache{Support: "no"},
+		Price:  Price{Billing: Table[*string]{{Value: &perUse}}},
 	}
 	if levels != nil {
-		r.APIs = map[string]API{"responses": {EffortLevels: levels}}
+		r.APIs, r.EffortLevels = []string{"responses"}, levels
 	}
 	if inputs != nil {
 		r.Modalities.Input = inputs
@@ -42,7 +34,7 @@ func valuesTestReading(provider, model string, win, out *int64, levels, inputs [
 
 func TestCatalogValuesOfConservativeCombination(t *testing.T) {
 	// date-safe: synthetic catalog snapshot timestamp for unit tests.
-	snap := Snapshot{ContractVersion: 2, DatasetVersion: "ds-test", GeneratedAt: Instant("2026-01-02T00:00:00Z")}
+	snap := Snapshot{ContractVersion: 3, DatasetVersion: "ds-test", GeneratedAt: Instant("2026-01-02T00:00:00Z")}
 	cat, err := BuildCatalog(snap, ProviderReadings{
 		Provider: "anthropic",
 		Readings: []Reading{
@@ -92,17 +84,11 @@ func TestCatalogValuesOfConservativeCombination(t *testing.T) {
 
 func TestCatalogResolveEntryModel(t *testing.T) {
 	// date-safe: synthetic catalog snapshot timestamp for unit tests.
-	snap := Snapshot{ContractVersion: 2, DatasetVersion: "ds-test", GeneratedAt: Instant("2026-01-02T00:00:00Z")}
+	snap := Snapshot{ContractVersion: 3, DatasetVersion: "ds-test", GeneratedAt: Instant("2026-01-02T00:00:00Z")}
 	devinR := valuesTestReading("devin", "swe-2-1", nil, nil, nil, nil)
-	devinR.Offers = []Offer{{
-		ID:       "swe-2-1",
-		Position: 0,
-		Entry:    &EntryLink{Provider: "devin", Model: "swe-2-1"},
-		Variants: []string{"swe-2-1-high"},
-	}}
+	devinR.Variants = []string{"swe-2-1-high"}
 	cat, err := BuildCatalog(snap, ProviderReadings{
 		Provider: "devin",
-		Listing:  &Listing{Basis: "api"},
 		Readings: []Reading{devinR},
 	})
 	if err != nil {
