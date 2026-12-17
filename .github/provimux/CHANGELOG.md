@@ -5,6 +5,37 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.25-pmx.3 (2026-12-17)
+
+- **Google AI Ultra answers name `google-ai-ultra/<model>`:** An answer from a `google-ultra` login and the
+  expected entry of its routes now name the providers.dev entry `google-ai-ultra/<model>` where the login's
+  executor sends to the Gemini API's host (`generativelanguage.googleapis.com`, https, default port) signed
+  with the login's token. A relay, another host or port, http, Vertex's host or a credential that is not a
+  login names none, and a Gemini key on that host is still `google`'s. Provimux now also fetches the
+  `google-ai-ultra` readings.
+- **providers.dev API v3 only:** The readings catalog comes from `GET https://providers.dev/api/v3/meta` and
+  `GET https://providers.dev/api/v3/readings/{provider}` (contract 3); the v2 reader is gone. The read-only
+  mirror moves in place to `GET /v1/provimux/readings/v3/meta` and
+  `GET /v1/provimux/readings/v3/readings/:provider`, and the v2 mirror routes are removed. Console values,
+  the model registry's gap fill and Savings read each reading's single `limits.input_window` and
+  `limits.max_output`, with no offer fallback. `readings/current.json` is now format 2: a format 1 file
+  from an earlier release is refused at start and replaced by the next refresh. Savings still reads saved
+  receipts of contract 2 and 3 and writes new ones with contract 3. Over pinned v3 readings the model
+  registry is unchanged against v8.1.25-pmx.2.
+- **Keeper pin refuses a send once the account's billing flipped:** A Claude subscription can move between
+  its plan allowance and usage credits on the same credential. When an answer on the same account and model
+  has stated the other billing (`included` ↔ `usage_credits`) since the ordinary answer a keeper quoted, a
+  pinned `POST /v1/provimux/keeper/messages` is refused with the reserved `412` before any upstream request.
+  Unknown billing on either side sends as before. A guarded keeper answer now carries
+  `provimux_billing_mode` (`"included"`, `"usage_credits"` or `null`) beside `provimux_account` on its
+  `message_stop` or JSON Message, as that answer's own response headers state it, so a flip that happened
+  upstream during idle is reported on that answer, and the next keeper send quoting the same ordinary answer
+  is refused with `412`. An upstream terminal or Message that already carries `provimux_billing_mode` is
+  rejected like a spoofed `provimux_account`. `.github/provimux/design/keeper-pin.md` says what a client
+  does with each stamp.
+
+No CLIProxyAPI base change (still built on v8.1.25).
+
 ## v8.1.25-pmx.2 (2026-12-14)
 
 - **Release dates in the console's model answers:** `GET /v8/management/provimux/model-routes` gives each
