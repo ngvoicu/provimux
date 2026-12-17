@@ -79,19 +79,14 @@ func (m *Manager) provimuxDispatch(ctx context.Context, auth *Auth, exec Provide
 			if settled.Facts.BillingMode == nil {
 				return
 			}
-			target := calledName
-			if target == "" {
-				target = strings.TrimSpace(settled.Record.Alias)
+			called := calledName
+			if called == "" {
+				called = strings.TrimSpace(settled.Record.Alias)
 			}
-			if target == "" {
-				target = model
+			if called == "" {
+				called = model
 			}
-			if recHooks := provimuxAnsweredRecord.Load(); recHooks != nil && target != "" {
-				if normalized := recHooks.name(bound.ID, target); normalized != "" {
-					target = normalized
-				}
-			}
-			m.recordProvimuxBillingMode(capturedGen, target, *settled.Facts.BillingMode)
+			m.recordProvimuxBillingMode(capturedGen, provimuxBillingName(bound.ID, called), *settled.Facts.BillingMode)
 		}
 	}
 	return executor.WithProvimuxDispatch(ctx, cfg)
