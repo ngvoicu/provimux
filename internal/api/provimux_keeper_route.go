@@ -15,10 +15,14 @@ func provimuxProtocolIngress(next http.Handler) http.Handler {
 	})
 }
 
-const keeperBadHeader = `{"type":"error","error":{"type":"invalid_request_error","message":"Expected one valid X-Provimux-Keeper-Pin on the keeper Messages route."}}`
+const keeperBadHeader = `{"type":"error","error":{"type":"invalid_request_error","message":"Expected one valid X-Provimux-Keeper-Pin on a keeper route."}}`
 
 func provimuxKeeperRequest(r *http.Request) bool {
-	return r != nil && r.URL != nil && r.Method == http.MethodPost && r.URL.EscapedPath() == keeperpin.Path
+	if r == nil || r.URL == nil || r.Method != http.MethodPost {
+		return false
+	}
+	_, keeper := keeperpin.PathProtocol(r.URL.EscapedPath())
+	return keeper
 }
 
 func provimuxReadingsRequest(c *gin.Context) bool {

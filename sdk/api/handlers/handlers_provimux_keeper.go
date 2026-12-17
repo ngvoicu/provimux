@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
@@ -13,9 +14,20 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
-const keeperTurnKey = "provimux.keeper.messages.turn"
+const keeperTurnKey = "provimux.keeper.turn"
 
-func (h *BaseAPIHandler) ProvimuxKeeperTurn(c *gin.Context, original []byte) *coreauth.KeeperTurn {
+// keeperOrdinaryPaths are the ordinary routes whose answers a keeper of each
+// protocol can pin. Every route that serves an ordinary answer of a protocol
+// records and clears its rows, so a pin never trusts a superseded answer.
+var keeperOrdinaryPaths = map[string]string{
+	"/v1/messages":                 keeperpin.Messages,
+	"/v1/responses":                keeperpin.Responses,
+	"/backend-api/codex/responses": keeperpin.Responses,
+}
+
+// ProvimuxKeeperTurn reads the caller, public model and conversation of a
+// request of protocol from the original body, before any rewriting.
+func (h *BaseAPIHandler) ProvimuxKeeperTurn(c *gin.Context, original []byte, protocol string) *coreauth.KeeperTurn {
 	if h.AuthManager == nil || !logging.ProvimuxAnsweredBy() {
 		return nil
 	}
@@ -23,15 +35,20 @@ func (h *BaseAPIHandler) ProvimuxKeeperTurn(c *gin.Context, original []byte) *co
 	if model.Type != ojson.String || len(model.String()) > 1024 {
 		return nil
 	}
-	id, valid := session.ProvimuxKeeperIdentity(c.Request.Header, original)
-	return h.AuthManager.ProvimuxKeeperTurn(requestCallerScope(c), model.String(), id, valid)
+	identity := session.ProvimuxKeeperIdentity
+	if protocol == keeperpin.Responses {
+		identity = session.ProvimuxKeeperResponsesIdentity
+	}
+	id, valid := identity(c.Request.Header, original)
+	return h.AuthManager.ProvimuxKeeperTurn(requestCallerScope(c), model.String(), protocol, id, valid)
 }
 
 func (h *BaseAPIHandler) ObserveProvimuxKeeperTurn(c *gin.Context, original []byte) *coreauth.KeeperTurn {
-	if c.FullPath() != "/v1/messages" {
+	protocol, ordinary := keeperOrdinaryPaths[c.FullPath()]
+	if !ordinary {
 		return nil
 	}
-	turn := h.ProvimuxKeeperTurn(c, original)
+	turn := h.ProvimuxKeeperTurn(c, original, protocol)
 	if turn != nil {
 		c.Set(keeperTurnKey, turn)
 	}
@@ -47,7 +64,7 @@ func ObservedProvimuxKeeperTurn(c *gin.Context) *coreauth.KeeperTurn {
 	return turn
 }
 
-func WithKeeperMessagesObservation(c *gin.Context, ctx context.Context) context.Context {
+func WithKeeperObservation(c *gin.Context, ctx context.Context) context.Context {
 	if ObservedProvimuxKeeperTurn(c) != nil {
 		return keeperpin.WithObservation(ctx)
 	}
@@ -61,9 +78,10 @@ func offerProvimuxKeeperWinner(c *gin.Context, statement logging.AuthStatement) 
 	}
 }
 
-// ExecuteProvimuxKeeperMessages shares the native route's access and request
-// options. It takes the constrained dispatch before any pluggable route code.
-func (h *BaseAPIHandler) ExecuteProvimuxKeeperMessages(ctx context.Context, turn *coreauth.KeeperTurn, quote keeperpin.Quote, model string, body []byte, alt string, stream bool, released func()) (coreauth.KeeperResult, error) {
+// ExecuteProvimuxKeeper shares the native route's access and request options
+// for a request in format. It takes the constrained dispatch before any
+// pluggable route code.
+func (h *BaseAPIHandler) ExecuteProvimuxKeeper(ctx context.Context, turn *coreauth.KeeperTurn, quote keeperpin.Quote, format translator.Format, model string, body []byte, alt string, stream bool, released func()) (coreauth.KeeperResult, error) {
 	if turn == nil || h.AuthManager == nil || h.AuthManager.HomeEnabled() {
 		return coreauth.KeeperResult{}, keeperpin.ErrRefused
 	}
@@ -71,16 +89,45 @@ func (h *BaseAPIHandler) ExecuteProvimuxKeeperMessages(ctx context.Context, turn
 	if routeErr != nil {
 		return coreauth.KeeperResult{}, keeperpin.ErrRefused
 	}
-	providers = adjustExecutionProvidersForEntryProtocol(translator.FormatClaude.String(), providers)
+	providers = adjustExecutionProvidersForEntryProtocol(format.String(), providers)
 	meta := requestExecutionMetadata(ctx)
 	meta[executor.RequestedModelMetadataKey] = model
-	setReasoningEffortMetadata(meta, translator.FormatClaude.String(), normalized, body)
+	setReasoningEffortMetadata(meta, format.String(), normalized, body)
 	setServiceTierMetadata(meta, body)
 	setGenerateMetadata(meta, body)
 	opts := executor.Options{
-		Stream: stream, Alt: alt, SourceFormat: translator.FormatClaude, ResponseFormat: translator.FormatClaude,
+		Stream: stream, Alt: alt, SourceFormat: format, ResponseFormat: format,
 		OriginalRequest: body, Headers: modelExecutionHeaders(ctx, nil), Query: modelExecutionQuery(ctx, nil), Metadata: meta,
 	}
 	ctx = coreauth.WithFreshRequestContinuitySession(enrichContextWithSessionHierarchy(ctx, opts.Headers, body, meta))
-	return h.AuthManager.ExecuteKeeperMessages(ctx, turn, providers, executor.Request{Model: normalized, Payload: body}, opts, quote, released)
+	return h.AuthManager.ExecuteKeeper(ctx, turn, providers, executor.Request{Model: normalized, Payload: body}, opts, quote, released)
+}
+
+// OnKeeperResponseFinish hands delivery off to the writer that drains the body.
+func OnKeeperResponseFinish(w http.ResponseWriter, finish func(error)) bool {
+	for w != nil {
+		if buffered, ok := w.(interface{ OnFinish(func(error)) }); ok {
+			buffered.OnFinish(finish)
+			return true
+		}
+		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
+		}
+		w = unwrapper.Unwrap()
+	}
+	return false
+}
+
+// KeeperResponseHeaders keeps the upstream headers a guarded answer may pass
+// through, without any that describe the body the gateway rewrites.
+func (h *BaseAPIHandler) KeeperResponseHeaders(headers http.Header) http.Header {
+	if !PassthroughHeadersEnabled(h.CurrentConfig()) {
+		return nil
+	}
+	out := FilterUpstreamHeaders(headers)
+	for _, field := range []string{"Content-Type", "Content-Encoding", "Content-Length", "Content-Md5", "Digest", "Etag"} {
+		out.Del(field)
+	}
+	return out
 }

@@ -19,13 +19,57 @@ import (
 	session "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 )
 
+// keeperAuthority is one authority for every protocol's rows: a change to the
+// configuration or to any pinned provider's executor clears the whole table.
 type keeperAuthority struct {
-	Config, Executor uint64
+	Config, Claude, Codex uint64
 }
 
 type keeperKey struct {
-	Caller, Model string
-	Identity      session.KeeperIdentity
+	Caller, Model, Protocol string
+	Identity                session.KeeperIdentity
+}
+
+// keeperProtocol is what differs between the protocols a keeper pins
+// (keeper-pin.md, "Responses").
+type keeperProtocol struct {
+	provider string // the executor and scheduling provider of a pinned credential
+	host     string // the one upstream host a proved request goes to
+	// defaultRetention is what a quote without cache asserts on the wire.
+	defaultRetention string
+	// previous reads the continuation a request asks for; ok is false where a
+	// pin cannot follow it.
+	previous func(payload []byte) (id string, ok bool)
+	// vouch refuses, before anything is prepared, a credential whose sends
+	// could take another path than the one its wire proof covers.
+	vouch func(*Auth) bool
+}
+
+var keeperProtocols = map[string]keeperProtocol{
+	keeperpin.Messages: {provider: "claude", host: "api.anthropic.com", defaultRetention: "5m",
+		previous: func(payload []byte) (string, bool) {
+			return ojson.GetBytesNoCopy(payload, "thread.previous_message_id").String(), true
+		},
+		vouch: func(*Auth) bool { return true },
+	},
+	// The Codex HTTP executor drops previous_response_id from the wire, so a
+	// pin cannot prove the continuation it asks for.
+	keeperpin.Responses: {provider: "codex", host: "api.openai.com",
+		previous: func(payload []byte) (string, bool) {
+			return "", !ojson.GetBytesNoCopy(payload, "previous_response_id").Exists()
+		},
+		vouch: keeperOpenAIKey,
+	},
+}
+
+// keeperOpenAIKey accepts an OpenAI API key sent over plain HTTP to its own
+// API: no login, no WebSocket upgrade and no other base URL.
+func keeperOpenAIKey(a *Auth) bool {
+	websockets, _ := a.BoolOption("websockets")
+	httpToWebsockets, _ := a.BoolOption(AttributeHTTPToWebsockets)
+	return a.AuthKind() == AuthKindAPIKey && strings.TrimSpace(a.Attributes[AttributeAPIKey]) != "" &&
+		strings.TrimSuffix(strings.TrimSpace(a.Attributes["base_url"]), "/") == "https://api.openai.com/v1" &&
+		!websockets && !httpToWebsockets
 }
 
 // KeeperWinner is the private statement of the attempt supplying an answer.
@@ -67,8 +111,8 @@ type KeeperTurn struct {
 
 // ProvimuxKeeperTurn takes the identity and authority before model rewriting
 // or plugins can supply any request options or replace the answer.
-func (m *Manager) ProvimuxKeeperTurn(caller, model string, identity session.KeeperIdentity, valid bool) *KeeperTurn {
-	if m == nil || caller == "" || model == "" || !logging.ProvimuxAnsweredBy() {
+func (m *Manager) ProvimuxKeeperTurn(caller, model, protocol string, identity session.KeeperIdentity, valid bool) *KeeperTurn {
+	if _, known := keeperProtocols[protocol]; m == nil || caller == "" || model == "" || !known || !logging.ProvimuxAnsweredBy() {
 		return nil
 	}
 	if !valid {
@@ -77,11 +121,11 @@ func (m *Manager) ProvimuxKeeperTurn(caller, model string, identity session.Keep
 	m.mu.RLock()
 	authority := m.keeperAuthorityLocked()
 	m.mu.RUnlock()
-	return &KeeperTurn{manager: m, key: keeperKey{Caller: caller, Model: strings.Clone(model), Identity: identity}, authority: authority}
+	return &KeeperTurn{manager: m, key: keeperKey{Caller: caller, Model: strings.Clone(model), Protocol: protocol, Identity: identity}, authority: authority}
 }
 
 func (m *Manager) keeperAuthorityLocked() keeperAuthority {
-	return keeperAuthority{Config: m.keeperAnswers.configGeneration, Executor: m.executorRevisions["claude"]}
+	return keeperAuthority{Config: m.keeperAnswers.configGeneration, Claude: m.executorRevisions["claude"], Codex: m.executorRevisions["codex"]}
 }
 
 func (t *keeperAnswerTable) syncAuthority(authority keeperAuthority) {
@@ -93,6 +137,8 @@ func (t *keeperAnswerTable) syncAuthority(authority keeperAuthority) {
 	}
 }
 
+// conflicts ignores the protocol: an ambiguous answer on either protocol
+// clears every row of the conversation it could have superseded.
 func (k keeperKey) conflicts(other keeperKey) bool {
 	return k.Caller == other.Caller && k.Model == other.Model &&
 		(k.Identity.Session == "" || other.Identity.Session == "" || k.Identity == other.Identity)
@@ -279,22 +325,22 @@ func (m *Manager) keeperAnswerBilling(auth *Auth, headers http.Header, model str
 }
 
 // keeperCandidate reads the current authority and selector view under Manager.mu.
-func (m *Manager) keeperCandidate(ctx context.Context, authority keeperAuthority, id, model string, opts executor.Options) (*Auth, ProviderExecutor, bool) {
+func (m *Manager) keeperCandidate(ctx context.Context, protocol keeperProtocol, authority keeperAuthority, id, model string, opts executor.Options) (*Auth, ProviderExecutor, bool) {
 	if !logging.ProvimuxAnsweredBy() || m.keeperAuthorityLocked() != authority || m.HomeEnabled() {
 		return nil, nil, false
 	}
 	a := m.auths[id]
-	exec, found := m.executorLocked("claude")
+	exec, found := m.executorLocked(protocol.provider)
 	hooks := provimuxAnswerEntry.Load()
-	if !found || hooks == nil || hooks.kind(exec) != "claude" || a == nil ||
-		!hooks.vouch(a) || m.provimuxForeignTookPart(a, exec) || isAuthDisabled(a) ||
-		canonicalSchedulingProvider(executorKeyFromAuth(a)) != "claude" ||
+	if !found || hooks == nil || hooks.kind(exec) != protocol.provider || a == nil ||
+		!hooks.vouch(a) || !protocol.vouch(a) || m.provimuxForeignTookPart(a, exec) || isAuthDisabled(a) ||
+		canonicalSchedulingProvider(executorKeyFromAuth(a)) != protocol.provider ||
 		!authSelectionEligibilityForRequest(ctx, opts).allows(a, model) || authWeight(a) <= 0 ||
 		slices.Contains(homeExcludedAuthIDsFromMetadata(opts.Metadata), id) ||
 		!m.authSupportsRouteModel(registry.GetGlobalRegistry(), a, model) {
 		return nil, nil, false
 	}
-	_, available, err := m.availableAuthsForSelector(ctx, m.selector, []*Auth{a}, "claude", model, time.Now(), false, opts.Headers)
+	_, available, err := m.availableAuthsForSelector(ctx, m.selector, []*Auth{a}, protocol.provider, model, time.Now(), false, opts.Headers)
 	if err != nil || len(available) != 1 || hasLiveQuotaCooldown(a, m.selectionModelKeyForAuth(a, model), time.Now()) {
 		return nil, nil, false
 	}
@@ -307,42 +353,46 @@ func keeperCredentialMatches(a *Auth, row *keeperRow) bool {
 		(!strings.HasPrefix(row.winner.Marker, "s.") || a.CredentialVersion == row.winner.Version)
 }
 
-func keeperQuoteMatches(row *keeperRow, quote keeperpin.Quote, terms keeperpin.Terms) bool {
+func keeperQuoteMatches(protocol keeperProtocol, row *keeperRow, quote keeperpin.Quote, terms keeperpin.Terms) bool {
 	if row.winner.Marker != quote.Marker || row.winner.Entry != quote.Entry {
 		return false
 	}
 	ordinary := row.terms
-	if ordinary.Retention != terms.Retention || ordinary.Tier != terms.Tier || ordinary.Scope != terms.Scope {
+	if ordinary.Retention != terms.Retention || ordinary.Tier != terms.Tier || ordinary.Scope != terms.Scope || ordinary.Key != terms.Key {
 		return false
 	}
-	if quote.Cache == "" {
-		return terms.Retention == "5m" && !terms.Explicit && !ordinary.Explicit
+	if quote.Cache == "" && protocol.defaultRetention != "" {
+		return terms.Retention == protocol.defaultRetention && !terms.Explicit && !ordinary.Explicit
 	}
 	return terms.Retention == quote.Cache
 }
 
-// ExecuteKeeperMessages has no selector, router, plugin, Home or retry branch.
-// The native executor prepares the real request and commits admission only at
-// the private transport boundary.
-func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, providers []string, req executor.Request, opts executor.Options, quote keeperpin.Quote, released func()) (out KeeperResult, err error) {
+// ExecuteKeeper has no selector, router, plugin, Home or retry branch. The
+// native executor of the turn's protocol prepares the real request and commits
+// admission only at the private transport boundary.
+func (m *Manager) ExecuteKeeper(ctx context.Context, turn *KeeperTurn, providers []string, req executor.Request, opts executor.Options, quote keeperpin.Quote, released func()) (out KeeperResult, err error) {
 	if m == nil || turn == nil || turn.key.Identity.Session == "" || m.HomeEnabled() {
 		return out, keeperpin.ErrRefused
 	}
+	protocol := keeperProtocols[turn.key.Protocol]
 	providers = m.normalizeProviders(providers)
-	if !slices.Contains(providers, "claude") {
+	if !slices.Contains(providers, protocol.provider) {
 		return out, keeperpin.ErrRefused
 	}
 	book := &m.keeperAnswers
 	book.mu.Lock()
 	row := book.rows[turn.key]
-	if book.authority != turn.authority || !keeperLive(row, m.runtimeConfigSnapshot(), time.Now()) || !keeperQuoteMatches(row, quote, row.terms) {
+	if book.authority != turn.authority || !keeperLive(row, m.runtimeConfigSnapshot(), time.Now()) || !keeperQuoteMatches(protocol, row, quote, row.terms) {
 		book.mu.Unlock()
 		return out, keeperpin.ErrRefused
 	}
 	book.mu.Unlock()
 
 	original := req
-	previous := ojson.GetBytesNoCopy(original.Payload, "thread.previous_message_id").String()
+	previous, followable := protocol.previous(original.Payload)
+	if !followable {
+		return out, keeperpin.ErrRefused
+	}
 	originalPin := pinnedAuthIDFromMetadata(opts.Metadata)
 	// Resolve each continuation source separately before introducing any pin.
 	checkOwners := func() bool {
@@ -384,7 +434,7 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 	}
 	routeModel := req.Model
 	m.mu.RLock()
-	current, native, ok := m.keeperCandidate(ctx, turn.authority, row.winner.AuthID, routeModel, opts)
+	current, native, ok := m.keeperCandidate(ctx, protocol, turn.authority, row.winner.AuthID, routeModel, opts)
 	if ok {
 		current = current.Clone()
 	}
@@ -413,17 +463,17 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 	execCtx = keeperpin.WithAttempt(execCtx, attempt)
 	execCtx = m.newUpstreamAttemptContext(execCtx)
 	execCtx = context.WithValue(execCtx, keeperAttemptAuthorityKey{}, turn.authority)
-	execCtx = withUpstreamAttemptProvider(syncMetadataSessionToContext(execCtx, opts.Metadata), "claude")
+	execCtx = withUpstreamAttemptProvider(syncMetadataSessionToContext(execCtx, opts.Metadata), protocol.provider)
 
 	var admitted bool
 	var sequence uint64
 	attempt.Admit = func(wire *keeperpin.Wire) bool {
 		if admitted || wire.Previous != previous || wire.Model != row.winner.Model || wire.Signer != row.signer ||
-			!keeperQuoteMatches(row, quote, wire.Terms) || !checkOwners() {
+			!keeperQuoteMatches(protocol, row, quote, wire.Terms) || !checkOwners() {
 			return false
 		}
 		entry := provimuxAnswerEntry.Load().entry(m.ProvimuxCatalog(), prepared, executor.ProvimuxSentRequest{
-			Scheme: "https", Host: "api.anthropic.com", Signer: wire.Signer, Model: wire.Model,
+			Scheme: "https", Host: protocol.host, Signer: wire.Signer, Model: wire.Model,
 		})
 		if entry != quote.Entry {
 			return false
@@ -432,7 +482,7 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 		defer m.configCooldownMu.Unlock()
 		m.mu.RLock()
 		defer m.mu.RUnlock()
-		latest, _, eligible := m.keeperCandidate(execCtx, turn.authority, prepared.ID, routeModel, opts)
+		latest, _, eligible := m.keeperCandidate(execCtx, protocol, turn.authority, prepared.ID, routeModel, opts)
 		if !eligible || !keeperCredentialMatches(latest, row) || latest.CredentialVersion != prepared.CredentialVersion ||
 			latest.Generation != prepared.Generation || m.keeperBillingChanged(row, latest, turn.key.Model) {
 			return false
@@ -474,10 +524,10 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 		executor.ProvimuxFinishDispatch(execCtx, err == nil && execCtx.Err() == nil && !out.Response.Incomplete)
 		err = markUpstreamExecutionAttemptFromContext(execCtx, err)
 		if execCtx.Err() != nil {
-			m.recordCanceledUpstreamCooldown(execCtx, prepared, "claude", resultModel, routeModel, opts, err, false, sequence)
+			m.recordCanceledUpstreamCooldown(execCtx, prepared, protocol.provider, resultModel, routeModel, opts, err, false, sequence)
 			return KeeperResult{}, execCtx.Err()
 		}
-		result := Result{AuthID: prepared.ID, Provider: "claude", Model: resultModel, RouteModel: routeModel,
+		result := Result{AuthID: prepared.ID, Provider: protocol.provider, Model: resultModel, RouteModel: routeModel,
 			Options: opts, AccessToken: authAccessTokenForRequest(execCtx, prepared, opts.Headers), RefreshToken: authRefreshToken(prepared),
 			CredentialVersion: prepared.CredentialVersion, RegistrationEpoch: prepared.RegistrationEpoch, ExecutionSeq: sequence,
 			Success: err == nil, CompletedResponse: err == nil && !out.Response.Incomplete && isCompletedExecutionPayload(out.Response.Payload)}
@@ -491,7 +541,7 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 		m.MarkResult(execCtx, result)
 		if err != nil {
 			if errors.Is(err, keeperpin.ErrRefused) {
-				return KeeperResult{}, &Error{Code: "invalid_upstream_response", Message: "Claude execution failed after admission"}
+				return KeeperResult{}, &Error{Code: "invalid_upstream_response", Message: "keeper execution failed after admission"}
 			}
 			return KeeperResult{}, annotateTrustedRetryAfterByHint(err)
 		}
@@ -504,13 +554,14 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 	if opts.Stream {
 		if out.Stream == nil || out.Stream.Chunks == nil {
 			executor.ProvimuxFinishDispatch(execCtx, false)
-			return KeeperResult{}, &Error{Code: "invalid_upstream_stream", Message: "missing Claude stream"}
+			return KeeperResult{}, &Error{Code: "invalid_upstream_stream", Message: "missing keeper stream"}
 		}
-		out.Stream = m.wrapStreamResultWithCancel(execCtx, prepared, "claude", resultModel, routeModel, out.Stream.Headers, nil, out.Stream.Chunks, alias, false, opts, sequence, nil, execCtx)
+		out.Stream = m.wrapStreamResultWithCancel(execCtx, prepared, protocol.provider, resultModel, routeModel, out.Stream.Headers, nil, out.Stream.Chunks, alias, false, opts, sequence, nil, execCtx)
 	} else {
 		rewriteForceMappedResponse(&out.Response, alias)
+		// An incomplete JSON answer settles unconfirmed, so it has no receipt.
 		if out.Response.Incomplete {
-			return KeeperResult{}, &Error{Code: "incomplete_upstream_response", Message: "incomplete Claude response"}
+			return KeeperResult{}, &Error{Code: "incomplete_upstream_response", Message: "incomplete keeper response"}
 		}
 	}
 	opts.Metadata[executor.AnsweredAuthCallbackMetadataKey] = func(string, string, string) {}
