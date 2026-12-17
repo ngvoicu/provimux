@@ -2,6 +2,7 @@ package helps
 
 import (
 	"crypto/subtle"
+	"crypto/tls"
 	"errors"
 	"mime"
 	"net/http"
@@ -29,20 +30,53 @@ type KeeperClaudeRequest struct {
 	Track  func(*http.Client) *http.Client
 }
 
+// Do sends a Claude request at its keeper boundary. An ordinary attempt is
+// marked as attempted by the caller before it comes here.
 func (info KeeperClaudeRequest) Do(client *http.Client, req *http.Request, attempt *keeperpin.Attempt) (*http.Response, error) {
+	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove,
+		fresh: func(proxyutil.Setting) http.RoundTripper { return newClaudeCodeRoundTripper("") },
+	}.do(client, req, attempt)
+}
+
+// KeeperCodexRequest is the Codex HTTP executor's keeper boundary: an OpenAI
+// API key's Responses POST to api.openai.com.
+type KeeperCodexRequest struct {
+	Auth   *coreauth.Auth
+	Config *config.Config
+	Secret string
+	Body   []byte
+	Track  func(*http.Client) *http.Client
+}
+
+func (info KeeperCodexRequest) Do(client *http.Client, req *http.Request, attempt *keeperpin.Attempt) (*http.Response, error) {
+	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove, fresh: newKeeperOpenAITransport}.do(client, req, attempt)
+}
+
+// keeperWire is the send boundary every keeper protocol shares. An ordinary
+// attempt records the proved wire of a direct 2xx answer. A guarded attempt
+// sends once, after admission, on a fresh transport, or not at all.
+type keeperWire struct {
+	auth  *coreauth.Auth
+	cfg   *config.Config
+	track func(*http.Client) *http.Client
+	prove func(*http.Request) *keeperpin.Wire
+	// fresh builds the single-use transport of a guarded send.
+	fresh func(proxyutil.Setting) http.RoundTripper
+}
+
+func (w keeperWire) do(client *http.Client, req *http.Request, attempt *keeperpin.Attempt) (*http.Response, error) {
 	ctx := req.Context()
 	injected, _ := ctx.Value("cliproxy.roundtripper").(http.RoundTripper)
 	// Fixture transports use the existing observation seam inside Go test binaries.
-	proxy, proxyErr := proxyutil.Parse(effectiveProxyURL(ctx, info.Config, info.Auth))
+	proxy, proxyErr := proxyutil.Parse(effectiveProxyURL(ctx, w.cfg, w.auth))
 	trusted := proxyErr == nil && proxy.Mode != proxyutil.ModeProxy && (injected == nil || proxy.Mode == proxyutil.ModeDirect || testing.Testing())
 	var wire *keeperpin.Wire
 	if trusted {
-		wire = info.prove(req)
+		wire = w.prove(req)
 	}
 	if attempt.Admit == nil {
 		attempt.Wire = nil
 		if wire == nil {
-			coreexecutor.MarkUpstreamAttempt(ctx)
 			return client.Do(req)
 		}
 		// Record redirect participation without changing the existing policy.
@@ -58,10 +92,9 @@ func (info KeeperClaudeRequest) Do(client *http.Client, req *http.Request, attem
 			}
 			return nil
 		}
-		coreexecutor.MarkUpstreamAttempt(ctx)
 		resp, err := passive.Do(req)
 		if err == nil && !redirected && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
-			(resp.Request == nil || info.prove(resp.Request) != nil) {
+			(resp.Request == nil || w.prove(resp.Request) != nil) {
 			attempt.Wire = wire
 		}
 		return resp, err
@@ -72,34 +105,34 @@ func (info KeeperClaudeRequest) Do(client *http.Client, req *http.Request, attem
 
 	// Own a fresh HTTP/1.1 transport. In particular a configured per-key pool and
 	// an idempotency key cannot combine into a replay on a reused connection.
-	var transport http.RoundTripper = newClaudeCodeRoundTripper("")
+	transport := w.fresh(proxy)
 	if injected != nil && proxy.Mode == proxyutil.ModeInherit && testing.Testing() {
 		transport = injected
 	}
 	// Usage timing starts after admission. The sent-model observer still wraps
 	// admission so it can inspect the original replay reader.
-	tracked := info.Track(&http.Client{Transport: transport})
-	single := &keeperClaudeTransport{next: tracked.Transport, attempt: attempt, wire: wire}
+	tracked := w.track(&http.Client{Transport: transport})
+	single := &keeperSingleTransport{next: tracked.Transport, attempt: attempt, wire: wire}
 	once := http.Client{Transport: single, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
 	observed := httptransport.Decorate(ctx, &once)
-	if info.Config != nil {
-		if timeout := info.Config.TLSHandshakeTimeout(); timeout > time.Duration(0) {
+	if w.cfg != nil {
+		if timeout := w.cfg.TLSHandshakeTimeout(); timeout > time.Duration(0) {
 			observed.Transport = &tlsHandshakeTimeoutRoundTripper{base: observed.Transport, timeout: timeout}
 		}
 	}
 	return observed.Do(req)
 }
 
-type keeperClaudeTransport struct {
+type keeperSingleTransport struct {
 	next    http.RoundTripper
 	attempt *keeperpin.Attempt
 	wire    *keeperpin.Wire
 	used    atomic.Bool
 }
 
-func (t *keeperClaudeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *keeperSingleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !t.used.CompareAndSwap(false, true) || req.Context().Err() != nil || !t.attempt.Admit(t.wire) {
 		_ = req.Body.Close()
 		return nil, keeperpin.ErrRefused
@@ -137,14 +170,7 @@ func (info KeeperClaudeRequest) prove(req *http.Request) *keeperpin.Wire {
 	} else if len(bearers) != 0 || len(keys) != 1 || subtle.ConstantTimeCompare([]byte(keys[0]), []byte(info.Secret)) != 1 {
 		return nil
 	}
-	if encodings := keeperpin.Values(req.Header, "Content-Encoding"); len(encodings) != 0 && (len(encodings) != 1 || !strings.EqualFold(encodings[0], "identity")) {
-		return nil
-	}
-	contentTypes := keeperpin.Values(req.Header, "Content-Type")
-	if len(contentTypes) != 1 {
-		return nil
-	}
-	if media, _, err := mime.ParseMediaType(contentTypes[0]); err != nil || media != "application/json" {
+	if !keeperPlainJSON(req.Header) {
 		return nil
 	}
 	body, valid := keeperpin.Object(info.Body)
@@ -165,6 +191,98 @@ func (info KeeperClaudeRequest) prove(req *http.Request) *keeperpin.Wire {
 
 func keeperAnthropicHost(host string) bool {
 	return strings.EqualFold(host, "api.anthropic.com") || strings.EqualFold(host, "api.anthropic.com:443")
+}
+
+// keeperPlainJSON accepts one JSON body sent as identity bytes, the only form
+// the wire proof and the private replay read.
+func keeperPlainJSON(headers http.Header) bool {
+	if encodings := keeperpin.Values(headers, "Content-Encoding"); len(encodings) != 0 && (len(encodings) != 1 || !strings.EqualFold(encodings[0], "identity")) {
+		return false
+	}
+	contentTypes := keeperpin.Values(headers, "Content-Type")
+	if len(contentTypes) != 1 {
+		return false
+	}
+	media, _, err := mime.ParseMediaType(contentTypes[0])
+	return err == nil && media == "application/json"
+}
+
+// prove accepts one Responses POST to OpenAI's own API, signed by exactly the
+// credential's key and with no organization, project or session override.
+func (info KeeperCodexRequest) prove(req *http.Request) *keeperpin.Wire {
+	if req.Method != http.MethodPost || req.URL == nil || req.URL.Scheme != "https" || !keeperOpenAIHost(req.URL.Host) ||
+		req.URL.User != nil || req.URL.EscapedPath() != "/v1/responses" || req.URL.RawQuery != "" ||
+		(req.Host != "" && !keeperOpenAIHost(req.Host)) || info.Secret == "" {
+		return nil
+	}
+	if hosts := keeperpin.Values(req.Header, "Host"); len(hosts) > 1 || (len(hosts) == 1 && !keeperOpenAIHost(hosts[0])) {
+		return nil
+	}
+	for _, name := range []string{"Proxy-Authorization", "Cookie", "X-Api-Key", "Api-Key", "OpenAI-Organization", "OpenAI-Project", "Chatgpt-Account-Id", keeperpin.Header} {
+		if len(keeperpin.Values(req.Header, name)) != 0 {
+			return nil
+		}
+	}
+	bearers := keeperpin.Values(req.Header, "Authorization")
+	if len(bearers) != 1 || subtle.ConstantTimeCompare([]byte(bearers[0]), []byte("Bearer "+info.Secret)) != 1 || !keeperPlainJSON(req.Header) {
+		return nil
+	}
+	body, valid := keeperpin.Object(info.Body)
+	model, modelRead := coreexecutor.ProvimuxPreparedModel(req)
+	if !valid || !modelRead {
+		return nil
+	}
+	terms, ok := keeperResponsesTerms(body)
+	if !ok {
+		return nil
+	}
+	return &keeperpin.Wire{Model: model, Signer: "authorization", Terms: terms}
+}
+
+func keeperOpenAIHost(host string) bool {
+	return strings.EqualFold(host, "api.openai.com") || strings.EqualFold(host, "api.openai.com:443")
+}
+
+// keeperResponsesTerms reads the cache terms of a final Responses body: the
+// prompt_cache_options ttl an API key carries, the prompt cache key and the
+// service tier. prompt_cache_retention, any other cache option or a previous
+// response make terms no quote can name.
+func keeperResponsesTerms(body ojson.Result) (terms keeperpin.Terms, ok bool) {
+	if body.Get("prompt_cache_retention").Exists() || body.Get("previous_response_id").Exists() {
+		return terms, false
+	}
+	if options := body.Get("prompt_cache_options"); options.Exists() {
+		ttl, members := options.Get("ttl"), 0
+		options.ForEach(func(_, _ ojson.Result) bool {
+			members++
+			return true
+		})
+		if !options.IsObject() || members != 1 || ttl.Type != ojson.String || ttl.String() == "" {
+			return terms, false
+		}
+		terms.Retention, terms.Explicit = strings.Clone(ttl.String()), true
+	}
+	key, tier := body.Get("prompt_cache_key"), body.Get("service_tier")
+	if (key.Exists() && key.Type != ojson.String) || (tier.Exists() && tier.Type != ojson.String) {
+		return terms, false
+	}
+	terms.Key, terms.Tier = strings.Clone(key.String()), strings.Clone(tier.String())
+	return terms, true
+}
+
+// newKeeperOpenAITransport gives a guarded send its own HTTP/1.1 connection,
+// used once, with the proxy rule of the ordinary API-key send: from the
+// environment, unless the credential asks for a direct connection.
+func newKeeperOpenAITransport(proxy proxyutil.Setting) http.RoundTripper {
+	transport := &http.Transport{
+		Proxy:             http.ProxyFromEnvironment,
+		DisableKeepAlives: true,
+		TLSNextProto:      map[string]func(string, *tls.Conn) http.RoundTripper{},
+	}
+	if proxy.Mode == proxyutil.ModeDirect {
+		transport.Proxy = nil
+	}
+	return transport
 }
 
 func keeperCacheTerms(body ojson.Result, headers http.Header, fast bool) (terms keeperpin.Terms, ok bool) {

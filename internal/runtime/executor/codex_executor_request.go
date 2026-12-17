@@ -18,6 +18,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
@@ -415,10 +416,26 @@ func decodeCodexUpstreamResponse(resp *http.Response) error {
 }
 
 // doCodexRequest retries a rejected zstd body once without rerunning payload rules.
-func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte, prepareHeaders func(*http.Request), responseReady func(*http.Response)) (*http.Response, error) {
+// It is also the Codex keeper boundary: the main Responses sends pass their
+// keeper proof, and a guarded attempt is refused at any other send. A guarded
+// send is proved identity bytes, so it never takes the zstd retry.
+func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte, prepareHeaders func(*http.Request), responseReady func(*http.Response), keeper ...helps.KeeperCodexRequest) (*http.Response, error) {
 	alignCodexContentEncoding(req)
 	compressed := req.Header.Get("Content-Encoding") == "zstd"
-	resp, errDo := client.Do(req)
+	attempt := keeperpin.CurrentAttempt(req.Context())
+	if attempt != nil && attempt.Admit != nil && len(keeper) != 1 {
+		return nil, keeperpin.ErrRefused
+	}
+	var resp *http.Response
+	var errDo error
+	if attempt != nil && len(keeper) == 1 && (attempt.Admit != nil || !compressed) {
+		resp, errDo = keeper[0].Do(client, req, attempt)
+	} else {
+		if attempt != nil {
+			attempt.Wire = nil
+		}
+		resp, errDo = client.Do(req)
+	}
 	if errDo != nil {
 		return nil, errDo
 	}
@@ -427,6 +444,9 @@ func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte,
 	}
 	if errDecode := decodeCodexUpstreamResponse(resp); errDecode != nil {
 		return nil, errDecode
+	}
+	if attempt != nil && attempt.Wire != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		resp.Body = &keeperpin.ResponsesStream{ReadCloser: resp.Body, Wire: attempt.Wire}
 	}
 	if !compressed || (resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusUnsupportedMediaType) {
 		return resp, nil

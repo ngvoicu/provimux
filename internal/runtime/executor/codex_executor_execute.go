@@ -10,6 +10,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -116,7 +117,24 @@ func (e *CodexExecutor) shouldCompactCompatResponsesTrigger(isCompat bool, req c
 	return isCompat && opts.SourceFormat == sdktranslator.FormatOpenAIResponse && opts.Alt != "responses/compact" && helps.HasResponsesCompactionTriggerRequest(req, opts)
 }
 
+// refuseCodexKeeperBranch keeps a guarded keeper send on the plain Responses
+// path, the one send that passes the keeper proof. Video, compact, image and local
+// compaction requests send by other paths, so they are refused first.
+func (e *CodexExecutor) refuseCodexKeeperBranch(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) error {
+	if !keeperpin.Guarded(ctx) {
+		return nil
+	}
+	if codexvideo.File(ctx) != nil || opts.Alt != "" || opts.SourceFormat != sdktranslator.FormatOpenAIResponse || isCodexOpenAIImageRequest(opts) ||
+		e.resolveCodexModelIsCompat(auth, req, thinking.ParseSuffix(req.Model).ModelName) {
+		return keeperpin.ErrRefused
+	}
+	return nil
+}
+
 func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
+	if errKeeper := e.refuseCodexKeeperBranch(ctx, auth, req, opts); errKeeper != nil {
+		return resp, errKeeper
+	}
 	ctx = e.withCodexExtraUserAgents(ctx)
 	if codexvideo.File(ctx) == nil {
 		return e.executeTurn(ctx, auth, req, opts, nil)
@@ -336,10 +354,15 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 	})
 	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
+	var httpResp *http.Response
 	if video != nil {
 		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpResp, err = doCodexRequest(httpClient, httpReq, upstreamBody, prepareHeaders, nil)
+	} else {
+		httpResp, err = doCodexRequest(httpClient, httpReq, upstreamBody, prepareHeaders, nil, helps.KeeperCodexRequest{
+			Auth: auth, Config: e.cfg, Secret: apiKey, Body: upstreamBody, Track: reporter.TrackHTTPClient,
+		})
 	}
-	httpResp, err := doCodexRequest(httpClient, httpReq, upstreamBody, prepareHeaders, nil)
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return resp, err
