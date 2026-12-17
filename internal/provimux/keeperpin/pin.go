@@ -13,6 +13,30 @@ import (
 
 const Header = "X-Provimux-Keeper-Pin"
 const Path = "/v1/provimux/keeper/messages"
+
+// The protocols a keeper can pin, each on its one guarded path.
+const (
+	Messages      = "messages"
+	Responses     = "responses"
+	MessagesPath  = "/v1/provimux/keeper/messages"
+	ResponsesPath = "/v1/provimux/keeper/responses"
+)
+
+// Protocols lists the protocols this gateway pins, as the protocol-3 model list
+// advertises them.
+func Protocols() []string { return []string{Messages, Responses} }
+
+// PathProtocol returns the protocol of a guarded keeper path.
+func PathProtocol(path string) (string, bool) {
+	switch path {
+	case MessagesPath:
+		return Messages, true
+	case ResponsesPath:
+		return Responses, true
+	}
+	return "", false
+}
+
 const Refusal = "provimux_keeper_pin_refused"
 const RefusalBody = `{"type":"error","error":{"type":"provimux_keeper_pin_refused","message":"The requested account cannot serve this conversation."}}`
 
@@ -143,10 +167,12 @@ func unique(value ojson.Result) bool {
 
 // Terms describes the provider-recognized effective retention and service tier.
 // Explicit only distinguishes a quoted 5m from an assertion of the wire default.
+// Key is the Responses prompt_cache_key, which routes OpenAI's prompt cache.
 type Terms struct {
 	Retention string
 	Tier      string
 	Scope     string
+	Key       string
 	Explicit  bool
 }
 

@@ -18,6 +18,17 @@ type KeeperIdentity struct {
 // ProvimuxKeeperIdentity reads explicit evidence before affinity encodes, bounds
 // or aliases it. The caller treats every unresolved identity as ambiguous.
 func ProvimuxKeeperIdentity(headers http.Header, body []byte) (KeeperIdentity, bool) {
+	return provimuxKeeperIdentity(headers, body)
+}
+
+// ProvimuxKeeperResponsesIdentity also reads X-Client-Request-Id, the session
+// a Pi Responses turn carries, as one more Pi session carrier. A value that
+// disagrees with another carrier leaves the identity ambiguous.
+func ProvimuxKeeperResponsesIdentity(headers http.Header, body []byte) (KeeperIdentity, bool) {
+	return provimuxKeeperIdentity(headers, body, "X-Client-Request-Id")
+}
+
+func provimuxKeeperIdentity(headers http.Header, body []byte, piCarriers ...string) (KeeperIdentity, bool) {
 	root, ok := keeperpin.Object(body)
 	if !ok {
 		return KeeperIdentity{}, false
@@ -54,7 +65,7 @@ func ProvimuxKeeperIdentity(headers http.Header, body []byte) (KeeperIdentity, b
 		}
 	}
 	header(&native, "X-Claude-Code-Session-Id")
-	header(&pi, "X-Session-Affinity", "X-Session-Id")
+	header(&pi, append([]string{"X-Session-Affinity", "X-Session-Id"}, piCarriers...)...)
 	header(&id.Agent, "X-Claude-Code-Agent-Id", "X-Agent-Id", "X-Subagent-Id")
 	header(&id.ParentAgent, "X-Claude-Code-Parent-Agent-Id", "X-Parent-Agent-Id")
 	header(&id.ParentSession, "X-Claude-Code-Parent-Session-Id", "X-Parent-Session-Id", "X-Parent-Session", "X-Parent-Id", "X-Parent-Thread-Id")

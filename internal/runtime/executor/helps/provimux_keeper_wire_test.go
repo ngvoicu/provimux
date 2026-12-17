@@ -61,7 +61,7 @@ func TestKeeperPinPooledIdempotentPOSTCannotReplay(t *testing.T) {
 	_ = warm.Body.Close()
 
 	attempt := &keeperpin.Attempt{Admit: func(*keeperpin.Wire) bool { return true }, Released: func() {}}
-	guard := &keeperClaudeTransport{next: transport, attempt: attempt, wire: &keeperpin.Wire{}}
+	guard := &keeperSingleTransport{next: transport, attempt: attempt, wire: &keeperpin.Wire{}}
 	req, err := http.NewRequest(http.MethodPost, target, strings.NewReader("paid body"))
 	if err != nil {
 		t.Fatal(err)
