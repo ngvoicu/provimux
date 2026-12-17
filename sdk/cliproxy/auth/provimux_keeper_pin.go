@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +40,7 @@ type keeperRow struct {
 	winner    KeeperWinner
 	terms     keeperpin.Terms
 	signer    string
+	billing   string // the account's billing_mode when the answer was recorded, "" unknown
 	idleSince time.Time
 }
 
@@ -171,7 +173,23 @@ func (t *KeeperTurn) Finish(success bool) {
 	}
 	snapshot := *winner
 	snapshot.Wire = nil
-	book.rows[t.key] = &keeperRow{winner: snapshot, terms: winner.Wire.Terms, signer: winner.Wire.Signer, idleSince: now}
+	// The ordinary answer has settled by now, so the table holds the billing it stated.
+	billing := ""
+	if live := m.auths[winner.AuthID]; live != nil {
+		billing = m.provimuxBillingLatest(live, provimuxBillingName(winner.AuthID, t.key.Model))
+	}
+	book.rows[t.key] = &keeperRow{winner: snapshot, terms: winner.Wire.Terms, signer: winner.Wire.Signer, billing: billing, idleSince: now}
+}
+
+// keeperBillingChanged reports whether the account now bills differently than it
+// did for the row's answer: a credits flip already observed on another answer.
+// Unknown on either side is no evidence of a change.
+func (m *Manager) keeperBillingChanged(row *keeperRow, latest *Auth, model string) bool {
+	if row.billing == "" {
+		return false
+	}
+	now := m.provimuxBillingLatest(latest, provimuxBillingName(latest.ID, model))
+	return now != "" && now != row.billing
 }
 
 func (t *KeeperTurn) SetWinner(winner *KeeperWinner) {
@@ -239,7 +257,25 @@ type KeeperResult struct {
 	Stream    *executor.StreamResult
 	Statement logging.AuthStatement
 	Winner    *KeeperWinner
+	Billing   *string // the billing_mode the answer's own headers state, nil when they state none
 	Finish    func()
+}
+
+// keeperAnswerBilling reads the billing_mode a keeper answer's headers state and
+// records it as the account's latest. A flip that happened upstream during idle
+// shows first here, and the next keeper send compares against it. The headers
+// arrive with the answer's status, so a refresh capped at max_tokens counts too.
+func (m *Manager) keeperAnswerBilling(auth *Auth, headers http.Header, model string) *string {
+	hooks := m.provimuxUsage.Load()
+	if hooks == nil || hooks.BillingMode == nil || auth == nil {
+		return nil
+	}
+	mode, known := hooks.BillingMode(auth, headers.Get("Anthropic-Ratelimit-Unified-Status"), headers.Get("Anthropic-Ratelimit-Unified-Overage-Status"))
+	if !known || !validProvimuxBillingMode(mode) {
+		return nil
+	}
+	m.recordProvimuxBillingMode(provimuxBillingGeneration(auth), provimuxBillingName(auth.ID, model), mode)
+	return &mode
 }
 
 // keeperCandidate reads the current authority and selector view under Manager.mu.
@@ -398,7 +434,7 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 		defer m.mu.RUnlock()
 		latest, _, eligible := m.keeperCandidate(execCtx, turn.authority, prepared.ID, routeModel, opts)
 		if !eligible || !keeperCredentialMatches(latest, row) || latest.CredentialVersion != prepared.CredentialVersion ||
-			latest.Generation != prepared.Generation {
+			latest.Generation != prepared.Generation || m.keeperBillingChanged(row, latest, turn.key.Model) {
 			return false
 		}
 		nowModels, nowPooled, _, nowRouting := m.executionModelCandidatesWithAliasAt(latest, routeModel, false)
@@ -460,6 +496,11 @@ func (m *Manager) ExecuteKeeperMessages(ctx context.Context, turn *KeeperTurn, p
 			return KeeperResult{}, annotateTrustedRetryAfterByHint(err)
 		}
 	}
+	headers := out.Response.Headers
+	if opts.Stream && out.Stream != nil {
+		headers = out.Stream.Headers
+	}
+	out.Billing = m.keeperAnswerBilling(prepared, headers, turn.key.Model)
 	if opts.Stream {
 		if out.Stream == nil || out.Stream.Chunks == nil {
 			executor.ProvimuxFinishDispatch(execCtx, false)

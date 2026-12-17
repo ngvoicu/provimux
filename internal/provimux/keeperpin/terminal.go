@@ -9,7 +9,16 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 )
 
-const receipt = "provimux_account"
+// The receipt fields only this gateway writes on a keeper answer's terminal.
+const (
+	receipt        = "provimux_account"
+	billingReceipt = "provimux_billing_mode"
+)
+
+// carriesReceipt reports whether an upstream object already holds a receipt field.
+func carriesReceipt(value ojson.Result) bool {
+	return value.Get(receipt).Exists() || value.Get(billingReceipt).Exists()
+}
 
 func successfulStop(result ojson.Result) bool {
 	switch result.String() {
@@ -27,12 +36,24 @@ func Message(raw []byte) bool {
 		msg.Get("id").Type == ojson.String && msg.Get("id").String() != "" &&
 		msg.Get("model").Type == ojson.String && msg.Get("model").String() != "" &&
 		msg.Get("content").IsArray() && msg.Get("usage").IsObject() && successfulStop(msg.Get("stop_reason")) &&
-		!msg.Get("error").Exists() && !msg.Get(receipt).Exists()
+		!msg.Get("error").Exists() && !carriesReceipt(msg)
 }
 
-func Stamp(raw []byte, marker string) ([]byte, error) {
+// Stamp writes the answering account's marker and the billing mode this answer
+// stated ("included" or "usage_credits"; null when it stated none) on a
+// verified terminal.
+func Stamp(raw []byte, marker string, billing *string) ([]byte, error) {
 	doc := ojson.NewDoc(raw)
 	if err := doc.Set(receipt, marker); err != nil {
+		return nil, err
+	}
+	var err error
+	if billing == nil {
+		err = doc.SetRaw(billingReceipt, "null")
+	} else {
+		err = doc.Set(billingReceipt, *billing)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return doc.Bytes(), nil
@@ -120,7 +141,7 @@ func (s *SSE) observeFrame() bool {
 	value, ok := Object(raw)
 	kind := value.Get("type")
 	_, refusal := clienterror.ClaudePolicyRefusalMessage(raw)
-	if !ok || refusal || kind.Type != ojson.String || string(event) != kind.String() || value.Get(receipt).Exists() ||
+	if !ok || refusal || kind.Type != ojson.String || string(event) != kind.String() || carriesReceipt(value) ||
 		value.Get("error").Exists() || kind.String() == "error" || failedStop(value.Get("stop_reason")) ||
 		failedStop(value.Get("delta.stop_reason")) {
 		s.failed = true
@@ -140,7 +161,7 @@ func (s *SSE) observeFrame() bool {
 		_, refusedMessage := clienterror.ClaudePolicyRefusalMessage([]byte(msg.Raw))
 		initialStop := msg.Get("stop_reason")
 		if s.started || refusedMessage || (initialStop.Exists() && initialStop.Raw != "null") || msg.Get("error").Exists() ||
-			msg.Get("type").String() != "message" || msg.Get("role").String() != "assistant" || id.Type != ojson.String || id.String() == "" || msg.Get("model").Type != ojson.String || msg.Get("model").String() == "" || msg.Get(receipt).Exists() {
+			msg.Get("type").String() != "message" || msg.Get("role").String() != "assistant" || id.Type != ojson.String || id.String() == "" || msg.Get("model").Type != ojson.String || msg.Get("model").String() == "" || carriesReceipt(msg) {
 			s.failed = true
 		}
 		s.started = true
