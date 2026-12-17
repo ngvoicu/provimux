@@ -109,7 +109,7 @@ access:
 // key passed (401 first). The readings mirror's GET routes: TestProvimuxReadingsMirrorAccess.
 func TestProvimuxUnsupportedProtocolOnProvimuxRoutes(t *testing.T) {
 	srv := newTestServerWithConfig(t, parseTestServerConfigYAML(t, "config-version: 8\naccess:\n  api-keys:\n    - test-key\n"))
-	for _, path := range []string{"/v1/provimux/session-route", "/v1/provimux/session-route/release", "/v1/provimux/keeper/messages"} {
+	for _, path := range []string{"/v1/provimux/session-route", "/v1/provimux/session-route/release", "/v1/provimux/keeper/messages", "/v1/provimux/keeper/responses"} {
 		for _, tc := range []struct {
 			key, protocol string
 			refused       int // 0: any answer but 401 and 406
