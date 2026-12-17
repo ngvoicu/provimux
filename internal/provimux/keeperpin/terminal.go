@@ -224,3 +224,113 @@ func (r *StreamReader) FinishOrdinary() {
 func (r *StreamReader) finish() {
 	r.Wire.ValidTerminal.Store(!r.failed && r.sse.Complete(r.AllowBare))
 }
+
+// ResponseObject accepts one finished Responses object: completed, or stopped
+// only by max_output_tokens, as a capped keeper refresh may be.
+func ResponseObject(raw []byte) bool {
+	resp, ok := Object(raw)
+	return ok && finishedResponse(resp)
+}
+
+func finishedResponse(resp ojson.Result) bool {
+	id, model, status := resp.Get("id"), resp.Get("model"), resp.Get("status")
+	if !resp.IsObject() || resp.Get("object").String() != "response" || id.Type != ojson.String || id.String() == "" ||
+		model.Type != ojson.String || model.String() == "" || !resp.Get("output").IsArray() || status.Type != ojson.String {
+		return false
+	}
+	if failure := resp.Get("error"); failure.Exists() && failure.Type != ojson.Null {
+		return false
+	}
+	switch status.String() {
+	case "completed":
+		return true
+	case "incomplete":
+		reason := resp.Get("incomplete_details.reason")
+		return reason.Type == ojson.String && reason.String() == "max_output_tokens"
+	}
+	return false
+}
+
+// ResponsesStream proves a Responses SSE answer from the decoded upstream bytes,
+// line by line as the Codex executor reads them: event names agree with the
+// data types, no error event, and one finished terminal with no data after it.
+// The executor stops reading at the terminal, so Wire.ValidTerminal holds the
+// verdict on every line read so far.
+type ResponsesStream struct {
+	io.ReadCloser
+	Wire             *Wire
+	line             []byte
+	event            string
+	terminal, failed bool
+}
+
+func (r *ResponsesStream) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	for chunk := p[:n]; len(chunk) > 0 && !r.failed; {
+		newline := bytes.IndexByte(chunk, '\n')
+		if newline < 0 {
+			r.line = append(r.line, chunk...)
+			r.failed = len(r.line) > 52_428_800
+			break
+		}
+		r.line = append(r.line, chunk[:newline]...)
+		chunk = chunk[newline+1:]
+		r.observe(bytes.TrimSuffix(r.line, []byte("\r")))
+		r.line = r.line[:0]
+	}
+	if err == io.EOF && len(r.line) > 0 {
+		r.observe(r.line)
+		r.line = nil
+	} else if err != nil && err != io.EOF {
+		r.failed = true
+	}
+	r.Wire.ValidTerminal.Store(r.terminal && !r.failed)
+	return n, err
+}
+
+func (r *ResponsesStream) observe(line []byte) {
+	if len(line) == 0 {
+		r.event = ""
+		return
+	}
+	if line[0] == ':' {
+		return
+	}
+	field, value, _ := bytes.Cut(line, []byte(":"))
+	value = bytes.TrimPrefix(value, []byte(" "))
+	switch string(field) {
+	case "event":
+		if r.event != "" || len(value) == 0 {
+			r.failed = true
+		}
+		r.event = string(value)
+	case "data":
+		r.observeData(value)
+	case "id", "retry":
+	default:
+		r.failed = true
+	}
+}
+
+func (r *ResponsesStream) observeData(raw []byte) {
+	if bytes.Equal(raw, []byte("[DONE]")) {
+		return
+	}
+	value, ok := Object(raw)
+	kind := value.Get("type")
+	if !ok || r.terminal || kind.Type != ojson.String || (r.event != "" && r.event != kind.String()) {
+		r.failed = true
+		return
+	}
+	if failure := value.Get("error"); failure.Exists() && failure.Type != ojson.Null {
+		r.failed = true
+		return
+	}
+	switch kind.String() {
+	case "error", "response.failed", "response.error", "response.done":
+		r.failed = true
+	case "response.completed", "response.incomplete":
+		r.terminal = finishedResponse(value.Get("response"))
+		r.failed = !r.terminal
+	}
+}

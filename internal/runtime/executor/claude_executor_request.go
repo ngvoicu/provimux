@@ -2087,6 +2087,7 @@ func doClaudeUpstreamRequest(client *http.Client, req *http.Request, body []byte
 		return keeper[0].Do(client, req, attempt)
 	}
 	compressedReq := helps.CompressClaudeRequest(req, body, cfg)
+	cliproxyexecutor.MarkUpstreamAttempt(req.Context())
 	if keeping {
 		// An observed turn keeps identity bytes and records its wire, unless the
 		// opt-in upstream compression compresses it: then the compression wins
@@ -2096,7 +2097,6 @@ func doClaudeUpstreamRequest(client *http.Client, req *http.Request, body []byte
 		}
 		attempt.Wire = nil
 	}
-	cliproxyexecutor.MarkUpstreamAttempt(req.Context())
 	if compressedReq == nil {
 		return client.Do(req)
 	}
