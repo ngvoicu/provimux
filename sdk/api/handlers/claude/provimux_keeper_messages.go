@@ -18,6 +18,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 func (h *ClaudeCodeAPIHandler) handleKeeperMessages(c *gin.Context, turn *coreauth.KeeperTurn, quote keeperpin.Quote, model string, body []byte, stream bool) {
@@ -31,7 +32,7 @@ func (h *ClaudeCodeAPIHandler) handleKeeperMessages(c *gin.Context, turn *coreau
 	ready := make(chan outcome, 1)
 	alt := h.GetAlt(c)
 	go func() {
-		result, err := h.ExecuteProvimuxKeeperMessages(ctx, turn, quote, model, body, alt, stream, func() { close(released) })
+		result, err := h.ExecuteProvimuxKeeper(ctx, turn, quote, translator.FormatClaude, model, body, alt, stream, func() { close(released) })
 		ready <- outcome{result, err}
 	}()
 	var ticker <-chan time.Time
@@ -79,7 +80,7 @@ func (h *ClaudeCodeAPIHandler) handleKeeperMessages(c *gin.Context, turn *coreau
 			result := completed.result
 			logging.OfferGinCPAAuthStatement(c, result.Statement)
 			if stream {
-				headers = h.keeperResponseHeaders(result.Stream.Headers)
+				headers = h.KeeperResponseHeaders(result.Stream.Headers)
 				h.forwardKeeperStream(c, ctx, result, commitStream, ping, ticker, stopTicker)
 				return
 			}
@@ -87,17 +88,6 @@ func (h *ClaudeCodeAPIHandler) handleKeeperMessages(c *gin.Context, turn *coreau
 			return
 		}
 	}
-}
-
-func (h *ClaudeCodeAPIHandler) keeperResponseHeaders(headers http.Header) http.Header {
-	if !handlers.PassthroughHeadersEnabled(h.CurrentConfig()) {
-		return nil
-	}
-	out := handlers.FilterUpstreamHeaders(headers)
-	for _, field := range []string{"Content-Type", "Content-Encoding", "Content-Length", "Content-Md5", "Digest", "Etag"} {
-		out.Del(field)
-	}
-	return out
 }
 
 func (h *ClaudeCodeAPIHandler) writeKeeperMessage(c *gin.Context, ctx context.Context, result coreauth.KeeperResult) {
@@ -124,7 +114,7 @@ func (h *ClaudeCodeAPIHandler) writeKeeperMessage(c *gin.Context, ctx context.Co
 		h.writeKeeperError(c, err, false)
 		return
 	}
-	handlers.WriteUpstreamHeaders(c.Writer.Header(), h.keeperResponseHeaders(result.Response.Headers))
+	handlers.WriteUpstreamHeaders(c.Writer.Header(), h.KeeperResponseHeaders(result.Response.Headers))
 	c.Header("Content-Type", "application/json")
 	handlers.ConfirmAnswer(c)
 	stamped, hasReceipt := handlers.ProvimuxAttachAnsweredAttemptJSON(c, ctx, stamped)
@@ -232,22 +222,6 @@ func (h *ClaudeCodeAPIHandler) writeKeeperError(c *gin.Context, err error, strea
 		return
 	}
 	h.WriteErrorResponse(c, safe)
-}
-
-// onKeeperResponseFinish hands delivery off to the writer that drains the body.
-func onKeeperResponseFinish(w http.ResponseWriter, finish func(error)) bool {
-	for w != nil {
-		if buffered, ok := w.(interface{ OnFinish(func(error)) }); ok {
-			buffered.OnFinish(finish)
-			return true
-		}
-		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
-		if !ok {
-			break
-		}
-		w = unwrapper.Unwrap()
-	}
-	return false
 }
 
 func (s *claudeSSEStreamState) observeKeeper(c *gin.Context, chunk []byte) {

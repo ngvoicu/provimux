@@ -539,7 +539,7 @@ var namesRouteInventory = map[string]string{
 	// with the setting's message (internal/api TestProvimuxSessionRouteRequests).
 	"POST /v1/provimux/session-route": "session-route", "POST /v1/provimux/session-route/release": "session-route",
 	// The guarded route uses its local 412 refusal for held models. See TestKeeperPinGatewayRespectsOnlyVirtualModels.
-	"POST /v1/provimux/keeper/messages": "keeper",
+	"POST /v1/provimux/keeper/messages": "keeper", "POST /v1/provimux/keeper/responses": "keeper",
 	// Walked by D2 separately: the Responses websocket, and video retrieval by id (default model).
 	"GET /v1/responses": "websocket", "GET /backend-api/codex/responses": "websocket",
 	"GET /v1/videos/:request_id": "default-model", "GET /openai/v1/videos/:video_id": "default-model",

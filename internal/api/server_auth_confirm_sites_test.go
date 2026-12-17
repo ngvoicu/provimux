@@ -24,6 +24,8 @@ var confirmationSites = map[string]int{
 	"sdk/api/handlers/claude/code_handlers.go handleStreamingResponse ConfirmAnswer":                    1,
 	"sdk/api/handlers/claude/provimux_keeper_messages.go forwardKeeperStream ConfirmAnswer":             1,
 	"sdk/api/handlers/claude/provimux_keeper_messages.go writeKeeperMessage ConfirmAnswer":              1,
+	"sdk/api/handlers/openai/provimux_keeper_responses.go forwardKeeperResponses ConfirmAnswer":         2,
+	"sdk/api/handlers/openai/provimux_keeper_responses.go writeKeeperResponse ConfirmAnswer":            1,
 	"sdk/api/handlers/openai/openai_handlers.go handleNonStreamingResponse ConfirmAnswer":               1,
 	"sdk/api/handlers/openai/openai_handlers.go handleStreamingResponse ConfirmAnswer":                  1,
 	"sdk/api/handlers/openai/openai_handlers.go handleCompletionsNonStreamingResponse ConfirmAnswer":    1,
@@ -164,7 +166,7 @@ func TestConfirmationSitesAreTheListedOnes(t *testing.T) {
 	for _, problem := range problems {
 		t.Error(problem)
 	}
-	if total != 41 {
-		t.Errorf("the list holds %d calls; expected 34 route calls, 6 relays and the one inside ConfirmAnswer", total)
+	if total != 44 {
+		t.Errorf("the list holds %d calls; expected 37 route calls, 6 relays and the one inside ConfirmAnswer", total)
 	}
 }

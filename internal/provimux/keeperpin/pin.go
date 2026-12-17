@@ -12,7 +12,6 @@ import (
 )
 
 const Header = "X-Provimux-Keeper-Pin"
-const Path = "/v1/provimux/keeper/messages"
 
 // The protocols a keeper can pin, each on its one guarded path.
 const (
