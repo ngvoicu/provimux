@@ -119,7 +119,7 @@ func (h *ClaudeCodeAPIHandler) writeKeeperMessage(c *gin.Context, ctx context.Co
 		h.writeKeeperError(c, errors.New("unverified Claude Message"), false)
 		return
 	}
-	stamped, err := keeperpin.Stamp(body, result.Winner.Marker)
+	stamped, err := keeperpin.Stamp(body, result.Winner.Marker, result.Billing)
 	if err != nil {
 		h.writeKeeperError(c, err, false)
 		return
@@ -175,7 +175,7 @@ func (h *ClaudeCodeAPIHandler) forwardKeeperStream(c *gin.Context, ctx context.C
 					h.writeKeeperError(c, errors.New("unverified Claude stream"), true)
 					return
 				}
-				stamped, err := keeperpin.Stamp(state.Terminal(), result.Winner.Marker)
+				stamped, err := keeperpin.Stamp(state.Terminal(), result.Winner.Marker, result.Billing)
 				if err != nil {
 					h.writeKeeperError(c, err, true)
 					return
