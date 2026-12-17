@@ -1,6 +1,6 @@
 # Send a keeper request to the account that answered the conversation
 
-**Proposed for Claude Messages over HTTP.** A keeper request names the account and entry it priced. Provimux sends one model POST only if the last completed ordinary answer for this caller, conversation and public model came from that credential and the prepared request still matches the quote. A local refusal costs zero model calls. A successful answer identifies the actual responder in the Messages body.
+**Claude Messages and OpenAI Responses over HTTP.** Responses follows the Messages design with the differences listed in [Responses](#responses). A keeper request names the account and entry it priced. Provimux sends one model POST only if the last completed ordinary answer for this caller, conversation and public model came from that credential and the prepared request still matches the quote. A local refusal costs zero model calls. A successful answer identifies the actual responder in the Messages body.
 
 For example, Claude logins A and B and API key K all have priority −13. An ordinary turn tries A, receives 429, and succeeds on B. The keeper can refresh or summarise on B. If B is cooling down, the keeper skips. K works the same way when K itself gave the last ordinary answer and the keeper can price it.
 
@@ -17,7 +17,7 @@ The affinity selector permits transient failover while retaining the cached acco
 
 ## HTTP contract
 
-**Only `POST /v1/provimux/keeper/messages` accepts `X-Provimux-Keeper-Pin`.** Register the guarded route in `registerProvimuxClientRoutes` in `internal/api/provimux_session_route.go`, under the existing authenticated v1 group. Delegate to the Claude Messages handler with its ordinary caller access, public-model restrictions and request options. A single ingress check returns 400 for a pin on any other method or path, including `POST /v1/messages`, before a component can forward it. Ordinary Messages needs only a private completion observer. Unmarked traffic keeps its existing routing and wire bytes.
+**Only `POST /v1/provimux/keeper/messages` and `POST /v1/provimux/keeper/responses` accept `X-Provimux-Keeper-Pin`.** Register the guarded routes in `registerProvimuxClientRoutes` in `internal/api/provimux_session_route.go`, under the existing authenticated v1 group. Delegate to the Claude Messages handler with its ordinary caller access, public-model restrictions and request options. A single ingress check returns 400 for a pin on any other method or path, including `POST /v1/messages`, before a component can forward it. Ordinary Messages needs only a private completion observer. Unmarked traffic keeps its existing routing and wire bytes.
 
 The header carries exactly one opaque marker and the expected quote terms. For a one-hour subscription quote the header looks like this.
 
@@ -37,7 +37,7 @@ Finish all local admission checks **before** allowing the guarded JSON whitespac
 
 ## Which ordinary answer counts
 
-Maintain one in-memory Messages table per manager. Key it by authenticated caller scope, a typed conversation identity, and the exact public model name in the original request before rewriting. The protocol is implicit. Each record holds the actual winning auth ID, registration epoch, `CredentialVersion`, marker, `ModelSent` and `Entry` plus the authority generation that vouched for them. The lookup and the observer use the same key builder.
+Maintain one in-memory answer table per manager. Key it by authenticated caller scope, a typed conversation identity, the exact public model name in the original request before rewriting, and the protocol (`messages` or `responses`). An ambiguous answer on either protocol invalidates the conversation's rows on both. Each record holds the actual winning auth ID, registration epoch, `CredentialVersion`, marker, `ModelSent` and `Entry` plus the authority generation that vouched for them. The lookup and the observer use the same key builder.
 
 **Conversation identity.** Use the actual request headers, original body and trusted execution metadata on both paths. Preserve identity components before upstream joins or bounds a primary string. Support the Pi affinity session (`X-Session-Affinity` or its `X-Session-ID` form) and native Claude session (`X-Claude-Code-Session-Id` or a supported, decoded Claude metadata identity). Read `X-Claude-Code-Agent-Id` and `X-Agent-Id` as separate evidence for the same child component. Represent the family and raw session ID as distinct fields. When native and Pi session carriers agree, use the native family and still inspect both sets of child signals. Tag the role as root, child (concrete agent ID and any parent-agent identity) or fork (explicit fork session and source session). Encode every component separately as a typed tuple or length-prefixed value. Use the same bounded input rules on both paths, refusing overlong or malformed values before a lossy normalization. A child/fork needs its own completed answer. A parent binding or prefix match supplies none.
 
@@ -103,6 +103,22 @@ The keeper answer's headers arrive with its status, so a refresh capped at `max_
 - A flip seen only on another model's answers, or only on traffic the gateway cannot attribute, is not compared.
 - The comparison keys on the public model name as the request sent it. An alias and the real model ID behind it do not match. Neither do the plain ID and the encoded `claude-fable-5-dd-<reversed>` spelling from Claude's `/v1/models` list, which keeper clients do not request.
 - OpenAI Responses answers state no billing.
+
+## Responses
+
+`POST /v1/provimux/keeper/responses` pins an OpenAI Responses request with the same header, admission, table and single-send rules. The protocol-3 model list advertises the pinned protocols: `"keeper_pin": ["messages", "responses"]` beside `"gateway_protocol": 3`. A list without `keeper_pin` comes from a gateway that pins Messages only.
+
+| Part | Responses rule |
+| --- | --- |
+| Negotiation and receipt | The request must negotiate `X-Provimux-Protocol: 3`, else 412 with zero model requests. Success carries the protocol-3 `provimux_answered_attempt` receipt: the named SSE event written just before the held terminal, or the top-level JSON field. Its `account` and `entry` equal the header's marker and entry. A guarded answer without it ends as an error, never as an unreceipted terminal. |
+| Terms | `cache` names the literal `prompt_cache_options.ttl` of the final request. Omission asserts that the request carries none. The pin also compares `prompt_cache_key` and `service_tier` with the ordinary answer. A final request with `prompt_cache_retention`, another cache option or `previous_response_id` refuses. |
+| Conversation identity | The Messages carriers plus `X-Client-Request-Id`, the session a Pi Responses turn carries. A value that disagrees with another Pi carrier gives no pin. |
+| Credential | A Codex API key whose base URL is `https://api.openai.com/v1`, sent over HTTP. A Codex login, another base URL, `websockets` or `http-to-websockets` refuses before preparing. |
+| Request shape | A plain Responses request. `/responses/compact`, image requests and models that compact locally refuse before preparing. |
+| Wire proof | One HTTP/1.1 `POST https://api.openai.com/v1/responses` with no query, redirects or retries, identity encoding, exactly one `Authorization: Bearer` equal to the key, and no `OpenAI-Organization`, `OpenAI-Project`, cookie or account header. The zstd body retry never applies to an API key. |
+| Terminal | `response.completed`, or `response.incomplete` stopped only by `max_output_tokens`, with every event name equal to its data type, no error event and nothing after the terminal. An ordinary answer records its row only after delivering that terminal. |
+
+Ordinary answers on `POST /v1/responses` and its Codex alias `POST /backend-api/codex/responses` record and clear rows alike. Codex WebSocket turns and Chat Completions have no keeper path, and their answers neither set nor clear a row: a pin after one of them is judged against the last HTTP Responses answer.
 
 ## Keeper build on 0.12.3
 
