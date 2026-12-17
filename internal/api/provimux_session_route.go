@@ -17,6 +17,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/claude"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	coresession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 )
@@ -40,6 +41,7 @@ func (s *Server) registerProvimuxClientRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/provimux/session-route", s.provimuxShowSessionRoute)
 	v1.POST("/provimux/session-route/release", s.provimuxReleaseSessionRoute)
 	v1.POST("/provimux/keeper/messages", s.provimuxKeeperQuote, claude.NewClaudeCodeAPIHandler(s.handlers).ClaudeMessages)
+	v1.POST("/provimux/keeper/responses", s.provimuxKeeperQuote, openai.NewOpenAIResponsesAPIHandler(s.handlers).Responses)
 	v1.GET(strings.TrimPrefix(provimuxReadingsMetaPath, "/v1"), s.provimuxReadingsMeta)
 	v1.GET(strings.TrimPrefix(provimuxReadingsShardRoute, "/v1"), s.provimuxReadingsProvider)
 }

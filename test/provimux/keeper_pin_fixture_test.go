@@ -217,7 +217,7 @@ func keeperQuoteHeader(source http.Header, quote string) http.Header {
 }
 
 func (f *keeperFixture) guarded(headers http.Header, quote, extra string) *httptest.ResponseRecorder {
-	return f.send(keeperpin.Path, keeperClient, extra, keeperQuoteHeader(headers, quote))
+	return f.send(keeperpin.MessagesPath, keeperClient, extra, keeperQuoteHeader(headers, quote))
 }
 
 func (f *keeperFixture) heal(id string) {
@@ -270,7 +270,7 @@ func TestKeeperPinGatewayIngressAndIdentity(t *testing.T) {
 	f.refuse(root, quote, "")
 	f.refuse(child, quote, "")
 	f.baseline(root, "")
-	out := f.send(keeperpin.Path, keeperOtherClient, "", keeperQuoteHeader(root, quote))
+	out := f.send(keeperpin.MessagesPath, keeperOtherClient, "", keeperQuoteHeader(root, quote))
 	if out.Code != 412 {
 		t.Fatalf("other caller status=%d", out.Code)
 	}
@@ -278,15 +278,15 @@ func TestKeeperPinGatewayIngressAndIdentity(t *testing.T) {
 		method, path string
 		fields       []string
 	}{
-		{http.MethodPost, keeperpin.Path, nil},
-		{http.MethodPost, keeperpin.Path, []string{quote, quote}},
-		{http.MethodPost, keeperpin.Path, []string{quote + `; entry="again"`}},
-		{http.MethodPost, keeperpin.Path, []string{quote + `; extra="unknown"`}},
-		{http.MethodPost, keeperpin.Path, []string{strings.Replace(quote, "5m", "\\x", 1)}},
+		{http.MethodPost, keeperpin.MessagesPath, nil},
+		{http.MethodPost, keeperpin.MessagesPath, []string{quote, quote}},
+		{http.MethodPost, keeperpin.MessagesPath, []string{quote + `; entry="again"`}},
+		{http.MethodPost, keeperpin.MessagesPath, []string{quote + `; extra="unknown"`}},
+		{http.MethodPost, keeperpin.MessagesPath, []string{strings.Replace(quote, "5m", "\\x", 1)}},
 		{http.MethodPost, "/v1/messages", []string{quote}},
 		{http.MethodPost, "/v1/messages/count_tokens", []string{quote}},
-		{http.MethodPost, keeperpin.Path + "/", []string{quote}},
-		{http.MethodGet, keeperpin.Path, []string{quote}},
+		{http.MethodPost, keeperpin.MessagesPath + "/", []string{quote}},
+		{http.MethodGet, keeperpin.MessagesPath, []string{quote}},
 		{http.MethodGet, "/unknown", []string{quote}},
 	} {
 		hdr := root.Clone()
@@ -707,7 +707,7 @@ func TestKeeperPinGatewayHeartbeatsAndCancellation(t *testing.T) {
 					}
 					return nil
 				})
-				outer := f.request(http.MethodPost, keeperpin.Path, keeperClient, keeperBody(extra), keeperQuoteHeader(hdr, quote))
+				outer := f.request(http.MethodPost, keeperpin.MessagesPath, keeperClient, keeperBody(extra), keeperQuoteHeader(hdr, quote))
 				ctx, stop := context.WithCancel(outer.Context())
 				result := &keeperFlusher{ResponseRecorder: httptest.NewRecorder(), flushed: make(chan struct{}, 10)}
 				done := make(chan struct{})
@@ -1198,7 +1198,7 @@ func TestKeeperPinGatewayLocalRefusalUsage(t *testing.T) {
 		// The valid quote passes the early gate. Only the prepared body's
 		// different retention causes the final-wire refusal.
 		body := strings.Replace(keeperBody(stream), `"ttl":"5m"`, `"ttl":"1h"`, 1)
-		req := f.request(http.MethodPost, keeperpin.Path, keeperClient, body, keeperQuoteHeader(hdr, quote))
+		req := f.request(http.MethodPost, keeperpin.MessagesPath, keeperClient, body, keeperQuoteHeader(hdr, quote))
 		out := httptest.NewRecorder()
 		arrivals := len(f.peer.calls())
 		f.handler.ServeHTTP(out, req)

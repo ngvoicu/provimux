@@ -2,14 +2,15 @@ package openai
 
 import (
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // ProvimuxModelsV3 serves the negotiated protocol-3 GET /v1/models response
-// carrying gateway_protocol: 3 and per-model accounts[] with closed
-// AccountForecast DTOs.
+// carrying gateway_protocol: 3, the keeper_pin protocols this gateway pins and
+// per-model accounts[] with closed AccountForecast DTOs.
 func (h *OpenAIAPIHandler) ProvimuxModelsV3(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 
@@ -40,6 +41,7 @@ func (h *OpenAIAPIHandler) ProvimuxModelsV3(c *gin.Context) {
 	h.WriteModelListResponse(c, h.HandlerType(), gin.H{
 		"object":           "list",
 		"gateway_protocol": handlers.ProvimuxGatewayProtocol,
+		"keeper_pin":       keeperpin.Protocols(),
 		"data":             data,
 	})
 }

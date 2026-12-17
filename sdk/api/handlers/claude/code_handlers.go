@@ -88,7 +88,7 @@ func (h *ClaudeCodeAPIHandler) ClaudeMessages(c *gin.Context) {
 
 	quote, guarded := keeperpin.RequestQuote(c.Request.Context())
 	if guarded {
-		turn := h.ProvimuxKeeperTurn(c, rawJSON)
+		turn := h.ProvimuxKeeperTurn(c, rawJSON, keeperpin.Messages)
 		body := rewriteClaudeDDModelInBody(rawJSON)
 		stream := ojson.GetBytesNoCopy(body, "stream")
 		h.handleKeeperMessages(c, turn, quote, ojson.GetBytesNoCopy(body, "model").String(), body, stream.Exists() && stream.Type != ojson.False)
@@ -199,7 +199,7 @@ func (h *ClaudeCodeAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSO
 	c.Header("Content-Type", "application/json")
 	alt := h.GetAlt(c)
 	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
-	cliCtx = handlers.WithKeeperMessagesObservation(c, cliCtx)
+	cliCtx = handlers.WithKeeperObservation(c, cliCtx)
 	stopKeepAlive := h.StartNonStreamingKeepAlive(c, cliCtx)
 
 	modelName := strings.Clone(ojson.GetBytesNoCopy(rawJSON, "model").String())
@@ -249,7 +249,7 @@ func (h *ClaudeCodeAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSO
 		requestCtx := c.Request.Context()
 		writeOK := writeErr == nil && n == len(resp) && cliCtx.Err() == nil && requestCtx.Err() == nil
 		// Compression can drain the body only after this handler returns.
-		if writeOK && onKeeperResponseFinish(c.Writer, func(finalErr error) {
+		if writeOK && handlers.OnKeeperResponseFinish(c.Writer, func(finalErr error) {
 			defer cliCancel()
 			turn.Finish(finalErr == nil && cliCtx.Err() == nil && requestCtx.Err() == nil)
 		}) {
@@ -287,7 +287,7 @@ func (h *ClaudeCodeAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON [
 	// Create a cancellable context for the backend client request
 	// This allows proper cleanup and cancellation of ongoing requests
 	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
-	cliCtx = handlers.WithKeeperMessagesObservation(c, cliCtx)
+	cliCtx = handlers.WithKeeperObservation(c, cliCtx)
 
 	setSSEHeaders := func() {
 		c.Header("Content-Type", "text/event-stream")

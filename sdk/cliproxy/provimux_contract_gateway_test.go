@@ -233,7 +233,7 @@ func TestProvimuxContractValidator(t *testing.T) {
 		}
 	}
 
-	good := `{"object":"list","gateway_protocol":3,"data":[{"id":"m","object":"model","accounts":[` +
+	good := `{"object":"list","gateway_protocol":3,"keeper_pin":["messages","responses"],"data":[{"id":"m","object":"model","accounts":[` +
 		`{"provider":"claude","kind":"apikey","priority":0,"host":null,"forecast":{"gateway_protocol":3,"account":"a.aaaaaaaaaaaaaaaaaaaa","model":"m","answered":["anthropic/m"],"expected":"anthropic/m","adds":{},"billing_mode":"included"}},` +
 		`{"provider":"codex","kind":"oauth","priority":0,"host":"api.openai.com","forecast":{"gateway_protocol":3,"account":"a.bbbbbbbbbbbbbbbbbbbb","model":"m","answered":[],"expected":null,"adds":null,"billing_mode":null}},` +
 		`{"provider":"claude","kind":"unknown","priority":0,"host":null,"forecast":null}]}]}`
@@ -245,22 +245,24 @@ func TestProvimuxContractValidator(t *testing.T) {
 		t.Fatalf("a good document fails: %v", errs)
 	}
 	for name, bad := range map[string]string{
-		"an unknown property":        strings.Replace(good, `"object":"list"`, `"object":"list","extra":1`, 1),
-		"legacy contract 2 field":    strings.Replace(good, `"gateway_protocol":3`, `"contract":2`, 1),
-		"an unknown row property":    strings.Replace(good, `"priority":0`, `"priority":0,"entry":"anthropic/x"`, 1),
-		"wrong gateway_protocol":     strings.Replace(good, `"gateway_protocol":3`, `"gateway_protocol":2`, 1),
-		"wrong forecast protocol":    strings.Replace(good, `"forecast":{"gateway_protocol":3`, `"forecast":{"gateway_protocol":2`, 1),
-		"a marker out of pattern":    strings.Replace(good, `a.aaaaaaaaaaaaaaaaaaaa`, `x.1`, 1),
-		"invalid kind":               strings.Replace(good, `"kind":"apikey"`, `"kind":"login"`, 1),
-		"invalid billing_mode":       strings.Replace(good, `"billing_mode":"included"`, `"billing_mode":"plan"`, 1),
-		"five answered items":        strings.Replace(good, `["anthropic/m"]`, `["a/1","a/2","a/3","a/4","a/5"]`, 1),
-		"an entry ref out of form":   strings.Replace(good, `"anthropic/m"`, `"no-slash"`, 1),
-		"adds invalid ttl":           strings.Replace(good, `"adds":{}`, `"adds":{"cache.retention":"24h"}`, 1),
-		"adds unknown key":           strings.Replace(good, `"adds":{}`, `"adds":{"other":"5m"}`, 1),
-		"adds left out":              strings.Replace(good, `,"adds":null`, ``, 1),
-		"expected left out":          strings.Replace(good, `"expected":null,`, ``, 1),
-		"billing_mode left out":      strings.Replace(good, `,"billing_mode":null`, ``, 1),
-		"host left out":              strings.Replace(good, `"host":null,`, ``, 1),
+		"an unknown property":      strings.Replace(good, `"object":"list"`, `"object":"list","extra":1`, 1),
+		"legacy contract 2 field":  strings.Replace(good, `"gateway_protocol":3`, `"contract":2`, 1),
+		"an unknown row property":  strings.Replace(good, `"priority":0`, `"priority":0,"entry":"anthropic/x"`, 1),
+		"wrong gateway_protocol":   strings.Replace(good, `"gateway_protocol":3`, `"gateway_protocol":2`, 1),
+		"an unknown keeper_pin":    strings.Replace(good, `"responses"]`, `"completions"]`, 1),
+		"keeper_pin not a list":    strings.Replace(good, `["messages","responses"]`, `"messages"`, 1),
+		"wrong forecast protocol":  strings.Replace(good, `"forecast":{"gateway_protocol":3`, `"forecast":{"gateway_protocol":2`, 1),
+		"a marker out of pattern":  strings.Replace(good, `a.aaaaaaaaaaaaaaaaaaaa`, `x.1`, 1),
+		"invalid kind":             strings.Replace(good, `"kind":"apikey"`, `"kind":"login"`, 1),
+		"invalid billing_mode":     strings.Replace(good, `"billing_mode":"included"`, `"billing_mode":"plan"`, 1),
+		"five answered items":      strings.Replace(good, `["anthropic/m"]`, `["a/1","a/2","a/3","a/4","a/5"]`, 1),
+		"an entry ref out of form": strings.Replace(good, `"anthropic/m"`, `"no-slash"`, 1),
+		"adds invalid ttl":         strings.Replace(good, `"adds":{}`, `"adds":{"cache.retention":"24h"}`, 1),
+		"adds unknown key":         strings.Replace(good, `"adds":{}`, `"adds":{"other":"5m"}`, 1),
+		"adds left out":            strings.Replace(good, `,"adds":null`, ``, 1),
+		"expected left out":        strings.Replace(good, `"expected":null,`, ``, 1),
+		"billing_mode left out":    strings.Replace(good, `,"billing_mode":null`, ``, 1),
+		"host left out":            strings.Replace(good, `"host":null,`, ``, 1),
 	} {
 		if bad == good {
 			t.Fatalf("%s: the fixture did not change", name)
