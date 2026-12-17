@@ -163,6 +163,15 @@ components:
         gateway_protocol:
           type: integer
           const: 3
+        keeper_pin:
+          type: array
+          description: |
+            The protocols this gateway pins, each on its keeper path: `messages` on
+            POST /v1/provimux/keeper/messages and `responses` on POST /v1/provimux/keeper/responses
+            (keeper-pin.md). A list without it comes from a gateway that pins Messages only.
+          items:
+            type: string
+            enum: [messages, responses]
         data:
           type: array
           items:

@@ -138,7 +138,7 @@ func TestProvimuxProtocol3NegotiationAndIngressStripping(t *testing.T) {
 	_, wsResp, wsErr := websocket.DefaultDialer.Dial(
 		"ws"+strings.TrimPrefix(h.server.URL, "http")+"/v1/responses",
 		http.Header{
-			"Authorization":                {"Bearer " + sentClientKey},
+			"Authorization":                 {"Bearer " + sentClientKey},
 			handlers.ProvimuxProtocolHeader: {"2"},
 		},
 	)
@@ -812,7 +812,7 @@ func TestProvimuxProtocol3ClaudeReceiptsJSONAndSSE(t *testing.T) {
 			keeperHdr.Set(handlers.ProvimuxProtocolHeader, "3")
 			keeperHdr.Set(keeperpin.Header, fmt.Sprintf(`%s; entry="claude-subscription/claude-fable-5-2"; cache="5m"`, login.ProvimuxAccountMarker()))
 			keeperBody := fmt.Sprintf(`{"model":"claude-fable-5-2","stream":%t,"max_tokens":16,"messages":[{"role":"user","content":[{"type":"text","text":"keep","cache_control":{"type":"ephemeral","ttl":"5m"}}]}]}`, stream)
-			st, respHdr, raw := proto3Do(t, h, http.MethodPost, keeperpin.Path, keeperBody, sentClientKey, keeperHdr)
+			st, respHdr, raw := proto3Do(t, h, http.MethodPost, keeperpin.MessagesPath, keeperBody, sentClientKey, keeperHdr)
 			if st != http.StatusOK {
 				t.Fatalf("keeper stream=%v HTTP %d: %s", stream, st, raw)
 			}
