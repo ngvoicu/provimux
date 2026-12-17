@@ -96,36 +96,59 @@ func (m *Manager) ProvimuxBillingMode(auth *Auth, model string) *string {
 	if gen.authID == "" || gen.marker == "" {
 		return nil
 	}
-	if m != nil {
-		m.mu.RLock()
-		live := m.auths[gen.authID]
-		var liveGen provimuxBillingGen
-		liveOK := live != nil && !live.Disabled && live.Status != StatusDisabled
-		if liveOK {
-			liveGen = provimuxBillingGeneration(live)
+	m.mu.RLock()
+	live := m.auths[gen.authID]
+	var liveGen provimuxBillingGen
+	liveOK := live != nil && !live.Disabled && live.Status != StatusDisabled
+	if liveOK {
+		liveGen = provimuxBillingGeneration(live)
+	}
+	m.mu.RUnlock()
+	if !liveOK || liveGen != gen {
+		m.purgeProvimuxBillingMode(gen.authID)
+		return nil
+	}
+	if mode := m.provimuxBillingLatest(auth, model); mode != "" {
+		return &mode
+	}
+	return nil
+}
+
+// provimuxBillingName is the name a billing observation for credential authID
+// stands under: the answered record's name for called, else called itself.
+// Answers record under it and keeper admission reads under it.
+func provimuxBillingName(authID, called string) string {
+	called = strings.TrimSpace(called)
+	if hooks := provimuxAnsweredRecord.Load(); hooks != nil && called != "" {
+		if name := hooks.name(authID, called); name != "" {
+			return name
 		}
-		m.mu.RUnlock()
-		if !liveOK || liveGen != gen {
-			m.purgeProvimuxBillingMode(gen.authID)
-			return nil
-		}
+	}
+	return called
+}
+
+// provimuxBillingLatest returns the latest affirmative billing_mode recorded for
+// auth's current credential generation and model, or "" when none is known. It
+// takes only the billing table's own lock, so it may run under Manager.mu; the
+// caller vouches that auth is the live credential.
+func (m *Manager) provimuxBillingLatest(auth *Auth, model string) string {
+	model = strings.TrimSpace(model)
+	gen := provimuxBillingGeneration(auth)
+	if m == nil || gen.authID == "" || gen.marker == "" || model == "" {
+		return ""
 	}
 	key := provimuxBillingKey{authID: gen.authID, model: model}
 	m.provimuxBilling.mu.Lock()
 	defer m.provimuxBilling.mu.Unlock()
-	if m.provimuxBilling.entries == nil {
-		return nil
-	}
 	entry, ok := m.provimuxBilling.entries[key]
 	if !ok {
-		return nil
+		return ""
 	}
 	if entry.gen != gen || !validProvimuxBillingMode(entry.mode) {
 		delete(m.provimuxBilling.entries, key)
-		return nil
+		return ""
 	}
-	mode := entry.mode
-	return &mode
+	return entry.mode
 }
 
 // recordProvimuxBillingMode applies an affirmative billing_mode observation
