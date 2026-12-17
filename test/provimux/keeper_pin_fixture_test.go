@@ -21,8 +21,8 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/virtualmodels"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/origin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/virtualmodels"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	native "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -330,7 +330,7 @@ func TestKeeperPinGatewayWireAndTerminal(t *testing.T) {
 	out, quote := f.baseline(hdr, `,"stream":true`)
 	marker := out.Header().Get("X-Provimux-Account")
 	success := f.guarded(hdr, quote, `,"stream":true`)
-	if success.Code != 200 || !strings.Contains(success.Body.String(), "event: message_stop\ndata: {\"type\":\"message_stop\",\"provimux_account\":\""+marker+"\"}") {
+	if success.Code != 200 || !strings.Contains(success.Body.String(), "event: message_stop\ndata: {\"type\":\"message_stop\",\"provimux_account\":\""+marker+"\",\"provimux_billing_mode\":null}") {
 		t.Fatalf("split CRLF stream %d %s", success.Code, success.Body)
 	}
 	const blockStart = "event: content_block_start\r\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"ok\"}}\r\n\r\n"
@@ -369,6 +369,8 @@ func TestKeeperPinGatewayWireAndTerminal(t *testing.T) {
 		{"stop details refusal contradicted by delta", strings.Replace(keeperStart, `"role":"assistant"`, `"role":"assistant","stop_details":{"type":"refusal"}`, 1) + keeperDelta + keeperStop, true},
 		{"spoofed receipt", strings.Replace(keeperSSE, `"type":"message_stop"`, `"type":"message_stop","provimux_account":"foreign","provimux_account":"duplicate"`, 1), true},
 		{"spoofed JSON", strings.Replace(keeperResponse, `"type":"message"`, `"type":"message","provimux_account":"foreign"`, 1), false},
+		{"spoofed billing", strings.Replace(keeperSSE, `"type":"message_stop"`, `"type":"message_stop","provimux_billing_mode":"included"`, 1), true},
+		{"spoofed JSON billing", strings.Replace(keeperResponse, `"type":"message"`, `"type":"message","provimux_billing_mode":"included"`, 1), false},
 		{"malformed JSON", keeperResponse + "junk", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
