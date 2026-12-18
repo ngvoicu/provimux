@@ -131,7 +131,8 @@ func (h *OpenAIResponsesAPIHandler) writeKeeperResponse(c *gin.Context, ctx cont
 
 // forwardKeeperResponses passes the answer through the Responses framer and
 // holds its terminal. The terminal goes out only behind a receipt that names
-// the pinned account; any other end is an error event in its place.
+// the pinned account; any other end is an error event in its place. A frame
+// that holds a receipt field is never forwarded: it fails the answer.
 func (h *OpenAIResponsesAPIHandler) forwardKeeperResponses(c *gin.Context, ctx context.Context, quote keeperpin.Quote, result coreauth.KeeperResult, commit, ping func(), preFirst <-chan time.Time, stopPreFirst func()) {
 	defer stopPreFirst()
 	framer := &responsesSSEFramer{failureEvent: "error", provimuxNegotiated: true, provimuxCtx: ctx}
@@ -158,9 +159,14 @@ func (h *OpenAIResponsesAPIHandler) forwardKeeperResponses(c *gin.Context, ctx c
 		c.Writer.Flush()
 		reset()
 	}
-	drain := func() {
+	// drain forwards the framed bytes, or nothing when a frame holds a receipt field.
+	drain := func() bool {
+		defer out.Reset()
+		if keeperpin.ResponsesFramesCarryReceipt(out.Bytes()) {
+			return false
+		}
 		forward(out.Bytes())
-		out.Reset()
+		return true
 	}
 
 	for {
@@ -174,10 +180,10 @@ func (h *OpenAIResponsesAPIHandler) forwardKeeperResponses(c *gin.Context, ctx c
 		case chunk, ok := <-result.Stream.Chunks:
 			if !ok {
 				framer.Flush(&out)
-				drain()
+				clean := drain()
 				terminal := framer.heldTerminal
 				framer.heldTerminal = nil
-				if writeErr != nil || framer.writeErr != nil || len(terminal) == 0 || !framer.successfulTerminal() || !keeperVerified(ctx, quote, result) {
+				if !clean || writeErr != nil || framer.writeErr != nil || len(terminal) == 0 || !framer.successfulTerminal() || !keeperVerified(ctx, quote, result) {
 					h.writeKeeperError(c, framer, errors.New("unverified responses stream"))
 					return
 				}
@@ -211,7 +217,10 @@ func (h *OpenAIResponsesAPIHandler) forwardKeeperResponses(c *gin.Context, ctx c
 				h.writeKeeperError(c, framer, errors.New("responses stream failed"))
 				return
 			}
-			drain()
+			if !drain() {
+				h.writeKeeperError(c, framer, errors.New("responses stream carried a receipt field"))
+				return
+			}
 			if writeErr != nil {
 				return
 			}

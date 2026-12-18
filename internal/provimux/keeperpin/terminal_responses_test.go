@@ -74,6 +74,7 @@ func TestResponsesStream(t *testing.T) {
 		"a second terminal":          {created + completed + completed, false},
 		"an unknown field":           {created + "retry: 10\nfoo: bar\n" + completed, false},
 		"a body that is not JSON":    {created + "data: {\n\n" + completed, false},
+		"terminal at EOF over CRLF":  {created + strings.TrimSuffix(strings.ReplaceAll(completed, "\n", "\r\n"), "\n\r\n"), true},
 		"a terminal with a receipt": {created + event("response.completed", `{"type":"response.completed","response":`+
 			responsesObject("completed", `,"provimux_billing_mode":"included"`)+`}`), false},
 		"a receipt beside the terminal response": {created + event("response.completed", `{"type":"response.completed","provimux_billing_mode":null,"response":`+
@@ -109,5 +110,46 @@ func TestResponsesStreamVerdictWithoutEOF(t *testing.T) {
 	}
 	if !wire.ValidTerminal.Load() {
 		t.Fatal("a delivered terminal is not valid before EOF")
+	}
+}
+
+// A failure is final. A line over the limit fails the stream before EOF, and a
+// valid terminal in that same unterminated line must not clear the failure.
+func TestResponsesStreamFailureIsFinal(t *testing.T) {
+	terminal := `data: {"type":"response.completed","response":` +
+		responsesObject("completed", `,"instructions":"`+strings.Repeat("a", 52_428_800)+`"`) + "}"
+	wire := &Wire{}
+	reader := &ResponsesStream{ReadCloser: io.NopCloser(strings.NewReader(terminal)), Wire: wire}
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		t.Fatal(err)
+	}
+	if !reader.failed || wire.ValidTerminal.Load() {
+		t.Fatalf("an oversized terminal line at EOF: failed=%v ValidTerminal=%v", reader.failed, wire.ValidTerminal.Load())
+	}
+
+	failed := &ResponsesStream{Wire: &Wire{}, failed: true}
+	failed.observeData([]byte(`{"type":"response.completed","response":` + responsesObject("completed", "") + `}`))
+	if !failed.failed {
+		t.Fatal("a valid terminal cleared an earlier failure")
+	}
+}
+
+// ResponsesFramesCarryReceipt finds a receipt field wherever a frame can hold one.
+func TestResponsesFramesCarryReceipt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		frames string
+		want   bool
+	}{
+		"clean frames":               {"event: response.created\ndata: {\"type\":\"response.created\",\"response\":" + responsesObject("in_progress", "") + "}\n\n", false},
+		"a comment and DONE":         {": keep-alive\n\ndata: [DONE]\n\n", false},
+		"the receipt event's fields": {"event: provimux.answered_attempt\ndata: {\"type\":\"provimux.answered_attempt\",\"account\":\"a\",\"billing_mode\":null}\n\n", false},
+		"a stamp on the event":       {"data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\",\"provimux_billing_mode\":null}\n\n", true},
+		"a stamp over CRLF":          {"event: response.output_text.delta\r\ndata: {\"type\":\"response.output_text.delta\",\"provimux_account\":\"x\"}\r\n\r\n", true},
+		"a receipt on the response":  {"data: {\"type\":\"response.created\",\"response\":" + responsesObject("in_progress", `,"provimux_answered_attempt":{}`) + "}\n\n", true},
+		"a later frame":              {"data: {\"type\":\"response.created\"}\n\ndata: {\"type\":\"response.in_progress\",\"provimux_billing_mode\":\"included\"}\n\n", true},
+	} {
+		if got := ResponsesFramesCarryReceipt([]byte(tc.frames)); got != tc.want {
+			t.Errorf("%s: ResponsesFramesCarryReceipt = %v, want %v", name, got, tc.want)
+		}
 	}
 }
