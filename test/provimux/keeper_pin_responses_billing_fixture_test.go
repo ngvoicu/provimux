@@ -92,7 +92,8 @@ func TestKeeperPinResponsesBillingStaysUnstated(t *testing.T) {
 }
 
 // responsesSpoofedSSE is an upstream Responses stream whose event at position
-// (the created response, a delta or the completed response) holds field.
+// (the created response, a delta, the completed event or the completed
+// response) holds field.
 func responsesSpoofedSSE(position, field string) string {
 	clean := responsesKeeperSSE(responsesKeeperCompleted())
 	switch position {
@@ -100,6 +101,8 @@ func responsesSpoofedSSE(position, field string) string {
 		return strings.Replace(clean, `"status":"in_progress"`, `"status":"in_progress",`+field, 1)
 	case "delta":
 		return strings.Replace(clean, `"delta":"ok"`, `"delta":"ok",`+field, 1)
+	case "completed event":
+		return strings.Replace(clean, `"type":"response.completed"`, `"type":"response.completed",`+field, 1)
 	}
 	return responsesKeeperSSE("event: response.completed\r\ndata: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":" +
 		responsesKeeperObject("completed", ","+field) + "}\r\n\r\n")
@@ -118,7 +121,7 @@ var responsesSpoofFields = []struct{ name, field string }{
 // refused after its one send, as a Message holding one is: the client gets a
 // sanitized error, and neither that event, nor a receipt, nor the terminal.
 func TestKeeperPinResponsesRefusesUpstreamReceiptFields(t *testing.T) {
-	for _, position := range []string{"created", "delta", "completed"} {
+	for _, position := range []string{"created", "delta", "completed event", "completed"} {
 		for _, tc := range responsesSpoofFields {
 			for _, stream := range []string{"", `,"stream":true`} {
 				t.Run(fmt.Sprintf("%s/%s/stream=%v", position, tc.name, stream != ""), func(t *testing.T) {
@@ -148,10 +151,11 @@ func TestKeeperPinResponsesRefusesUpstreamReceiptFields(t *testing.T) {
 }
 
 // An ordinary answer whose upstream stream holds a receipt field on any event
-// still reaches its caller, but records no row: a pin on it refuses with zero
-// sends. A clean ordinary answer after it can be kept again.
+// still reaches its caller, a stream with the field as the upstream sent it,
+// but records no row: a pin on it refuses with zero sends. A clean ordinary
+// answer after it can be kept again. Messages does the same.
 func TestKeeperPinResponsesOrdinaryReceiptFieldsRecordNoRow(t *testing.T) {
-	for _, position := range []string{"created", "delta", "completed"} {
+	for _, position := range []string{"created", "delta", "completed event", "completed"} {
 		for _, tc := range responsesSpoofFields {
 			for _, stream := range []string{"", `,"stream":true`} {
 				t.Run(fmt.Sprintf("%s/%s/stream=%v", position, tc.name, stream != ""), func(t *testing.T) {
@@ -160,7 +164,10 @@ func TestKeeperPinResponsesOrdinaryReceiptFieldsRecordNoRow(t *testing.T) {
 					f.peer.respond(func(req *http.Request, call keeperArrival) *http.Response {
 						return keeperPeerReply(req, 200, "text/event-stream", &keeperSplitReader{data: responsesSpoofedSSE(position, tc.field)})
 					})
-					_, quote := f.baseline(headers, body)
+					spoofed, quote := f.baseline(headers, body)
+					if stream != "" && !strings.Contains(spoofed.Body.String(), tc.field) {
+						t.Fatalf("the streamed ordinary answer lost %s:\n%s", tc.field, spoofed.Body)
+					}
 					f.refuse(headers, quote, body)
 					f.peer.respond(responsesKeeperReply)
 					ordinary, quote := f.baseline(headers, body)
