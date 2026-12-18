@@ -43,6 +43,10 @@ type keeperProtocol struct {
 	// vouch refuses, before anything is prepared, a credential whose sends
 	// could take another path than the one its wire proof covers.
 	vouch func(*Auth) bool
+	// statesBilling: the answer's headers can state the account's billing
+	// (Anthropic's). An OpenAI answer states none, so its rows and receipts
+	// keep billing unknown and the billing comparison always admits.
+	statesBilling bool
 }
 
 var keeperProtocols = map[string]keeperProtocol{
@@ -50,7 +54,8 @@ var keeperProtocols = map[string]keeperProtocol{
 		previous: func(payload []byte) (string, bool) {
 			return ojson.GetBytesNoCopy(payload, "thread.previous_message_id").String(), true
 		},
-		vouch: func(*Auth) bool { return true },
+		vouch:         func(*Auth) bool { return true },
+		statesBilling: true,
 	},
 	// The Codex HTTP executor drops previous_response_id from the wire, so a
 	// pin cannot prove the continuation it asks for.
@@ -546,11 +551,13 @@ func (m *Manager) ExecuteKeeper(ctx context.Context, turn *KeeperTurn, providers
 			return KeeperResult{}, annotateTrustedRetryAfterByHint(err)
 		}
 	}
-	headers := out.Response.Headers
-	if opts.Stream && out.Stream != nil {
-		headers = out.Stream.Headers
+	if protocol.statesBilling {
+		headers := out.Response.Headers
+		if opts.Stream && out.Stream != nil {
+			headers = out.Stream.Headers
+		}
+		out.Billing = m.keeperAnswerBilling(prepared, headers, turn.key.Model)
 	}
-	out.Billing = m.keeperAnswerBilling(prepared, headers, turn.key.Model)
 	if opts.Stream {
 		if out.Stream == nil || out.Stream.Chunks == nil {
 			executor.ProvimuxFinishDispatch(execCtx, false)
