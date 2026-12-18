@@ -22,6 +22,9 @@ import (
 // golden.json, what v8.1.25-pmx.2 registered from the same dataset's v2 shards: every catalog model through the
 // registry's overlay, every learned model (a reading of a section with a live list that the catalog lacks) through
 // the composition, its name, window, output limit and modalities, and whether providers.dev filled any of them.
+// One exception: google-ai-ultra.json holds the readings of dataset 3fb63aaa20e1a1ff (Google's plan page, no limits),
+// byte for byte, under the meta of the others, since a round takes one dataset. Its four models are in the catalog,
+// which the gap fill leaves unfilled either way.
 const provimuxRegistryTestdata = "testdata/provimux-registry"
 
 type provimuxRegistryRow struct {
