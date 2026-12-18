@@ -102,7 +102,7 @@ The keeper answer's headers arrive with its status, so a refresh capped at `max_
 - An **ordinary** stream that ends at `max_tokens` updates neither the forecast nor this comparison.
 - A flip seen only on another model's answers, or only on traffic the gateway cannot attribute, is not compared.
 - The comparison keys on the public model name as the request sent it. An alias and the real model ID behind it do not match. Neither do the plain ID and the encoded `claude-fable-5-dd-<reversed>` spelling from Claude's `/v1/models` list, which keeper clients do not request.
-- OpenAI Responses answers state no billing.
+- OpenAI Responses answers state no billing. The Responses pin reads no billing headers, so its rows and the account's latest billing stay unknown: the comparison runs at final admission and always admits, as on an API key.
 
 ## Responses
 
@@ -116,7 +116,8 @@ The keeper answer's headers arrive with its status, so a refresh capped at `max_
 | Credential | A Codex API key whose base URL is `https://api.openai.com/v1`, sent over HTTP. A Codex login, another base URL, `websockets` or `http-to-websockets` refuses before preparing. |
 | Request shape | A plain Responses request. `/responses/compact`, image requests and models that compact locally refuse before preparing. |
 | Wire proof | One HTTP/1.1 `POST https://api.openai.com/v1/responses` with no query, redirects or retries, identity encoding, exactly one `Authorization: Bearer` equal to the key, and no `OpenAI-Organization`, `OpenAI-Project`, cookie or account header. The zstd body retry never applies to an API key. |
-| Terminal | `response.completed`, or `response.incomplete` stopped only by `max_output_tokens`, with every event name equal to its data type, no error event and nothing after the terminal. An ordinary answer records its row only after delivering that terminal. |
+| Terminal | `response.completed`, or `response.incomplete` stopped only by `max_output_tokens`, with every event name equal to its data type, no error event and nothing after the terminal. A response that already holds `provimux_answered_attempt`, `provimux_account` or `provimux_billing_mode` is no terminal, as a Message holding one is not. An ordinary answer records its row only after delivering that terminal. |
+| Billing | The receipt's `billing_mode` is `null`: an OpenAI API key states no billing ([above](#when-the-account-starts-or-stops-billing-usage-credits)). A Responses answer carries no `provimux_billing_mode`. |
 
 Ordinary answers on `POST /v1/responses` and its Codex alias `POST /backend-api/codex/responses` record and clear rows alike. Codex WebSocket turns and Chat Completions have no keeper path, and their answers neither set nor clear a row: a pin after one of them is judged against the last HTTP Responses answer.
 

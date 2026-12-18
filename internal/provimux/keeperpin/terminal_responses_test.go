@@ -27,6 +27,9 @@ func TestResponseObject(t *testing.T) {
 		"duplicate status":            {responsesObject("completed", `,"status":"failed"`), false},
 		"no output":                   {strings.Replace(responsesObject("completed", ""), `,"output":[]`, "", 1), false},
 		"not an object":               {`[]`, false},
+		"an upstream receipt":         {responsesObject("completed", `,"provimux_answered_attempt":{"account":"foreign"}`), false},
+		"an upstream billing stamp":   {responsesObject("completed", `,"provimux_billing_mode":null`), false},
+		"an upstream account stamp":   {responsesObject("completed", `,"provimux_account":"foreign"`), false},
 	} {
 		if got := ResponseObject([]byte(tc.raw)); got != tc.want {
 			t.Errorf("%s: ResponseObject = %v, want %v", name, got, tc.want)
@@ -71,6 +74,8 @@ func TestResponsesStream(t *testing.T) {
 		"a second terminal":          {created + completed + completed, false},
 		"an unknown field":           {created + "retry: 10\nfoo: bar\n" + completed, false},
 		"a body that is not JSON":    {created + "data: {\n\n" + completed, false},
+		"a terminal with a receipt": {created + event("response.completed", `{"type":"response.completed","response":`+
+			responsesObject("completed", `,"provimux_billing_mode":"included"`)+`}`), false},
 	} {
 		wire := &Wire{}
 		reader := &ResponsesStream{ReadCloser: &sevenBytes{data: tc.stream}, Wire: wire}
