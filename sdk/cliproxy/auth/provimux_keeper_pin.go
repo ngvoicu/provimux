@@ -320,6 +320,19 @@ func (t *KeeperTurn) touch(row *keeperRow) {
 	}
 }
 
+// ProvimuxKeeperAgeForTest moves every keeper record of m d into the past, as if
+// d had passed since its last ordinary answer or pin. For tests only: the tests
+// of other packages that go through a real request need it, as admission takes
+// its own time.
+func ProvimuxKeeperAgeForTest(m *Manager, d time.Duration) {
+	book := &m.keeperAnswers
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	for _, row := range book.rows {
+		row.idleSince = row.idleSince.Add(-d)
+	}
+}
+
 type keeperAttemptAuthorityKey struct{}
 
 func (m *Manager) withKeeperObservation(ctx context.Context) context.Context {
