@@ -281,6 +281,10 @@ routing:
   # still decides cold bindings, requests without a session, and post-failover rebinding.
   session-affinity: false # default: false
   # How long session-to-auth bindings are retained. Default: 1h
+  # Provimux: a keeper pin (POST /v1/provimux/keeper/messages and /responses) follows
+  # a conversation's record for this long after its last answer, whether or not
+  # session-affinity is on, or for the cache lifetime that answer's request stated
+  # where that is longer (a Responses `12h`, a Claude `5m` or `1h`).
   session-affinity-ttl: "1h"
   # When true (default), subagents (child sessions with parent references) inherit and bind
   # to the parent's upstream credential across all providers (Claude, Codex, Antigravity, Gemini),
