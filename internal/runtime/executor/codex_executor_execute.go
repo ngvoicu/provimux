@@ -379,9 +379,7 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 	if video != nil {
 		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	} else {
-		keeper = append(keeper, helps.KeeperCodexRequest{
-			Auth: auth, Config: e.cfg, Secret: apiKey, Body: docBytes(doc), Track: reporter.TrackHTTPClient,
-		})
+		keeper = append(keeper, codexKeeperRequest(auth, e.cfg, apiKey, docBytes(doc), reporter.TrackHTTPClient))
 	}
 	httpResp, err := doCodexRequestWithDoc(httpClient, httpReq, doc, prepareHeaders, nil, keeper...)
 	if modelOnlyNonStream != nil {
