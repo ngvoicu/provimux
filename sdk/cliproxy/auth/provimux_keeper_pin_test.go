@@ -163,7 +163,7 @@ func TestKeeperBillingComparisonOnAnOpenAIKey(t *testing.T) {
 	key := &Auth{ID: "openai-key", Provider: "codex", Attributes: map[string]string{
 		"auth_kind": "apikey", "api_key": "token-openai", "base_url": "https://api.openai.com/v1"}}
 	gen := provimuxBillingGeneration(key)
-	if !keeperProtocols[keeperpin.Responses].vouch(key) || gen.marker == "" {
+	if !keeperProtocols[keeperpin.Responses].providers["codex"](key) || gen.marker == "" {
 		t.Fatalf("the fixture key is no pinnable OpenAI key: marker %q", gen.marker)
 	}
 	m.provimuxBilling.entries = map[provimuxBillingKey]provimuxBillingEntry{
@@ -226,8 +226,78 @@ func TestKeeperCodexHTTPVouch(t *testing.T) {
 		"a login over http-to-websockets":     {login(func(a *Auth) { a.Attributes[AttributeHTTPToWebsockets] = "true" }), false},
 		"a login carrying an API key":         {login(func(a *Auth) { a.Attributes["api_key"] = "token-openai" }), false},
 	} {
-		if got := keeperProtocols[keeperpin.Responses].vouch(tc.auth); got != tc.want {
+		if got := keeperProtocols[keeperpin.Responses].providers["codex"](tc.auth); got != tc.want {
 			t.Errorf("%s: vouch=%v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// The Responses pin vouches for a Gemini API key whose sends go to Google's own
+// Gemini API: no other base URL, and not the Interactions provider's key.
+func TestKeeperGeminiAPIKeyVouch(t *testing.T) {
+	key := func(change func(*Auth)) *Auth {
+		a := &Auth{ID: "gemini-key", Provider: "gemini", Attributes: map[string]string{"auth_kind": "apikey", "api_key": "AIza-fixture"}}
+		if change != nil {
+			change(a)
+		}
+		return a
+	}
+	vouch := keeperProtocols[keeperpin.Responses].providers["gemini"]
+	for name, tc := range map[string]struct {
+		auth *Auth
+		want bool
+	}{
+		"a Gemini key":                {key(nil), true},
+		"a key without a kind":        {key(func(a *Auth) { delete(a.Attributes, "auth_kind") }), true},
+		"a key naming Google's API":   {key(func(a *Auth) { a.Attributes["base_url"] = "https://generativelanguage.googleapis.com/" }), true},
+		"a key to a relay":            {key(func(a *Auth) { a.Attributes["base_url"] = "https://relay.example" }), false},
+		"a key to Google over http":   {key(func(a *Auth) { a.Attributes["base_url"] = "http://generativelanguage.googleapis.com" }), false},
+		"a key to a versioned path":   {key(func(a *Auth) { a.Attributes["base_url"] = "https://generativelanguage.googleapis.com/v1beta" }), false},
+		"a key to Vertex":             {key(func(a *Auth) { a.Attributes["base_url"] = "https://aiplatform.googleapis.com" }), false},
+		"an empty key":                {key(func(a *Auth) { a.Attributes["api_key"] = " " }), false},
+		"a login":                     {key(func(a *Auth) { a.Attributes["auth_kind"] = "oauth" }), false},
+		"an Interactions key":         {key(func(a *Auth) { a.Provider = "gemini-interactions" }), false},
+		"an Antigravity credential":   {key(func(a *Auth) { a.Provider = "antigravity" }), false},
+		"a Gemini key in other cases": {key(func(a *Auth) { a.Provider = " Gemini " }), true},
+	} {
+		if got := vouch(tc.auth); got != tc.want {
+			t.Errorf("%s: vouch=%v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// A credential is pinnable only to its own provider, on a protocol that pins
+// that provider: a Gemini key on Responses to Gemini, never to Codex, and
+// never on Messages; an Interactions key to nothing.
+func TestKeeperPinnableNamesOneProvider(t *testing.T) {
+	hooks := &provimuxEntryHooks{vouch: func(*Auth) bool { return true }}
+	gemini := &Auth{ID: "gemini-key", Provider: "gemini", Attributes: map[string]string{"auth_kind": "apikey", "api_key": "AIza-fixture"}}
+	codex := &Auth{ID: "openai-key", Provider: "codex", Attributes: map[string]string{
+		"auth_kind": "apikey", "api_key": "token-openai", "base_url": "https://api.openai.com/v1"}}
+	interactions := &Auth{ID: "interactions-key", Provider: "gemini-interactions", Attributes: map[string]string{"auth_kind": "apikey", "api_key": "AIza-fixture"}}
+	responses, messages := keeperProtocols[keeperpin.Responses], keeperProtocols[keeperpin.Messages]
+	for name, tc := range map[string]struct {
+		protocol keeperProtocol
+		provider string
+		auth     *Auth
+		want     bool
+	}{
+		"a Gemini key to Gemini":           {responses, "gemini", gemini, true},
+		"a Gemini key to Codex":            {responses, "codex", gemini, false},
+		"an OpenAI key to Codex":           {responses, "codex", codex, true},
+		"an OpenAI key to Gemini":          {responses, "gemini", codex, false},
+		"a Gemini key on Messages":         {messages, "gemini", gemini, false},
+		"an Interactions key to Gemini":    {responses, "gemini", interactions, false},
+		"an Interactions key to its own":   {responses, "gemini-interactions", interactions, false},
+		"no credential":                    {responses, "gemini", nil, false},
+		"a Gemini key a plugin vouches no": {responses, "gemini", gemini, false},
+	} {
+		entry := hooks
+		if name == "a Gemini key a plugin vouches no" {
+			entry = &provimuxEntryHooks{vouch: func(*Auth) bool { return false }}
+		}
+		if got := keeperPinnable(entry, tc.protocol, tc.provider, tc.auth); got != tc.want {
+			t.Errorf("%s: pinnable=%v, want %v", name, got, tc.want)
 		}
 	}
 }
