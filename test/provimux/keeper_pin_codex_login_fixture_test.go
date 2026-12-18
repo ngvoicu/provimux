@@ -578,7 +578,7 @@ func TestKeeperPinCodexLoginRefusals(t *testing.T) {
 // the refusal has more than one cause here.
 func TestKeeperPinCodexLoginUnpinnedProviders(t *testing.T) {
 	f := newCodexLoginFixture(t, nil, nil)
-	for _, provider := range []string{"gemini", "devin"} {
+	for _, provider := range []string{"devin", "antigravity"} {
 		model := "keeper-fixture-" + provider
 		registerKeeperFixtureAccount(t, f, provider, model)
 		a, _ := f.manager.GetByID("keeper-" + provider)
@@ -613,8 +613,8 @@ func registerKeeperFixtureAccount(t *testing.T, f *responsesKeeperFixture, provi
 }
 
 // The protocol-3 model list states per account what a keeper can pin: a login
-// or an OpenAI key sending over HTTP, Responses; a websocket login, Devin and
-// Gemini, nothing.
+// or an OpenAI key sending over HTTP and a Gemini key to Google's API,
+// Responses; a websocket login and Devin, nothing.
 func TestKeeperPinCodexLoginModelListPerAccount(t *testing.T) {
 	f := newCodexLoginFixture(t, nil, func(a *coreauth.Auth) {
 		switch a.ID {
@@ -632,9 +632,9 @@ func TestKeeperPinCodexLoginModelListPerAccount(t *testing.T) {
 	if list := ojson.GetBytes(out.Body.Bytes(), "keeper_pin"); out.Code != 200 || list.Raw != `["messages","responses"]` {
 		t.Fatalf("protocol-3 list %d keeper_pin=%s", out.Code, list.Raw)
 	}
-	// Two Codex accounts send over HTTP; the websocket login, Gemini and Devin
-	// cannot be pinned.
-	want := map[string]int{`codex["responses"]`: 2, "codex[]": 1, "gemini[]": 1, "devin[]": 1}
+	// Two Codex accounts send over HTTP and the Gemini key to Google's API; the
+	// websocket login and Devin cannot be pinned.
+	want := map[string]int{`codex["responses"]`: 2, "codex[]": 1, `gemini["responses"]`: 1, "devin[]": 1}
 	rows := keeperPinRows(t, out.Body.Bytes())
 	if len(rows) != len(want) {
 		t.Fatalf("account pins %v, want %v", rows, want)

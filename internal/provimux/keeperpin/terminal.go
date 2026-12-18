@@ -267,10 +267,11 @@ func (r *StreamReader) finish() {
 }
 
 // ResponseObject accepts one finished Responses object: completed, or stopped
-// only by max_output_tokens. A guarded JSON answer never arrives capped: the
-// executor reports it incomplete and the keeper fails it, so a capped keeper
-// refresh streams. An object that already holds a receipt field is refused, as
-// a Message holding one is.
+// only by max_output_tokens. A guarded Codex JSON answer never arrives capped:
+// the Codex executor reports it incomplete and the keeper fails it, so a capped
+// Codex refresh streams. A capped Gemini answer is complete to its executor, so
+// it arrives here as JSON too. An object that already holds a receipt field is
+// refused, as a Message holding one is.
 func ResponseObject(raw []byte) bool {
 	resp, ok := Object(raw)
 	return ok && finishedResponse(resp)
