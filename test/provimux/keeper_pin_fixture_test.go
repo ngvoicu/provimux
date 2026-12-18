@@ -371,6 +371,8 @@ func TestKeeperPinGatewayWireAndTerminal(t *testing.T) {
 		{"spoofed JSON", strings.Replace(keeperResponse, `"type":"message"`, `"type":"message","provimux_account":"foreign"`, 1), false},
 		{"spoofed billing", strings.Replace(keeperSSE, `"type":"message_stop"`, `"type":"message_stop","provimux_billing_mode":"included"`, 1), true},
 		{"spoofed JSON billing", strings.Replace(keeperResponse, `"type":"message"`, `"type":"message","provimux_billing_mode":"included"`, 1), false},
+		{"spoofed attempt", strings.Replace(keeperSSE, `"type":"message_stop"`, `"type":"message_stop","provimux_answered_attempt":{"account":"foreign"}`, 1), true},
+		{"spoofed JSON attempt", strings.Replace(keeperResponse, `"type":"message"`, `"type":"message","provimux_answered_attempt":{"account":"foreign"}`, 1), false},
 		{"malformed JSON", keeperResponse + "junk", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -388,7 +390,7 @@ func TestKeeperPinGatewayWireAndTerminal(t *testing.T) {
 			}
 			before := len(f.peer.calls())
 			result := f.guarded(hdr, quote, extra)
-			if result.Code == 412 || strings.Contains(result.Body.String(), "provimux_account") || len(f.peer.calls()) != before+1 {
+			if result.Code == 412 || strings.Contains(result.Body.String(), "provimux_") || len(f.peer.calls()) != before+1 {
 				t.Fatalf("invalid terminal status=%d reply=%s calls=%d", result.Code, result.Body, len(f.peer.calls())-before)
 			}
 		})
@@ -889,6 +891,46 @@ func TestKeeperPinGatewayOrdinaryPendingStop(t *testing.T) {
 		t.Fatalf("ordinary frames modified by buffered tail: %s", ordinaryWithError.Body)
 	}
 	f.refuse(hdr, quote, "")
+}
+
+// An ordinary answer whose upstream Message holds a receipt field, in its JSON
+// body or on any event of its stream, reaches its caller as the upstream sent
+// it but records no row: a pin on it refuses with zero sends. A clean ordinary
+// answer after it can be kept again. Responses does the same.
+func TestKeeperPinGatewayOrdinaryReceiptFieldsRecordNoRow(t *testing.T) {
+	for _, position := range []string{"json", "message_start", "message_delta", "message_stop"} {
+		for _, field := range []string{
+			`"provimux_account":"foreign"`, `"provimux_billing_mode":"included"`,
+			`"provimux_answered_attempt":{"type":"provimux.answered_attempt","account":"foreign"}`,
+		} {
+			name, _, _ := strings.Cut(field, ":")
+			t.Run(position+"/"+strings.Trim(name, `"`), func(t *testing.T) {
+				media, upstream, extra := "text/event-stream", "", `,"stream":true`
+				switch position {
+				case "json":
+					media, extra = "application/json", ""
+					upstream = strings.Replace(keeperResponse, `"type":"message"`, `"type":"message",`+field, 1)
+				case "message_start":
+					upstream = strings.Replace(keeperSSE, `"role":"assistant"`, `"role":"assistant",`+field, 1)
+				default:
+					upstream = strings.Replace(keeperSSE, `"type":"`+position+`"`, `"type":"`+position+`",`+field, 1)
+				}
+				f := newKeeperFixture(t, nil, "k")
+				hdr := keeperHeaders()
+				f.peer.respond(func(req *http.Request, _ keeperArrival) *http.Response {
+					return keeperPeerReply(req, 200, media, &keeperSplitReader{data: upstream})
+				})
+				ordinary, quote := f.baseline(hdr, extra)
+				if want := strings.ReplaceAll(upstream, "\r\n", "\n"); ordinary.Body.String() != want {
+					t.Fatalf("ordinary answer modified:\n%s\nwant:\n%s", ordinary.Body, want)
+				}
+				f.refuse(hdr, quote, extra)
+				f.peer.respond(nil)
+				ordinary, quote = f.baseline(hdr, extra)
+				keeperReceipt(t, f.guarded(hdr, quote, ""), ordinary.Header().Get("X-Provimux-Account"))
+			})
+		}
+	}
 }
 
 type keeperInterruptedWriter struct {
