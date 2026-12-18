@@ -137,3 +137,25 @@ func TestGeminiStreamFailureIsFinal(t *testing.T) {
 		t.Fatalf("an oversized event: failed=%v ValidTerminal=%v", reader.failed, wire.ValidTerminal.Load())
 	}
 }
+
+// An upstream Gemini answer that already holds any receipt field this gateway
+// writes is refused, whole or streamed, on any event.
+func TestGeminiAnswerCarriesNoReceipt(t *testing.T) {
+	for _, field := range []string{
+		`"provimux_account":"a.aaaaaaaaaaaaaaaaaaaa"`, `"provimux_billing_mode":"included"`, `"provimux_answered_attempt":{"account":"foreign"}`,
+	} {
+		if GeminiObject([]byte(geminiAnswerObject("STOP", ","+field))) {
+			t.Errorf("an answer carrying an upstream %s was accepted", field)
+		}
+		for name, stream := range map[string]string{
+			"on the finish": geminiEvent(geminiAnswerObject("STOP", ","+field)),
+			"on a step": geminiEvent(`{"candidates":[{"content":{"parts":[{"text":"o"}]},"index":0}],`+field+`}`) +
+				geminiEvent(geminiAnswerObject("STOP", "")),
+		} {
+			wire := &Wire{}
+			if _, err := io.ReadAll(&GeminiStream{ReadCloser: &sevenBytes{data: stream}, Wire: wire}); err != nil || wire.ValidTerminal.Load() {
+				t.Errorf("%s %s: err=%v ValidTerminal=%v", field, name, err, wire.ValidTerminal.Load())
+			}
+		}
+	}
+}

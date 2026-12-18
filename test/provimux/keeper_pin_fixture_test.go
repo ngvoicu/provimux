@@ -65,7 +65,7 @@ func (p *keeperPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	signer := append(keeperpin.Values(req.Header, "X-Api-Key"), keeperpin.Values(req.Header, "Authorization")...)
+	signer := slices.Concat(keeperpin.Values(req.Header, "X-Api-Key"), keeperpin.Values(req.Header, "Authorization"), keeperpin.Values(req.Header, "X-Goog-Api-Key"))
 	call := keeperArrival{token: strings.TrimPrefix(strings.Join(signer, ","), "Bearer "), model: ojson.GetBytes(body, "model").String(),
 		path: req.URL.Path, guarded: req.GetBody == nil}
 	p.mu.Lock()
