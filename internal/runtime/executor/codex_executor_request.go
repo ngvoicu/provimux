@@ -298,7 +298,10 @@ func (e *CodexExecutor) cacheHelperDocWithInputItems(ctx context.Context, from s
 		return nil, nil, errMarker
 	}
 	wireBody := rawJSON
-	if e.cfg != nil && e.cfg.Codex.UpstreamRequestCompression && auth != nil &&
+	// A guarded keeper send stays identity bytes, the only body its proof
+	// accepts. An ordinary turn this compresses records no wire, so no keeper
+	// pin can follow it.
+	if e.cfg != nil && e.cfg.Codex.UpstreamRequestCompression && auth != nil && !keeperpin.Guarded(ctx) &&
 		!codexAuthUsesAPIKey(auth) && !codexUseSIWCForRequest(ctx, auth, headers) &&
 		len(rawJSON) >= e.cfg.Codex.RequestCompressionMinBytes() {
 		parsedURL, errParse := neturl.Parse(url)
@@ -413,6 +416,16 @@ func decodeCodexUpstreamResponse(resp *http.Response) error {
 	resp.Header.Del("Content-Length")
 	resp.ContentLength = -1
 	return nil
+}
+
+// codexKeeperRequest is the keeper boundary of a main Responses send. A login's
+// proof checks the workspace its Chatgpt-Account-Id header names.
+func codexKeeperRequest(auth *cliproxyauth.Auth, cfg *config.Config, secret string, body []byte, track func(*http.Client) *http.Client) helps.KeeperCodexRequest {
+	keeper := helps.KeeperCodexRequest{Auth: auth, Config: cfg, Secret: secret, Body: body, Track: track, Login: !codexAuthUsesAPIKey(auth)}
+	if keeper.Login && auth != nil {
+		keeper.AccountID, _ = auth.Metadata["account_id"].(string)
+	}
+	return keeper
 }
 
 // doCodexRequest retries a rejected zstd body once without rerunning payload rules.

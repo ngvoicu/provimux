@@ -177,3 +177,82 @@ func TestCodexKeeperUnprovedSendRefused(t *testing.T) {
 		t.Fatalf("unproved guarded send: err=%v calls=%d admitted=%d", err, peer.calls(), admitted)
 	}
 }
+
+func codexKeeperLogin(account string) *cliproxyauth.Auth {
+	return &cliproxyauth.Auth{ID: "keeper-login", Provider: "codex",
+		Metadata: map[string]any{"type": "codex", "access_token": "token-login", "account_id": account}}
+}
+
+// Upstream's opt-in zstd of a login's request bodies
+// (codex.upstream-request-compression) meets the keeper, which observes every
+// Responses turn while models.answered-by is on, as Claude's gzip does:
+//   - compression off (upstream's default): an observed turn goes out as
+//     identity bytes and records its wire, which names chatgpt.com;
+//   - compression on: an observed turn that the compression compresses goes out
+//     zstd and records no wire;
+//   - compression on: a guarded (admitted) keeper turn still goes out as
+//     identity bytes;
+//   - compression on: an observed turn too small to compress keeps identity
+//     bytes and records its wire.
+//
+// A login without its workspace proves nothing, and its guarded send never
+// reaches the transport.
+func TestCodexKeeperLoginWithOptInZstd(t *testing.T) {
+	responses := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
+	off := codexCompressionConfig()
+	off.Codex.UpstreamRequestCompression = false
+	on := codexCompressionConfig()
+	on.Codex.UpstreamRequestCompressionMinBytes = 1
+	above := codexCompressionConfig()
+	above.Codex.UpstreamRequestCompressionMinBytes = 1 << 20
+	for _, stream := range []bool{false, true} {
+		responses.Stream = stream
+		peer := &codexKeeperPeer{status: http.StatusOK}
+		ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", http.RoundTripper(peer))
+		run := func(ctx context.Context, cfg *config.Config, account string) (string, error) {
+			before := peer.calls()
+			err := codexKeeperRun(ctx, NewCodexAutoExecutor(cfg), codexKeeperLogin(account), stream, responses)
+			if peer.calls() != before+1 {
+				return "", err
+			}
+			return peer.encodings[before], err
+		}
+
+		observed := &keeperpin.Attempt{}
+		encoding, err := run(keeperpin.WithAttempt(ctx, observed), off, "workspace-1")
+		if err != nil || encoding != "" || observed.Wire == nil || observed.Wire.Host != "chatgpt.com" {
+			t.Fatalf("compression off, observed stream=%v: err=%v encoding=%q wire=%+v", stream, err, encoding, observed.Wire)
+		}
+
+		observed = &keeperpin.Attempt{Wire: &keeperpin.Wire{Model: "stale-from-an-earlier-attempt"}}
+		encoding, err = run(keeperpin.WithAttempt(ctx, observed), on, "workspace-1")
+		if err != nil || encoding != "zstd" || observed.Wire != nil {
+			t.Fatalf("compression on, observed stream=%v: err=%v encoding=%q wire=%+v", stream, err, encoding, observed.Wire)
+		}
+
+		admitted := 0
+		guarded := codexKeeperGuarded(ctx, &admitted)
+		encoding, err = run(guarded, on, "workspace-1")
+		wire := keeperpin.CurrentAttempt(guarded).Wire
+		if err != nil || admitted != 1 || !peer.guarded[peer.calls()-1] || encoding != "" || wire == nil || wire.Host != "chatgpt.com" {
+			t.Fatalf("compression on, guarded stream=%v: err=%v admitted=%d encoding=%q wire=%+v", stream, err, admitted, encoding, wire)
+		}
+
+		observed = &keeperpin.Attempt{}
+		encoding, err = run(keeperpin.WithAttempt(ctx, observed), above, "workspace-1")
+		if err != nil || encoding != "" || observed.Wire == nil {
+			t.Fatalf("compression on, observed below the threshold stream=%v: err=%v encoding=%q wire=%+v", stream, err, encoding, observed.Wire)
+		}
+
+		unnamed := &keeperpin.Attempt{}
+		if _, err = run(keeperpin.WithAttempt(ctx, unnamed), off, ""); err != nil || unnamed.Wire != nil {
+			t.Fatalf("login without a workspace stream=%v: err=%v wire=%+v", stream, err, unnamed.Wire)
+		}
+		before := peer.calls()
+		admitted = 0
+		err = codexKeeperRun(codexKeeperGuarded(ctx, &admitted), NewCodexAutoExecutor(off), codexKeeperLogin(""), stream, responses)
+		if !errors.Is(err, keeperpin.ErrRefused) || peer.calls() != before || admitted != 0 {
+			t.Fatalf("guarded login without a workspace stream=%v: err=%v calls=%d admitted=%d", stream, err, peer.calls()-before, admitted)
+		}
+	}
+}

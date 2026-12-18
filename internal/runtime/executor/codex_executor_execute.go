@@ -359,9 +359,8 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		httpResp, err = doCodexRequest(httpClient, httpReq, upstreamBody, prepareHeaders, nil)
 	} else {
-		httpResp, err = doCodexRequest(httpClient, httpReq, upstreamBody, prepareHeaders, nil, helps.KeeperCodexRequest{
-			Auth: auth, Config: e.cfg, Secret: apiKey, Body: upstreamBody, Track: reporter.TrackHTTPClient,
-		})
+		httpResp, err = doCodexRequest(httpClient, httpReq, upstreamBody, prepareHeaders, nil,
+			codexKeeperRequest(auth, e.cfg, apiKey, upstreamBody, reporter.TrackHTTPClient))
 	}
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
