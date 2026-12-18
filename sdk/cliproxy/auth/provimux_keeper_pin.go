@@ -567,6 +567,8 @@ func (m *Manager) ExecuteKeeper(ctx context.Context, turn *KeeperTurn, providers
 	} else {
 		rewriteForceMappedResponse(&out.Response, alias)
 		// An incomplete JSON answer settles unconfirmed, so it has no receipt.
+		// That includes a Responses refresh capped by max_output_tokens: only a
+		// streamed one can end capped and succeed.
 		if out.Response.Incomplete {
 			return KeeperResult{}, &Error{Code: "incomplete_upstream_response", Message: "incomplete keeper response"}
 		}

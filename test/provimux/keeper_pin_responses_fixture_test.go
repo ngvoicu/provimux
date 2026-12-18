@@ -227,6 +227,39 @@ func TestKeeperPinResponsesHappyPath(t *testing.T) {
 	}
 }
 
+// A keeper refresh capped by max_output_tokens. Streamed, as Pi sends it, the
+// response.incomplete terminal is a successful answer behind its receipt. As
+// JSON the executor reports the answer incomplete, so it fails closed after its
+// one send: a sanitized server error with no receipt.
+func TestKeeperPinResponsesCappedRefresh(t *testing.T) {
+	capped := "event: response.incomplete\r\ndata: {\"type\":\"response.incomplete\",\"sequence_number\":2,\"response\":" +
+		responsesKeeperObject("incomplete", `,"incomplete_details":{"reason":"max_output_tokens"}`) + "}\r\n\r\n"
+	for _, stream := range []string{"", `,"stream":true`} {
+		t.Run(fmt.Sprint("stream=", stream != ""), func(t *testing.T) {
+			f := newResponsesKeeperFixture(t, nil, nil, "ra")
+			headers, body := responsesKeeperHeaders(), responsesKeeperBody(stream)
+			ordinary, quote := f.baseline(headers, body)
+			f.peer.respond(func(req *http.Request, call keeperArrival) *http.Response {
+				return keeperPeerReply(req, 200, "text/event-stream", &keeperSplitReader{data: responsesKeeperSSE(capped)})
+			})
+			before := len(f.peer.calls())
+			out := f.guarded(headers, quote, body)
+			text := out.Body.String()
+			if stream == "" {
+				if calls := f.peer.calls()[before:]; len(calls) != 1 || !calls[0].guarded || out.Code < 500 || responsesReceipt(out).Exists() || strings.Contains(text, "response.incomplete") {
+					t.Fatalf("capped JSON refresh: arrivals %v status=%d reply=%s", calls, out.Code, text)
+				}
+				return
+			}
+			f.accept(out, before, "token-ra", responsesReceipt(ordinary).Get("account").String())
+			receiptAt, terminalAt := strings.Index(text, "event: "+handlers.ProvimuxAnsweredAttemptEvent), strings.Index(text, "event: response.incomplete")
+			if receiptAt < 0 || terminalAt < receiptAt || strings.Count(text, "event: response.incomplete") != 1 {
+				t.Fatalf("capped stream: the receipt must precede the one terminal:\n%s", text)
+			}
+		})
+	}
+}
+
 func (f *responsesKeeperFixture) cool(id string) {
 	delay := 2 * time.Minute
 	f.manager.MarkResult(f.t.Context(), coreauth.Result{

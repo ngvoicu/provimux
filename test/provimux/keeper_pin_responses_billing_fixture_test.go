@@ -91,43 +91,83 @@ func TestKeeperPinResponsesBillingStaysUnstated(t *testing.T) {
 	}
 }
 
-// A guarded answer whose upstream terminal already holds a receipt field (the
-// protocol-3 receipt, or the Messages account or billing stamp) is refused after
-// its one send, as a Message holding one is: no receipt, nothing upstream wrote
-// as one, and no terminal reach the client.
+// responsesSpoofedSSE is an upstream Responses stream whose event at position
+// (the created response, a delta or the completed response) holds field.
+func responsesSpoofedSSE(position, field string) string {
+	clean := responsesKeeperSSE(responsesKeeperCompleted())
+	switch position {
+	case "created":
+		return strings.Replace(clean, `"status":"in_progress"`, `"status":"in_progress",`+field, 1)
+	case "delta":
+		return strings.Replace(clean, `"delta":"ok"`, `"delta":"ok",`+field, 1)
+	}
+	return responsesKeeperSSE("event: response.completed\r\ndata: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":" +
+		responsesKeeperObject("completed", ","+field) + "}\r\n\r\n")
+}
+
+// responsesSpoofFields are the receipt fields only this gateway writes: the
+// protocol-3 receipt, and the Messages account and billing stamps.
+var responsesSpoofFields = []struct{ name, field string }{
+	{"receipt", `"provimux_answered_attempt":{"type":"` + handlers.ProvimuxAnsweredAttemptEvent + `","account":"foreign","entry":"openai/gpt-5.5","billing_mode":"included"}`},
+	{"billing stamp", `"provimux_billing_mode":"included"`},
+	{"null billing stamp", `"provimux_billing_mode":null`},
+	{"account stamp", `"provimux_account":"foreign"`},
+}
+
+// A guarded answer whose upstream stream holds a receipt field on any event is
+// refused after its one send, as a Message holding one is: the client gets a
+// sanitized error, and neither that event, nor a receipt, nor the terminal.
 func TestKeeperPinResponsesRefusesUpstreamReceiptFields(t *testing.T) {
-	const foreign = `{"type":"` + handlers.ProvimuxAnsweredAttemptEvent + `","gateway_protocol":3,"request_id":"foreign","attempt_id":"foreign","account":"foreign","entry":"openai/gpt-5.5","api":"responses","billing_mode":"included","block_ttls":null,"write_tokens":null}`
-	for _, tc := range []struct{ name, field string }{
-		{"receipt", `"provimux_answered_attempt":` + foreign},
-		{"billing stamp", `"provimux_billing_mode":"included"`},
-		{"null billing stamp", `"provimux_billing_mode":null`},
-		{"account stamp", `"provimux_account":"foreign"`},
-	} {
-		terminal := "event: " + handlers.ProvimuxAnsweredAttemptEvent + "\r\ndata: " + foreign + "\r\n\r\n" +
-			"event: response.completed\r\ndata: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":" +
-			responsesKeeperObject("completed", ","+tc.field) + "}\r\n\r\n"
-		for _, stream := range []string{"", `,"stream":true`} {
-			t.Run(fmt.Sprintf("%s/stream=%v", tc.name, stream != ""), func(t *testing.T) {
-				f := newResponsesKeeperFixture(t, nil, nil, "ra")
-				headers, body := responsesKeeperHeaders(), responsesKeeperBody(stream)
-				_, quote := f.baseline(headers, body)
-				f.peer.respond(func(req *http.Request, call keeperArrival) *http.Response {
-					return keeperPeerReply(req, 200, "text/event-stream", &keeperSplitReader{data: responsesKeeperSSE(terminal)})
+	for _, position := range []string{"created", "delta", "completed"} {
+		for _, tc := range responsesSpoofFields {
+			for _, stream := range []string{"", `,"stream":true`} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%v", position, tc.name, stream != ""), func(t *testing.T) {
+					f := newResponsesKeeperFixture(t, nil, nil, "ra")
+					headers, body := responsesKeeperHeaders(), responsesKeeperBody(stream)
+					_, quote := f.baseline(headers, body)
+					f.peer.respond(func(req *http.Request, call keeperArrival) *http.Response {
+						return keeperPeerReply(req, 200, "text/event-stream", &keeperSplitReader{data: responsesSpoofedSSE(position, tc.field)})
+					})
+					before := len(f.peer.calls())
+					out := f.guarded(headers, quote, body)
+					text := out.Body.String()
+					if calls := f.peer.calls()[before:]; len(calls) != 1 || !calls[0].guarded {
+						t.Fatalf("guarded arrivals %v", calls)
+					}
+					if out.Code == 412 || responsesReceipt(out).Exists() || strings.Contains(text, "provimux_") ||
+						strings.Contains(text, "foreign") || strings.Contains(text, "response.completed") {
+						t.Fatalf("refused answer status=%d reply:\n%s", out.Code, text)
+					}
+					if out.Code < 500 && (out.Code != 200 || stream == "" || !strings.Contains(text, "event: error")) {
+						t.Fatalf("want a sanitized error, got status=%d reply:\n%s", out.Code, text)
+					}
 				})
-				before := len(f.peer.calls())
-				out := f.guarded(headers, quote, body)
-				text := out.Body.String()
-				if calls := f.peer.calls()[before:]; len(calls) != 1 || !calls[0].guarded {
-					t.Fatalf("guarded arrivals %v", calls)
-				}
-				if out.Code == 412 || responsesReceipt(out).Exists() || strings.Contains(text, "foreign") ||
-					strings.Contains(text, "billing_mode") || strings.Contains(text, "response.completed") {
-					t.Fatalf("refused terminal status=%d reply:\n%s", out.Code, text)
-				}
-				if stream != "" && (out.Code != 200 || !strings.Contains(text, "event: error")) || stream == "" && out.Code < 500 {
-					t.Fatalf("want a sanitized error, got status=%d reply:\n%s", out.Code, text)
-				}
-			})
+			}
+		}
+	}
+}
+
+// An ordinary answer whose upstream stream holds a receipt field on any event
+// still reaches its caller, but records no row: a pin on it refuses with zero
+// sends. A clean ordinary answer after it can be kept again.
+func TestKeeperPinResponsesOrdinaryReceiptFieldsRecordNoRow(t *testing.T) {
+	for _, position := range []string{"created", "delta", "completed"} {
+		for _, tc := range responsesSpoofFields {
+			for _, stream := range []string{"", `,"stream":true`} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%v", position, tc.name, stream != ""), func(t *testing.T) {
+					f := newResponsesKeeperFixture(t, nil, nil, "ra")
+					headers, body := responsesKeeperHeaders(), responsesKeeperBody(stream)
+					f.peer.respond(func(req *http.Request, call keeperArrival) *http.Response {
+						return keeperPeerReply(req, 200, "text/event-stream", &keeperSplitReader{data: responsesSpoofedSSE(position, tc.field)})
+					})
+					_, quote := f.baseline(headers, body)
+					f.refuse(headers, quote, body)
+					f.peer.respond(responsesKeeperReply)
+					ordinary, quote := f.baseline(headers, body)
+					before := len(f.peer.calls())
+					f.accept(f.guarded(headers, quote, body), before, "token-ra", responsesReceipt(ordinary).Get("account").String())
+				})
+			}
 		}
 	}
 }
