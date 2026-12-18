@@ -39,17 +39,26 @@ func (info KeeperClaudeRequest) Do(client *http.Client, req *http.Request, attem
 }
 
 // KeeperCodexRequest is the Codex HTTP executor's keeper boundary: an OpenAI
-// API key's Responses POST to api.openai.com.
+// API key's Responses POST to api.openai.com, or a Codex login's to the
+// ChatGPT Codex backend.
 type KeeperCodexRequest struct {
 	Auth   *coreauth.Auth
 	Config *config.Config
 	Secret string
-	Body   []byte
-	Track  func(*http.Client) *http.Client
+	// Login marks a login's send. AccountID is the workspace its
+	// Chatgpt-Account-Id header names; a login without one proves nothing.
+	Login     bool
+	AccountID string
+	Body      []byte
+	Track     func(*http.Client) *http.Client
 }
 
 func (info KeeperCodexRequest) Do(client *http.Client, req *http.Request, attempt *keeperpin.Attempt) (*http.Response, error) {
-	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove, fresh: newKeeperOpenAITransport}.do(client, req, attempt)
+	fresh := newKeeperOpenAITransport
+	if info.Login {
+		fresh = newKeeperChatGPTTransport
+	}
+	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove, fresh: fresh}.do(client, req, attempt)
 }
 
 // keeperWire is the send boundary every keeper protocol shares. An ordinary
@@ -103,8 +112,8 @@ func (w keeperWire) do(client *http.Client, req *http.Request, attempt *keeperpi
 		return nil, keeperpin.ErrRefused
 	}
 
-	// Own a fresh HTTP/1.1 transport. In particular a configured per-key pool and
-	// an idempotency key cannot combine into a replay on a reused connection.
+	// Own a fresh transport. In particular a configured per-key pool and an
+	// idempotency key cannot combine into a replay on a reused connection.
 	transport := w.fresh(proxy)
 	if injected != nil && proxy.Mode == proxyutil.ModeInherit && testing.Testing() {
 		transport = injected
@@ -186,7 +195,7 @@ func (info KeeperClaudeRequest) prove(req *http.Request) *keeperpin.Wire {
 	if previous.Exists() && (previous.Type != ojson.String || previous.String() == "") {
 		return nil
 	}
-	return &keeperpin.Wire{Model: model, Signer: signer, Terms: terms, Previous: strings.Clone(previous.String())}
+	return &keeperpin.Wire{Model: model, Host: "api.anthropic.com", Signer: signer, Terms: terms, Previous: strings.Clone(previous.String())}
 }
 
 func keeperAnthropicHost(host string) bool {
@@ -207,21 +216,39 @@ func keeperPlainJSON(headers http.Header) bool {
 	return err == nil && media == "application/json"
 }
 
-// prove accepts one Responses POST to OpenAI's own API, signed by exactly the
-// credential's key and with no organization, project or session override.
+// prove accepts one Responses POST to the credential's own endpoint, signed by
+// exactly its token and with no organization, project or session override: an
+// API key's to OpenAI's API with no ChatGPT account, a login's to the ChatGPT
+// Codex backend naming exactly its own workspace.
 func (info KeeperCodexRequest) prove(req *http.Request) *keeperpin.Wire {
-	if req.Method != http.MethodPost || req.URL == nil || req.URL.Scheme != "https" || !keeperOpenAIHost(req.URL.Host) ||
-		req.URL.User != nil || req.URL.EscapedPath() != "/v1/responses" || req.URL.RawQuery != "" ||
-		(req.Host != "" && !keeperOpenAIHost(req.Host)) || info.Secret == "" {
+	host, path := "api.openai.com", "/v1/responses"
+	if info.Login {
+		host, path = "chatgpt.com", "/backend-api/codex/responses"
+	}
+	if req.Method != http.MethodPost || req.URL == nil || req.URL.Scheme != "https" || !keeperHost(req.URL.Host, host) ||
+		req.URL.User != nil || req.URL.EscapedPath() != path || req.URL.RawQuery != "" ||
+		(req.Host != "" && !keeperHost(req.Host, host)) || info.Secret == "" || (info.Login && info.AccountID == "") {
 		return nil
 	}
-	if hosts := keeperpin.Values(req.Header, "Host"); len(hosts) > 1 || (len(hosts) == 1 && !keeperOpenAIHost(hosts[0])) {
+	if hosts := keeperpin.Values(req.Header, "Host"); len(hosts) > 1 || (len(hosts) == 1 && !keeperHost(hosts[0], host)) {
 		return nil
 	}
-	for _, name := range []string{"Proxy-Authorization", "Cookie", "X-Api-Key", "Api-Key", "OpenAI-Organization", "OpenAI-Project", "Chatgpt-Account-Id", keeperpin.Header} {
+	for _, name := range []string{"Proxy-Authorization", "Cookie", "X-Api-Key", "Api-Key", "OpenAI-Organization", "OpenAI-Project", keeperpin.Header} {
 		if len(keeperpin.Values(req.Header, name)) != 0 {
 			return nil
 		}
+	}
+	// A login's token works in each of its workspaces, which can bill apart:
+	// the wire names the one this send went to.
+	workspace := ""
+	accounts := keeperpin.Values(req.Header, "Chatgpt-Account-Id")
+	if info.Login {
+		if len(accounts) != 1 || subtle.ConstantTimeCompare([]byte(accounts[0]), []byte(info.AccountID)) != 1 {
+			return nil
+		}
+		workspace = info.AccountID
+	} else if len(accounts) != 0 {
+		return nil
 	}
 	bearers := keeperpin.Values(req.Header, "Authorization")
 	if len(bearers) != 1 || subtle.ConstantTimeCompare([]byte(bearers[0]), []byte("Bearer "+info.Secret)) != 1 || !keeperPlainJSON(req.Header) {
@@ -236,11 +263,12 @@ func (info KeeperCodexRequest) prove(req *http.Request) *keeperpin.Wire {
 	if !ok {
 		return nil
 	}
-	return &keeperpin.Wire{Model: model, Signer: "authorization", Terms: terms}
+	return &keeperpin.Wire{Model: model, Host: host, Signer: "authorization", Workspace: workspace, Terms: terms}
 }
 
-func keeperOpenAIHost(host string) bool {
-	return strings.EqualFold(host, "api.openai.com") || strings.EqualFold(host, "api.openai.com:443")
+// keeperHost reports whether host is want, or want on the https default port.
+func keeperHost(host, want string) bool {
+	return strings.EqualFold(host, want) || strings.EqualFold(host, want+":443")
 }
 
 // keeperResponsesTerms reads the cache terms of a final Responses body: the
@@ -283,6 +311,14 @@ func newKeeperOpenAITransport(proxy proxyutil.Setting) http.RoundTripper {
 		transport.Proxy = nil
 	}
 	return transport
+}
+
+// newKeeperChatGPTTransport gives a login's guarded send the Chrome TLS profile
+// of its ordinary sends to chatgpt.com, which dial directly unless a proxy is
+// configured (a proxied credential has no proved wire). That transport opens a
+// new connection for every request.
+func newKeeperChatGPTTransport(proxyutil.Setting) http.RoundTripper {
+	return newUtlsRoundTripper("")
 }
 
 func keeperCacheTerms(body ojson.Result, headers http.Header, fast bool) (terms keeperpin.Terms, ok bool) {

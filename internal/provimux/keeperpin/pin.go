@@ -177,8 +177,14 @@ type Terms struct {
 }
 
 type Wire struct {
-	Model         string
-	Signer        string
+	Model string
+	// Host is the one upstream host the proved request went to, lower case
+	// and without a port.
+	Host   string
+	Signer string
+	// Workspace is the ChatGPT workspace a login's proved request named in its
+	// one Chatgpt-Account-Id header; "" for every other credential.
+	Workspace     string
 	Terms         Terms
 	Previous      string
 	ValidTerminal atomic.Bool
