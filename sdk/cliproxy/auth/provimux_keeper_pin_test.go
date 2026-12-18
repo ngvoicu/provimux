@@ -6,6 +6,7 @@ import (
 	"time"
 
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	session "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 )
@@ -99,5 +100,40 @@ func TestKeeperPinTableReservationsAndRetiredAuthority(t *testing.T) {
 	fresh.Finish(true)
 	if book.rows[fresh.key] == nil || NewManager(nil, nil, nil).keeperAnswers.rows != nil {
 		t.Fatal("a fresh manager must start with an empty table")
+	}
+}
+
+// The billing comparison at final admission is the same for every protocol. No
+// answer states an OpenAI key's billing, so on Responses it always admits; were
+// one known, a row quoting the other mode would refuse as on Messages.
+func TestKeeperBillingComparisonOnAnOpenAIKey(t *testing.T) {
+	prior := logging.SetProvimuxAnsweredBy(true)
+	SetProvimuxMarkerKey([]byte("keeper-billing-unit-marker-key"))
+	t.Cleanup(func() {
+		SetProvimuxMarkerKey(nil)
+		logging.SetProvimuxAnsweredBy(prior)
+	})
+	m := NewManager(nil, nil, nil)
+	key := &Auth{ID: "openai-key", Provider: "codex", Attributes: map[string]string{
+		"auth_kind": "apikey", "api_key": "token-openai", "base_url": "https://api.openai.com/v1"}}
+	gen := provimuxBillingGeneration(key)
+	if !keeperProtocols[keeperpin.Responses].vouch(key) || gen.marker == "" {
+		t.Fatalf("the fixture key is no pinnable OpenAI key: marker %q", gen.marker)
+	}
+	m.provimuxBilling.entries = map[provimuxBillingKey]provimuxBillingEntry{
+		{authID: key.ID, model: "gpt-5.5"}: {gen: gen, mode: "usage_credits"},
+	}
+	for _, tc := range []struct {
+		row, model string
+		changed    bool
+	}{
+		{"included", "gpt-5.5", true},
+		{"usage_credits", "gpt-5.5", false},
+		{"", "gpt-5.5", false},
+		{"included", "gpt-5.4", false},
+	} {
+		if got := m.keeperBillingChanged(&keeperRow{billing: tc.row}, key, tc.model); got != tc.changed {
+			t.Errorf("row %q, model %s: changed = %v, want %v", tc.row, tc.model, got, tc.changed)
+		}
 	}
 }
