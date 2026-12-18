@@ -10,7 +10,7 @@ import (
 )
 
 // The receipt fields only this gateway writes: the stamp on a keeper Message's
-// terminal, and the protocol-3 receipt on a Responses answer
+// terminal, and the protocol-3 receipt on a Messages or Responses answer
 // (handlers.ProvimuxAnsweredAttemptField).
 const (
 	receipt         = "provimux_account"
@@ -20,12 +20,7 @@ const (
 
 // carriesReceipt reports whether an upstream object already holds a receipt field.
 func carriesReceipt(value ojson.Result) bool {
-	return value.Get(receipt).Exists() || value.Get(billingReceipt).Exists()
-}
-
-// carriesResponsesReceipt also counts the receipt a Responses answer carries.
-func carriesResponsesReceipt(value ojson.Result) bool {
-	return carriesReceipt(value) || value.Get(answeredReceipt).Exists()
+	return value.Get(receipt).Exists() || value.Get(billingReceipt).Exists() || value.Get(answeredReceipt).Exists()
 }
 
 // ResponsesFramesCarryReceipt reports whether a data line of the SSE frames
@@ -38,7 +33,7 @@ func ResponsesFramesCarryReceipt(frames []byte) bool {
 			continue
 		}
 		if value, isObject := Object(bytes.TrimPrefix(data, []byte(" "))); isObject &&
-			(carriesResponsesReceipt(value) || carriesResponsesReceipt(value.Get("response"))) {
+			(carriesReceipt(value) || carriesReceipt(value.Get("response"))) {
 			return true
 		}
 	}
@@ -287,7 +282,7 @@ func finishedResponse(resp ojson.Result) bool {
 		model.Type != ojson.String || model.String() == "" || !resp.Get("output").IsArray() || status.Type != ojson.String {
 		return false
 	}
-	if failure := resp.Get("error"); (failure.Exists() && failure.Type != ojson.Null) || carriesResponsesReceipt(resp) {
+	if failure := resp.Get("error"); (failure.Exists() && failure.Type != ojson.Null) || carriesReceipt(resp) {
 		return false
 	}
 	switch status.String() {
@@ -377,7 +372,7 @@ func (r *ResponsesStream) observeData(raw []byte) {
 		return
 	}
 	if failure := value.Get("error"); (failure.Exists() && failure.Type != ojson.Null) ||
-		carriesResponsesReceipt(value) || carriesResponsesReceipt(value.Get("response")) {
+		carriesReceipt(value) || carriesReceipt(value.Get("response")) {
 		r.failed = true
 		return
 	}
