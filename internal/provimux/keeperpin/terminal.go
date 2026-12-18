@@ -23,6 +23,11 @@ func carriesReceipt(value ojson.Result) bool {
 	return value.Get(receipt).Exists() || value.Get(billingReceipt).Exists()
 }
 
+// carriesResponsesReceipt also counts the receipt a Responses answer carries.
+func carriesResponsesReceipt(value ojson.Result) bool {
+	return carriesReceipt(value) || value.Get(answeredReceipt).Exists()
+}
+
 func successfulStop(result ojson.Result) bool {
 	switch result.String() {
 	case "end_turn", "max_tokens", "stop_sequence", "tool_use", "pause_turn":
@@ -263,8 +268,7 @@ func finishedResponse(resp ojson.Result) bool {
 		model.Type != ojson.String || model.String() == "" || !resp.Get("output").IsArray() || status.Type != ojson.String {
 		return false
 	}
-	if failure := resp.Get("error"); (failure.Exists() && failure.Type != ojson.Null) ||
-		carriesReceipt(resp) || resp.Get(answeredReceipt).Exists() {
+	if failure := resp.Get("error"); (failure.Exists() && failure.Type != ojson.Null) || carriesResponsesReceipt(resp) {
 		return false
 	}
 	switch status.String() {
@@ -348,7 +352,8 @@ func (r *ResponsesStream) observeData(raw []byte) {
 		r.failed = true
 		return
 	}
-	if failure := value.Get("error"); failure.Exists() && failure.Type != ojson.Null {
+	if failure := value.Get("error"); (failure.Exists() && failure.Type != ojson.Null) ||
+		carriesResponsesReceipt(value) || carriesResponsesReceipt(value.Get("response")) {
 		r.failed = true
 		return
 	}

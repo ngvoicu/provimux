@@ -131,3 +131,29 @@ func TestKeeperPinResponsesRefusesUpstreamReceiptFields(t *testing.T) {
 		}
 	}
 }
+
+// An upstream event named like the receipt is dropped: the guarded answer keeps
+// its terminal and carries exactly the gateway's receipt.
+func TestKeeperPinResponsesDropsUpstreamReceiptEvents(t *testing.T) {
+	const foreign = `{"type":"` + handlers.ProvimuxAnsweredAttemptEvent + `","gateway_protocol":3,"request_id":"foreign","attempt_id":"foreign","account":"foreign","entry":"openai/gpt-5.5","api":"responses","billing_mode":"included","block_ttls":null,"write_tokens":null}`
+	upstream := responsesKeeperSSE("event: " + handlers.ProvimuxAnsweredAttemptEvent + "\r\ndata: " + foreign + "\r\n\r\n" + responsesKeeperCompleted())
+	for _, stream := range []string{"", `,"stream":true`} {
+		t.Run(fmt.Sprintf("stream=%v", stream != ""), func(t *testing.T) {
+			f := newResponsesKeeperFixture(t, nil, nil, "ra")
+			headers, body := responsesKeeperHeaders(), responsesKeeperBody(stream)
+			ordinary, quote := f.baseline(headers, body)
+			f.peer.respond(func(req *http.Request, call keeperArrival) *http.Response {
+				return keeperPeerReply(req, 200, "text/event-stream", &keeperSplitReader{data: upstream})
+			})
+			before := len(f.peer.calls())
+			out := f.guarded(headers, quote, body)
+			f.accept(out, before, "token-ra", responsesReceipt(ordinary).Get("account").String())
+			requireUnstatedBilling(t, out)
+			text := out.Body.String()
+			if strings.Contains(text, "foreign") || stream != "" &&
+				(strings.Count(text, "event: "+handlers.ProvimuxAnsweredAttemptEvent) != 1 || strings.Count(text, "event: response.completed") != 1) {
+				t.Fatalf("want the gateway's receipt and the terminal once each:\n%s", text)
+			}
+		})
+	}
+}
