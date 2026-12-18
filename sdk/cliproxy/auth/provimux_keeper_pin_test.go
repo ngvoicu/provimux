@@ -11,13 +11,15 @@ import (
 	session "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 )
 
+// keeperTestTurn's records state no cache lifetime, so the affinity TTL alone
+// decides when they expire.
 func keeperTestTurn(m *Manager, caller, model, sessionID string) *KeeperTurn {
 	m.mu.RLock()
 	authority := m.keeperAuthorityLocked()
 	m.mu.RUnlock()
 	turn := &KeeperTurn{manager: m, authority: authority, key: keeperKey{Caller: caller, Model: model,
 		Identity: session.KeeperIdentity{Family: "pi", Role: "root", Session: sessionID}}}
-	wire := &keeperpin.Wire{Model: model, Terms: keeperpin.Terms{Retention: "5m"}}
+	wire := &keeperpin.Wire{Model: model}
 	wire.ValidTerminal.Store(true)
 	turn.SetWinner(&KeeperWinner{AuthID: "credential", Model: model, Wire: wire, Authority: authority})
 	return turn
@@ -68,6 +70,50 @@ func TestKeeperPinUsesEffectiveAffinityTTLFloor(t *testing.T) {
 	row := &keeperRow{idleSince: now}
 	if !keeperLive(row, cfg, now.Add(500*time.Millisecond)) || keeperLive(row, cfg, now.Add(time.Second)) {
 		t.Fatal("keeper expiry did not use the service's one-second TTL floor")
+	}
+}
+
+// A record lives the cache lifetime its request stated where that outlasts the
+// affinity TTL: a 12h Responses conversation stays pinnable for the refresh at
+// 41,040 s and the summary at 43,180 s. A retention that is no duration, or
+// none, expires with the affinity TTL.
+func TestKeeperPinRecordLivesItsStatedLifetime(t *testing.T) {
+	idle := time.Unix(100, 0)
+	at := func(seconds int) time.Time { return idle.Add(time.Duration(seconds) * time.Second) }
+	defaults := &internalconfig.Config{}
+	shortAffinity := &internalconfig.Config{Routing: internalconfig.RoutingConfig{SessionAffinityTTL: "1m"}}
+	for _, tc := range []struct {
+		name      string
+		cfg       *internalconfig.Config
+		retention string
+		live      []int
+		expired   []int
+	}{
+		{"12h under the default affinity TTL", defaults, "12h", []int{3600, 41040, 43180}, []int{43200, 43201}},
+		{"no lifetime", defaults, "", []int{3599}, []int{3600, 41040}},
+		{"in_memory", defaults, "in_memory", []int{3599}, []int{3600, 41040}},
+		{"a negative duration", defaults, "-12h", []int{3599}, []int{3600}},
+		// No cap: a long lifetime is one the provider answered, and the table stays bounded.
+		{"1000h", defaults, "1000h", []int{43201}, []int{3600000}},
+		{"a duration past time.Duration", defaults, "9999999h", []int{3599}, []int{3600}},
+		{"5m inside the default affinity TTL", defaults, "5m", []int{3599}, []int{3600}},
+		{"Claude 1h over a shorter affinity TTL", shortAffinity, "1h", []int{60, 3420}, []int{3600}},
+		{"Claude 5m over a shorter affinity TTL", shortAffinity, "5m", []int{60, 299}, []int{300}},
+		{"no lifetime under a shorter affinity TTL", shortAffinity, "", []int{59}, []int{60}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := &keeperRow{terms: keeperpin.Terms{Retention: tc.retention}, idleSince: idle}
+			for _, seconds := range tc.live {
+				if !keeperLive(row, tc.cfg, at(seconds)) {
+					t.Errorf("expired at %d s", seconds)
+				}
+			}
+			for _, seconds := range tc.expired {
+				if keeperLive(row, tc.cfg, at(seconds)) {
+					t.Errorf("live at %d s", seconds)
+				}
+			}
+		})
 	}
 }
 
