@@ -1,6 +1,10 @@
 {
   "object": "list",
   "gateway_protocol": 3,
+  "keeper_pin": [
+    "messages",
+    "responses"
+  ],
   "data": [
     {
       "id": "opus",
@@ -25,7 +29,10 @@
               "cache.retention": "1h"
             },
             "billing_mode": "included"
-          }
+          },
+          "keeper_pin": [
+            "messages"
+          ]
         },
         {
           "provider": "claude",
@@ -44,7 +51,10 @@
               "cache.retention": "5m"
             },
             "billing_mode": "usage_credits"
-          }
+          },
+          "keeper_pin": [
+            "messages"
+          ]
         },
         {
           "provider": "claude",
@@ -61,7 +71,10 @@
             "expected": "anthropic/claude-fable-5-2",
             "adds": {},
             "billing_mode": null
-          }
+          },
+          "keeper_pin": [
+            "messages"
+          ]
         }
       ]
     },
@@ -86,7 +99,10 @@
             "expected": "openai-codex/gpt-6.2-sol",
             "adds": {},
             "billing_mode": null
-          }
+          },
+          "keeper_pin": [
+            "responses"
+          ]
         }
       ]
     },
@@ -109,7 +125,8 @@
             "expected": null,
             "adds": {},
             "billing_mode": null
-          }
+          },
+          "keeper_pin": []
         }
       ]
     },
@@ -123,7 +140,10 @@
           "kind": "apikey",
           "priority": 0,
           "host": null,
-          "forecast": null
+          "forecast": null,
+          "keeper_pin": [
+            "messages"
+          ]
         }
       ]
     },
@@ -148,7 +168,8 @@
             "expected": null,
             "adds": null,
             "billing_mode": null
-          }
+          },
+          "keeper_pin": []
         }
       ]
     }
