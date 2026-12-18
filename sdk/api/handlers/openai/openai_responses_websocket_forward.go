@@ -46,6 +46,10 @@ type responsesWebsocketForwardOptions struct {
 	provimuxNegotiated bool
 	provimuxCtx        context.Context
 	provimuxRequestID  string
+	// onTerminal runs before each successful terminal is written or held, and
+	// onTerminalDelivered after one reaches the client.
+	onTerminal          func()
+	onTerminalDelivered func()
 }
 
 // responsesWebsocketAuthKindField names, on a websocket turn's response.created event, the kind of credential serving
@@ -192,6 +196,11 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 		return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), errMsg, errTerminate
 	}
 
+	terminalDelivered := func() {
+		if opts.onTerminalDelivered != nil {
+			opts.onTerminalDelivered()
+		}
+	}
 	handleContextDone := func() ([]byte, string, []string, *interfaces.ErrorMessage, error) {
 		cause := context.Cause(c.Request.Context())
 		if completed && (opts.duplexStream == nil || !opts.duplexStream()) {
@@ -295,6 +304,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 						return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
 					}
 					heldCompletion = nil
+					terminalDelivered()
 				}
 				cancel(nil)
 				return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, nil
@@ -465,6 +475,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 				markDownstreamCommitted()
 				isReceiptTerminal := isResponsesWebsocketCompletionEvent(eventType) ||
 					(eventType == "response.incomplete" && responsesPayloadIsMaxOutputTokensIncomplete(payloads[i]))
+				if isReceiptTerminal && opts.onTerminal != nil {
+					opts.onTerminal()
+				}
 				if opts.provimuxNegotiated && isReceiptTerminal {
 					if opts.duplexStream != nil && opts.duplexStream() {
 						if settled, okSettled := cliproxyexecutor.ProvimuxSettleDuplexTurn(opts.provimuxCtx, currentTurnRequestID); okSettled {
@@ -483,6 +496,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 								return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
 							}
 							heldCompletion = nil
+							terminalDelivered()
 						}
 						heldCompletion = append([]byte(nil), payloads[i]...)
 						continue
@@ -493,6 +507,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 						return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
 					}
 					heldCompletion = nil
+					terminalDelivered()
 				}
 				if errWrite := writeResponsesWebsocketPayload(writer, wsTimelineLog, payloads[i], time.Now()); errWrite != nil {
 					log.Warnf(
@@ -503,6 +518,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					)
 					cancel(errWrite)
 					return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
+				}
+				if isReceiptTerminal {
+					terminalDelivered()
 				}
 				if !opts.provimuxNegotiated {
 					provimuxNoteResponsesWebsocketTurn(c, eventType, payloads[i], opts.authStatement) // Provimux: written; the record

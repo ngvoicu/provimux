@@ -126,6 +126,11 @@ func TestOpenAIModelsProtocol3AndLegacyIncludeIgnored(t *testing.T) {
 		t.Fatalf("accounts of %s = %v, want %v", model, accounts, want)
 	}
 	for i := range want {
+		// No keeper can pin these accounts, and the row says so with [], never null.
+		if pins, ok := accounts[i]["keeper_pin"].([]any); !ok || len(pins) != 0 {
+			t.Fatalf("accounts[%d][keeper_pin] = %#v, want [] (all: %v)", i, accounts[i]["keeper_pin"], accounts)
+		}
+		delete(accounts[i], "keeper_pin")
 		for key, value := range want[i] {
 			if accounts[i][key] != value {
 				t.Fatalf("accounts[%d][%s] = %v, want %v (all: %v)", i, key, accounts[i][key], value, accounts)

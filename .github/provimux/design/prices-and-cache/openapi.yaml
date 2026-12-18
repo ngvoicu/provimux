@@ -211,6 +211,17 @@ components:
         host:
           type: [string, "null"]
           description: Lower-case hostname of an API key's configured base URL, or `null`.
+        keeper_pin:
+          type: array
+          description: |
+            The keeper protocols this account can be pinned on (keeper-pin.md): `messages` for a
+            Claude account, `responses` for a Codex API key or login whose sends take plain HTTP
+            to its own endpoint. `[]` for an account no keeper can pin, so a keeper refuses it
+            before any send. A row without it comes from a gateway that states only the list's
+            top-level `keeper_pin`.
+          items:
+            type: string
+            enum: [messages, responses]
         forecast:
           oneOf:
             - $ref: "#/components/schemas/AccountForecast"
