@@ -9,10 +9,13 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 )
 
-// The receipt fields only this gateway writes on a keeper answer's terminal.
+// The receipt fields only this gateway writes: the stamp on a keeper Message's
+// terminal, and the protocol-3 receipt on a Responses answer
+// (handlers.ProvimuxAnsweredAttemptField).
 const (
-	receipt        = "provimux_account"
-	billingReceipt = "provimux_billing_mode"
+	receipt         = "provimux_account"
+	billingReceipt  = "provimux_billing_mode"
+	answeredReceipt = "provimux_answered_attempt"
 )
 
 // carriesReceipt reports whether an upstream object already holds a receipt field.
@@ -247,7 +250,8 @@ func (r *StreamReader) finish() {
 }
 
 // ResponseObject accepts one finished Responses object: completed, or stopped
-// only by max_output_tokens, as a capped keeper refresh may be.
+// only by max_output_tokens, as a capped keeper refresh may be. An object that
+// already holds a receipt field is refused, as a Message holding one is.
 func ResponseObject(raw []byte) bool {
 	resp, ok := Object(raw)
 	return ok && finishedResponse(resp)
@@ -259,7 +263,8 @@ func finishedResponse(resp ojson.Result) bool {
 		model.Type != ojson.String || model.String() == "" || !resp.Get("output").IsArray() || status.Type != ojson.String {
 		return false
 	}
-	if failure := resp.Get("error"); failure.Exists() && failure.Type != ojson.Null {
+	if failure := resp.Get("error"); (failure.Exists() && failure.Type != ojson.Null) ||
+		carriesReceipt(resp) || resp.Get(answeredReceipt).Exists() {
 		return false
 	}
 	switch status.String() {
