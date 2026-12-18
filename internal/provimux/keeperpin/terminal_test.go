@@ -20,12 +20,16 @@ func TestStampWritesAccountAndBilling(t *testing.T) {
 	}
 }
 
-func TestUpstreamBillingFieldIsNoMessage(t *testing.T) {
+func TestUpstreamReceiptFieldIsNoMessage(t *testing.T) {
 	const message = `{"type":"message","id":"msg_1","role":"assistant","model":"m","content":[],"stop_reason":"end_turn","usage":{}`
 	if !Message([]byte(message + `}`)) {
 		t.Fatal("plain Message rejected")
 	}
-	if Message([]byte(message + `,"provimux_billing_mode":"included"}`)) {
-		t.Fatal("a Message carrying an upstream provimux_billing_mode was accepted")
+	for _, field := range []string{
+		`"provimux_account":"a.aaaaaaaaaaaaaaaaaaaa"`, `"provimux_billing_mode":"included"`, `"provimux_answered_attempt":{}`,
+	} {
+		if Message([]byte(message + "," + field + "}")) {
+			t.Errorf("a Message carrying an upstream %s was accepted", field)
+		}
 	}
 }
