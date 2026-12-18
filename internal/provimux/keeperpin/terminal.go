@@ -28,6 +28,23 @@ func carriesResponsesReceipt(value ojson.Result) bool {
 	return carriesReceipt(value) || value.Get(answeredReceipt).Exists()
 }
 
+// ResponsesFramesCarryReceipt reports whether a data line of the SSE frames
+// holds a receipt field, on the event or on the response it carries. A guarded
+// stream forwards no such frame.
+func ResponsesFramesCarryReceipt(frames []byte) bool {
+	for line := range bytes.SplitSeq(frames, []byte("\n")) {
+		data, ok := bytes.CutPrefix(bytes.TrimSuffix(line, []byte("\r")), []byte("data:"))
+		if !ok {
+			continue
+		}
+		if value, isObject := Object(bytes.TrimPrefix(data, []byte(" "))); isObject &&
+			(carriesResponsesReceipt(value) || carriesResponsesReceipt(value.Get("response"))) {
+			return true
+		}
+	}
+	return false
+}
+
 func successfulStop(result ojson.Result) bool {
 	switch result.String() {
 	case "end_turn", "max_tokens", "stop_sequence", "tool_use", "pause_turn":
@@ -255,8 +272,10 @@ func (r *StreamReader) finish() {
 }
 
 // ResponseObject accepts one finished Responses object: completed, or stopped
-// only by max_output_tokens, as a capped keeper refresh may be. An object that
-// already holds a receipt field is refused, as a Message holding one is.
+// only by max_output_tokens. A guarded JSON answer never arrives capped: the
+// executor reports it incomplete and the keeper fails it, so a capped keeper
+// refresh streams. An object that already holds a receipt field is refused, as
+// a Message holding one is.
 func ResponseObject(raw []byte) bool {
 	resp, ok := Object(raw)
 	return ok && finishedResponse(resp)
@@ -285,7 +304,8 @@ func finishedResponse(resp ojson.Result) bool {
 // line by line as the Codex executor reads them: event names agree with the
 // data types, no error event, and one finished terminal with no data after it.
 // The executor stops reading at the terminal, so Wire.ValidTerminal holds the
-// verdict on every line read so far.
+// verdict on every line read so far. A failure is final: nothing read later
+// clears it.
 type ResponsesStream struct {
 	io.ReadCloser
 	Wire             *Wire
@@ -300,7 +320,9 @@ func (r *ResponsesStream) Read(p []byte) (int, error) {
 		newline := bytes.IndexByte(chunk, '\n')
 		if newline < 0 {
 			r.line = append(r.line, chunk...)
-			r.failed = len(r.line) > 52_428_800
+			if len(r.line) > 52_428_800 {
+				r.failed = true
+			}
 			break
 		}
 		r.line = append(r.line, chunk[:newline]...)
@@ -309,7 +331,9 @@ func (r *ResponsesStream) Read(p []byte) (int, error) {
 		r.line = r.line[:0]
 	}
 	if err == io.EOF && len(r.line) > 0 {
-		r.observe(r.line)
+		if !r.failed {
+			r.observe(bytes.TrimSuffix(r.line, []byte("\r")))
+		}
 		r.line = nil
 	} else if err != nil && err != io.EOF {
 		r.failed = true
@@ -362,6 +386,8 @@ func (r *ResponsesStream) observeData(raw []byte) {
 		r.failed = true
 	case "response.completed", "response.incomplete":
 		r.terminal = finishedResponse(value.Get("response"))
-		r.failed = !r.terminal
+		if !r.terminal {
+			r.failed = true
+		}
 	}
 }
