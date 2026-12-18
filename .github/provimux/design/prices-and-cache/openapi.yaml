@@ -168,7 +168,7 @@ components:
           description: |
             The protocols this gateway pins, each on its keeper path: `messages` on
             POST /v1/provimux/keeper/messages and `responses` on POST /v1/provimux/keeper/responses
-            (keeper-pin.md). A list without it comes from a gateway that pins Messages only.
+            (keeper-pin.md).
           items:
             type: string
             enum: [messages, responses]
@@ -217,8 +217,7 @@ components:
             The keeper protocols this account can be pinned on (keeper-pin.md): `messages` for a
             Claude account, `responses` for a Codex API key or login whose sends take plain HTTP
             to its own endpoint. `[]` for an account no keeper can pin, so a keeper refuses it
-            before any send. A row without it comes from a gateway that states only the list's
-            top-level `keeper_pin`.
+            before any send.
           items:
             type: string
             enum: [messages, responses]

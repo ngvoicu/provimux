@@ -106,7 +106,7 @@ The keeper answer's headers arrive with its status, so a refresh capped at `max_
 
 ## Responses
 
-`POST /v1/provimux/keeper/responses` pins an OpenAI Responses request with the same header, admission, table and single-send rules. The protocol-3 model list advertises the pinned protocols: `"keeper_pin": ["messages", "responses"]` beside `"gateway_protocol": 3`. A list without `keeper_pin` comes from a gateway that pins Messages only. Each `accounts[]` row also states the protocols that account can be pinned on, `"keeper_pin": ["messages"]`, `["responses"]` or `[]`, so a keeper can tell before any send that a pin on, say, a WebSocket login or a Gemini account would refuse. A row without it comes from a gateway that states only the list's protocols.
+`POST /v1/provimux/keeper/responses` pins an OpenAI Responses request with the same header, admission, table and single-send rules. The protocol-3 model list advertises the pinned protocols: `"keeper_pin": ["messages", "responses"]` beside `"gateway_protocol": 3`. Each `accounts[]` row also states the protocols that account can be pinned on, `"keeper_pin": ["messages"]`, `["responses"]` or `[]`, so a keeper can tell before any send that a pin on, say, a WebSocket login or a Gemini account would refuse.
 
 | Part | Responses rule |
 | --- | --- |
