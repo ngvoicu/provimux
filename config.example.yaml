@@ -548,6 +548,11 @@ upstream:
     # targeting https://chatgpt.com/backend-api/codex (API-key credentials,
     # custom base URLs, and SIWC requests are never compressed). A 400/415
     # rejection is retried once with an uncompressed body. Default: false.
+    # Provimux: a Responses turn this setting compresses (/v1/responses,
+    # /backend-api/codex/responses, over HTTP or a websocket) is not recorded
+    # for pi-cache-keeper, so a keeper pin (POST /v1/provimux/keeper/responses)
+    # cannot follow that turn. A turn it leaves uncompressed is recorded as
+    # before, and a pinned keeper request is always sent uncompressed.
     upstream-request-compression: false
     # Request bodies smaller than this many bytes are sent uncompressed.
     upstream-request-compression-min-bytes: 1024

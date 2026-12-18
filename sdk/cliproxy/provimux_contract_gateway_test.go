@@ -234,8 +234,8 @@ func TestProvimuxContractValidator(t *testing.T) {
 	}
 
 	good := `{"object":"list","gateway_protocol":3,"keeper_pin":["messages","responses"],"data":[{"id":"m","object":"model","accounts":[` +
-		`{"provider":"claude","kind":"apikey","priority":0,"host":null,"forecast":{"gateway_protocol":3,"account":"a.aaaaaaaaaaaaaaaaaaaa","model":"m","answered":["anthropic/m"],"expected":"anthropic/m","adds":{},"billing_mode":"included"}},` +
-		`{"provider":"codex","kind":"oauth","priority":0,"host":"api.openai.com","forecast":{"gateway_protocol":3,"account":"a.bbbbbbbbbbbbbbbbbbbb","model":"m","answered":[],"expected":null,"adds":null,"billing_mode":null}},` +
+		`{"provider":"claude","kind":"apikey","priority":0,"host":null,"forecast":{"gateway_protocol":3,"account":"a.aaaaaaaaaaaaaaaaaaaa","model":"m","answered":["anthropic/m"],"expected":"anthropic/m","adds":{},"billing_mode":"included"},"keeper_pin":["messages"]},` +
+		`{"provider":"codex","kind":"oauth","priority":0,"host":"api.openai.com","forecast":{"gateway_protocol":3,"account":"a.bbbbbbbbbbbbbbbbbbbb","model":"m","answered":[],"expected":null,"adds":null,"billing_mode":null},"keeper_pin":[]},` +
 		`{"provider":"claude","kind":"unknown","priority":0,"host":null,"forecast":null}]}]}`
 	var value any
 	if err = moejson.Unmarshal([]byte(good), &value); err != nil {
@@ -251,6 +251,8 @@ func TestProvimuxContractValidator(t *testing.T) {
 		"wrong gateway_protocol":   strings.Replace(good, `"gateway_protocol":3`, `"gateway_protocol":2`, 1),
 		"an unknown keeper_pin":    strings.Replace(good, `"responses"]`, `"completions"]`, 1),
 		"keeper_pin not a list":    strings.Replace(good, `["messages","responses"]`, `"messages"`, 1),
+		"an unknown account pin":   strings.Replace(good, `"keeper_pin":["messages"]}`, `"keeper_pin":["completions"]}`, 1),
+		"account pin not a list":   strings.Replace(good, `"keeper_pin":[]}`, `"keeper_pin":null}`, 1),
 		"wrong forecast protocol":  strings.Replace(good, `"forecast":{"gateway_protocol":3`, `"forecast":{"gateway_protocol":2`, 1),
 		"a marker out of pattern":  strings.Replace(good, `a.aaaaaaaaaaaaaaaaaaaa`, `x.1`, 1),
 		"invalid kind":             strings.Replace(good, `"kind":"apikey"`, `"kind":"login"`, 1),
