@@ -46,7 +46,7 @@ type vector struct {
 }
 
 // The shared conformance oracle: providers.dev's /api/v3/examples.json, pinned by its SHA-256.
-const examplesDigest = "ec44ac1e9249369a85469e61e207cf39bf7c8035a2b34157ece66ec9b022b1a7"
+const examplesDigest = "aa1989a86ca7386d060d45adc20e1f0d5c4f463b2a321ab5da8fa9cf7559866a"
 
 type examples struct {
 	Meta
@@ -64,7 +64,7 @@ func exampleCatalog(t *testing.T) (examples, *Catalog) {
 	if err := json.Unmarshal(exampleJSON, &fixture); err != nil {
 		t.Fatal(err)
 	}
-	if fixture.ContractVersion != 3 || len(fixture.Cases) != 213 || len(fixture.Providers) != 40 ||
+	if fixture.ContractVersion != 3 || len(fixture.Cases) != 217 || len(fixture.Providers) != 40 ||
 		len(fixture.Directory.Providers) != len(fixture.Providers) {
 		t.Fatal("unexpected fixture inventory")
 	}
@@ -102,7 +102,9 @@ func TestExamples(t *testing.T) {
 			alternates[c.ID] = alternate
 		}
 	}
-	var cases, fields, expectedFields int
+	// The gateway does not read a reading's request block, so it projects no registration.request: an expected one
+	// is counted, not compared. Its case still looks up and evaluates its route.
+	var cases, fields, expectedFields, unprojected int
 	for _, c := range fixture.Cases {
 		expectedFields += len(c.Expected)
 		if t.Run(c.ID, func(t *testing.T) {
@@ -122,6 +124,15 @@ func TestExamples(t *testing.T) {
 				if err := json.Unmarshal(raw, &expected); err != nil {
 					t.Fatal(err)
 				}
+				if registration, ok := expected.(map[string]any); ok && key == "registration" {
+					if _, stated := registration["request"]; stated {
+						delete(registration, "request")
+						unprojected++
+						if len(registration) == 0 {
+							continue
+						}
+					}
+				}
 				if got, exists := actual[key]; !exists || !matchesExample(got, expected) {
 					t.Errorf("%s = %s, want %s", key, mustJSON(t, got), raw)
 				} else {
@@ -132,9 +143,41 @@ func TestExamples(t *testing.T) {
 			cases++
 		}
 	}
-	t.Logf("%d/%d cases, %d/%d expected fields", cases, len(fixture.Cases), fields, expectedFields)
-	if cases != 213 || fields != 543 || expectedFields != 543 {
+	t.Logf("%d/%d cases, %d/%d expected fields, %d request blocks not projected",
+		cases, len(fixture.Cases), fields, expectedFields, unprojected)
+	if cases != 217 || fields != 541 || expectedFields != 546 || unprojected != 5 {
 		t.Fail()
+	}
+}
+
+// TestExamplesRequestBlocks loads the pinned readings that carry a request block, which the gateway does not read:
+// each decodes and looks up like any other reading.
+func TestExamplesRequestBlocks(t *testing.T) {
+	fixture, catalog := exampleCatalog(t)
+	var blocks int
+	for i, raw := range fixture.Providers {
+		var wire struct {
+			Readings []struct {
+				Model   string          `json:"model"`
+				Request json.RawMessage `json:"request"`
+			} `json:"readings"`
+		}
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range wire.Readings {
+			if len(r.Request) == 0 {
+				continue
+			}
+			blocks++
+			ref := Ref(fixture.Directory.Providers[i] + "/" + r.Model)
+			if reading, ok := catalog.Lookup(ref); !ok || reading.Model != r.Model {
+				t.Errorf("%s: a reading with a request block does not look up", ref)
+			}
+		}
+	}
+	if blocks != 74 {
+		t.Fatalf("%d readings with a request block, want 74", blocks)
 	}
 }
 
@@ -176,7 +219,7 @@ func TestExamplesDecodedFields(t *testing.T) {
 			}
 		}
 	}
-	if windows != 1656 || outputs != 1525 || dated != windows+outputs || atLeast != 22 || tiered != 120 || checked != 55 {
+	if windows != 1612 || outputs != 1477 || dated != windows+outputs || atLeast != 22 || tiered != 120 || checked != 55 {
 		t.Fatalf("%d input windows, %d max outputs, %d dated, %d at_least; %d tiered readings, %d checked profiles",
 			windows, outputs, dated, atLeast, tiered, checked)
 	}
@@ -213,7 +256,7 @@ func TestExamplesCacheShorthands(t *testing.T) {
 			}
 		}
 	}
-	if len(shorthands["no"]) != 52 || len(shorthands["yes"]) != 440 || len(shorthands["default"]) != 75 ||
+	if len(shorthands["no"]) != 54 || len(shorthands["yes"]) != 450 || len(shorthands["default"]) != 74 ||
 		!reflect.DeepEqual(shorthands["null"], []Ref{
 			"aimlapi/anthropic/claude-haiku-5.5", "aimlapi/anthropic/claude-opus-5.5", "aimlapi/anthropic/claude-sonnet-5.5",
 			"alibaba/qwen4-35b-a3b", "alibaba/qwen4-max", "alibaba-cn/qwen4-max",
