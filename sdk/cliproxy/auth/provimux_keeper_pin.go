@@ -34,7 +34,6 @@ type keeperKey struct {
 // (keeper-pin.md, "Responses").
 type keeperProtocol struct {
 	provider string // the executor and scheduling provider of a pinned credential
-	host     string // the one upstream host a proved request goes to
 	// defaultRetention is what a quote without cache asserts on the wire.
 	defaultRetention string
 	// previous reads the continuation a request asks for; ok is false where a
@@ -50,7 +49,7 @@ type keeperProtocol struct {
 }
 
 var keeperProtocols = map[string]keeperProtocol{
-	keeperpin.Messages: {provider: "claude", host: "api.anthropic.com", defaultRetention: "5m",
+	keeperpin.Messages: {provider: "claude", defaultRetention: "5m",
 		previous: func(payload []byte) (string, bool) {
 			return ojson.GetBytesNoCopy(payload, "thread.previous_message_id").String(), true
 		},
@@ -59,22 +58,51 @@ var keeperProtocols = map[string]keeperProtocol{
 	},
 	// The Codex HTTP executor drops previous_response_id from the wire, so a
 	// pin cannot prove the continuation it asks for.
-	keeperpin.Responses: {provider: "codex", host: "api.openai.com",
+	keeperpin.Responses: {provider: "codex",
 		previous: func(payload []byte) (string, bool) {
 			return "", !ojson.GetBytesNoCopy(payload, "previous_response_id").Exists()
 		},
-		vouch: keeperOpenAIKey,
+		vouch: keeperCodexHTTP,
 	},
 }
 
-// keeperOpenAIKey accepts an OpenAI API key sent over plain HTTP to its own
-// API: no login, no WebSocket upgrade and no other base URL.
-func keeperOpenAIKey(a *Auth) bool {
+// keeperCodexHTTP accepts a Codex credential whose sends take plain HTTP to the
+// one endpoint its wire proof covers, with no WebSocket upgrade: an OpenAI API
+// key to OpenAI's own API, or a ChatGPT login (not SIWC, which sends to that
+// API) to the Codex backend with its workspace known.
+func keeperCodexHTTP(a *Auth) bool {
 	websockets, _ := a.BoolOption("websockets")
 	httpToWebsockets, _ := a.BoolOption(AttributeHTTPToWebsockets)
-	return a.AuthKind() == AuthKindAPIKey && strings.TrimSpace(a.Attributes[AttributeAPIKey]) != "" &&
-		strings.TrimSuffix(strings.TrimSpace(a.Attributes["base_url"]), "/") == "https://api.openai.com/v1" &&
-		!websockets && !httpToWebsockets
+	if websockets || httpToWebsockets {
+		return false
+	}
+	key := strings.TrimSpace(a.Attributes[AttributeAPIKey])
+	baseURL := strings.TrimSuffix(strings.TrimSpace(a.Attributes["base_url"]), "/")
+	switch a.AuthKind() {
+	case AuthKindAPIKey:
+		return key != "" && baseURL == "https://api.openai.com/v1"
+	case AuthKindOAuth:
+		workspace, _ := a.Metadata["account_id"].(string)
+		return key == "" && !IsCodexUseSIWC(a) && strings.TrimSpace(workspace) != "" &&
+			(baseURL == "" || baseURL == "https://chatgpt.com/backend-api/codex")
+	}
+	return false
+}
+
+// keeperPinnable reports whether a's sends of protocol can carry a pin: a
+// credential of the protocol's provider that no plugin made or changed and
+// that the protocol vouches for. It reads only the credential, so a model list
+// states it per account.
+func keeperPinnable(hooks *provimuxEntryHooks, protocol keeperProtocol, a *Auth) bool {
+	return hooks != nil && a != nil && canonicalSchedulingProvider(executorKeyFromAuth(a)) == protocol.provider &&
+		hooks.vouch(a) && protocol.vouch(a)
+}
+
+// AuthSupportsKeeperPin reports whether a keeper can pin protocol to a, as the
+// protocol-3 model list advertises it on a's account row.
+func (m *Manager) AuthSupportsKeeperPin(a *Auth, protocol string) bool {
+	spec, known := keeperProtocols[protocol]
+	return m != nil && known && logging.ProvimuxAnsweredBy() && keeperPinnable(provimuxAnswerEntry.Load(), spec, a)
 }
 
 // KeeperWinner is the private statement of the attempt supplying an answer.
@@ -89,6 +117,7 @@ type keeperRow struct {
 	winner    KeeperWinner
 	terms     keeperpin.Terms
 	signer    string
+	workspace string
 	billing   string // the account's billing_mode when the answer was recorded, "" unknown
 	idleSince time.Time
 }
@@ -229,7 +258,7 @@ func (t *KeeperTurn) Finish(success bool) {
 	if live := m.auths[winner.AuthID]; live != nil {
 		billing = m.provimuxBillingLatest(live, provimuxBillingName(winner.AuthID, t.key.Model))
 	}
-	book.rows[t.key] = &keeperRow{winner: snapshot, terms: winner.Wire.Terms, signer: winner.Wire.Signer, billing: billing, idleSince: now}
+	book.rows[t.key] = &keeperRow{winner: snapshot, terms: winner.Wire.Terms, signer: winner.Wire.Signer, workspace: winner.Wire.Workspace, billing: billing, idleSince: now}
 }
 
 // keeperBillingChanged reports whether the account now bills differently than it
@@ -337,9 +366,8 @@ func (m *Manager) keeperCandidate(ctx context.Context, protocol keeperProtocol, 
 	a := m.auths[id]
 	exec, found := m.executorLocked(protocol.provider)
 	hooks := provimuxAnswerEntry.Load()
-	if !found || hooks == nil || hooks.kind(exec) != protocol.provider || a == nil ||
-		!hooks.vouch(a) || !protocol.vouch(a) || m.provimuxForeignTookPart(a, exec) || isAuthDisabled(a) ||
-		canonicalSchedulingProvider(executorKeyFromAuth(a)) != protocol.provider ||
+	if !found || hooks == nil || hooks.kind(exec) != protocol.provider || !keeperPinnable(hooks, protocol, a) ||
+		m.provimuxForeignTookPart(a, exec) || isAuthDisabled(a) ||
 		!authSelectionEligibilityForRequest(ctx, opts).allows(a, model) || authWeight(a) <= 0 ||
 		slices.Contains(homeExcludedAuthIDsFromMetadata(opts.Metadata), id) ||
 		!m.authSupportsRouteModel(registry.GetGlobalRegistry(), a, model) {
@@ -473,12 +501,12 @@ func (m *Manager) ExecuteKeeper(ctx context.Context, turn *KeeperTurn, providers
 	var admitted bool
 	var sequence uint64
 	attempt.Admit = func(wire *keeperpin.Wire) bool {
-		if admitted || wire.Previous != previous || wire.Model != row.winner.Model || wire.Signer != row.signer ||
+		if admitted || wire.Previous != previous || wire.Model != row.winner.Model || wire.Signer != row.signer || wire.Workspace != row.workspace ||
 			!keeperQuoteMatches(protocol, row, quote, wire.Terms) || !checkOwners() {
 			return false
 		}
 		entry := provimuxAnswerEntry.Load().entry(m.ProvimuxCatalog(), prepared, executor.ProvimuxSentRequest{
-			Scheme: "https", Host: protocol.host, Signer: wire.Signer, Model: wire.Model,
+			Scheme: "https", Host: wire.Host, Signer: wire.Signer, Model: wire.Model,
 		})
 		if entry != quote.Entry {
 			return false
