@@ -3,6 +3,7 @@ package openai
 import (
 	"sort"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -16,7 +17,10 @@ type modelAccount struct {
 	Priority int                       `json:"priority"`
 	Host     *string                   `json:"host"`
 	Forecast *readings.AccountForecast `json:"forecast"`
-	auth     *coreauth.Auth
+	// KeeperPin lists the keeper protocols this account can be pinned on; []
+	// for an account no keeper can pin.
+	KeeperPin []string `json:"keeper_pin"`
+	auth      *coreauth.Auth
 }
 
 func provimuxAccountKind(auth *coreauth.Auth) string {
@@ -38,6 +42,16 @@ func provimuxAccountHost(auth *coreauth.Auth) *string {
 	return &host
 }
 
+func provimuxKeeperPins(manager *coreauth.Manager, auth *coreauth.Auth) []string {
+	pins := []string{}
+	for _, protocol := range keeperpin.Protocols() {
+		if manager.AuthSupportsKeeperPin(auth, protocol) {
+			pins = append(pins, protocol)
+		}
+	}
+	return pins
+}
+
 // modelAccounts lists, per model ID, all eligible enabled credentials in
 // routing priority order with deterministic stable tie order.
 func (h *OpenAIAPIHandler) modelAccounts() map[string][]modelAccount {
@@ -51,11 +65,12 @@ func (h *OpenAIAPIHandler) modelAccounts() map[string][]modelAccount {
 			continue
 		}
 		account := modelAccount{
-			Provider: auth.Provider,
-			Kind:     provimuxAccountKind(auth),
-			Priority: auth.Priority(),
-			Host:     provimuxAccountHost(auth),
-			auth:     auth,
+			Provider:  auth.Provider,
+			Kind:      provimuxAccountKind(auth),
+			Priority:  auth.Priority(),
+			Host:      provimuxAccountHost(auth),
+			KeeperPin: provimuxKeeperPins(h.AuthManager, auth),
+			auth:      auth,
 		}
 		for _, model := range modelRegistry.GetModelsForClient(auth.ID) {
 			if model == nil || model.ID == "" {

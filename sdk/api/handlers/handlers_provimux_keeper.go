@@ -18,7 +18,8 @@ const keeperTurnKey = "provimux.keeper.turn"
 
 // keeperOrdinaryPaths are the ordinary routes whose answers a keeper of each
 // protocol can pin. Every route that serves an ordinary answer of a protocol
-// records and clears its rows, so a pin never trusts a superseded answer.
+// records and clears its rows, so a pin never trusts a superseded answer. The
+// two Responses paths also take websocket turns (GET).
 var keeperOrdinaryPaths = map[string]string{
 	"/v1/messages":                 keeperpin.Messages,
 	"/v1/responses":                keeperpin.Responses,
@@ -53,6 +54,17 @@ func (h *BaseAPIHandler) ObserveProvimuxKeeperTurn(c *gin.Context, original []by
 		c.Set(keeperTurnKey, turn)
 	}
 	return turn
+}
+
+// ProvimuxKeeperWebsocketTurn reads one response.create of a websocket on an
+// ordinary route, as ObserveProvimuxKeeperTurn reads a request. Every turn of
+// the socket owns its own, so none is bound to the connection's context.
+func (h *BaseAPIHandler) ProvimuxKeeperWebsocketTurn(c *gin.Context, body []byte) *coreauth.KeeperTurn {
+	protocol, ordinary := keeperOrdinaryPaths[c.FullPath()]
+	if !ordinary {
+		return nil
+	}
+	return h.ProvimuxKeeperTurn(c, body, protocol)
 }
 
 func ObservedProvimuxKeeperTurn(c *gin.Context) *coreauth.KeeperTurn {

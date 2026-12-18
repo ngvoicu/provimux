@@ -137,3 +137,51 @@ func TestKeeperBillingComparisonOnAnOpenAIKey(t *testing.T) {
 		}
 	}
 }
+
+// The Responses pin vouches for a Codex credential whose sends take plain HTTP
+// to the one endpoint its wire proof covers: an OpenAI API key, or a ChatGPT
+// login to the Codex backend with its workspace known.
+func TestKeeperCodexHTTPVouch(t *testing.T) {
+	key := func(change func(*Auth)) *Auth {
+		a := &Auth{ID: "key", Provider: "codex", Attributes: map[string]string{
+			"auth_kind": "apikey", "api_key": "token-openai", "base_url": "https://api.openai.com/v1"}}
+		if change != nil {
+			change(a)
+		}
+		return a
+	}
+	login := func(change func(*Auth)) *Auth {
+		a := &Auth{ID: "login", Provider: "codex", Attributes: map[string]string{"auth_kind": "oauth"},
+			Metadata: map[string]any{"type": "codex", "access_token": "token-login", "account_id": "workspace-1"}}
+		if change != nil {
+			change(a)
+		}
+		return a
+	}
+	for name, tc := range map[string]struct {
+		auth *Auth
+		want bool
+	}{
+		"an OpenAI key":                       {key(nil), true},
+		"a key with a trailing slash":         {key(func(a *Auth) { a.Attributes["base_url"] = "https://api.openai.com/v1/" }), true},
+		"a key to a relay":                    {key(func(a *Auth) { a.Attributes["base_url"] = "https://relay.example/v1" }), false},
+		"a key to the Codex backend":          {key(func(a *Auth) { a.Attributes["base_url"] = "https://chatgpt.com/backend-api/codex" }), false},
+		"a key over websockets":               {key(func(a *Auth) { a.Attributes["websockets"] = "true" }), false},
+		"a login":                             {login(nil), true},
+		"a login naming its backend":          {login(func(a *Auth) { a.Attributes["base_url"] = "https://chatgpt.com/backend-api/codex/" }), true},
+		"a login to a relay":                  {login(func(a *Auth) { a.Attributes["base_url"] = "https://relay.example/backend-api/codex" }), false},
+		"a login to OpenAI's API":             {login(func(a *Auth) { a.Attributes["base_url"] = "https://api.openai.com/v1" }), false},
+		"a login without a workspace":         {login(func(a *Auth) { delete(a.Metadata, "account_id") }), false},
+		"a login with an empty workspace":     {login(func(a *Auth) { a.Metadata["account_id"] = "" }), false},
+		"a login with a blank workspace":      {login(func(a *Auth) { a.Metadata["account_id"] = " \t" }), false},
+		"a login over SIWC":                   {login(func(a *Auth) { a.Attributes["use_siwc"] = "true" }), false},
+		"a login over websockets":             {login(func(a *Auth) { a.Attributes["websockets"] = "true" }), false},
+		"a login with websockets in metadata": {login(func(a *Auth) { a.Metadata["websockets"] = true }), false},
+		"a login over http-to-websockets":     {login(func(a *Auth) { a.Attributes[AttributeHTTPToWebsockets] = "true" }), false},
+		"a login carrying an API key":         {login(func(a *Auth) { a.Attributes["api_key"] = "token-openai" }), false},
+	} {
+		if got := keeperProtocols[keeperpin.Responses].vouch(tc.auth); got != tc.want {
+			t.Errorf("%s: vouch=%v, want %v", name, got, tc.want)
+		}
+	}
+}

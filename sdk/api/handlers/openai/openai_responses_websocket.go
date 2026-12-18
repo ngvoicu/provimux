@@ -21,6 +21,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -787,6 +788,17 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 	passthroughModelName := ""
 	upstreamMode := responsesWebsocketUpstreamModeUnknown
 	upstreamWebsocketAuthID := ""
+	// Provimux: the keeper turn of the response.create in flight, and whether its
+	// answer reached the client. A delivered answer ends its turn as a success,
+	// which records or clears the conversation's rows; one that never reached the
+	// client changes nothing. A socket that closes mid-turn ends it by that rule.
+	var keeperTurn *coreauth.KeeperTurn
+	keeperDelivered := false
+	endKeeperTurn := func(success bool) {
+		keeperTurn.Finish(success)
+		keeperDelivered = false
+	}
+	defer func() { endKeeperTurn(keeperDelivered) }()
 	sessionAuthByIDWithSource := func(authID string) (*coreauth.Auth, bool, bool) {
 		if h == nil || h.AuthManager == nil {
 			return nil, false, false
@@ -1194,6 +1206,10 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		var completedResponseID string
 		var completedPendingToolCallIDs []string
 		var forwardErrMsg *interfaces.ErrorMessage
+		// Provimux: a keeper pins only an answer it can prove on the wire, so this
+		// turn records a row only from an HTTP upstream's answer. A delivered answer
+		// from an upstream websocket clears the conversation's rows instead.
+		keeperTurn = h.ProvimuxKeeperWebsocketTurn(c, requestJSON)
 
 		turnExecutionParent := coreauth.WithFreshRequestContinuitySession(executionParent)
 		turnExecutionParent = cliproxyexecutor.WithProvimuxRequest(turnExecutionParent)
@@ -1222,6 +1238,9 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 				cancelExecution(params...)
 			}
 			cliCtx = cliproxyexecutor.WithDownstreamWebsocket(cliCtx)
+			if keeperTurn != nil {
+				cliCtx = keeperpin.WithObservation(cliCtx)
+			}
 			if !nativeWebsocketPassthrough && !ojson.GetBytesNoCopy(payload, "instructions").Exists() {
 				if inherited := ojson.GetBytesNoCopy(requestJSON, "instructions"); inherited.Exists() {
 					cliCtx = cliproxyexecutor.WithInheritedWebsocketInstructions(cliCtx, strings.Clone(inherited.Raw))
@@ -1408,6 +1427,9 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 				return true
 			}
 
+			duplexStream := func() bool {
+				return codexDuplexStream.Load() && !cliproxyexecutor.LocalWebsocketTurnExecuted(cliCtx)
+			}
 			var errForward error
 			completedOutput, completedResponseID, completedPendingToolCallIDs, forwardErrMsg, errForward = h.forwardResponsesWebsocket(
 				c,
@@ -1419,9 +1441,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 				passthroughSessionID,
 				responsesWebsocketForwardOptions{
 					preserveCompletionOutput: preserveNativeOutput.Load,
-					duplexStream: func() bool {
-						return codexDuplexStream.Load() && !cliproxyexecutor.LocalWebsocketTurnExecuted(cliCtx)
-					},
+					duplexStream:             duplexStream,
 					duplexTerminalErrorChunk: func(chunkSeq uint64) bool {
 						return cliproxyexecutor.IsDuplexWebsocketTerminalErrorChunk(cliCtx, chunkSeq)
 					},
@@ -1446,6 +1466,17 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 					provimuxNegotiated: provimuxNegotiated,
 					provimuxCtx:        cliCtx,
 					provimuxRequestID:  turnProvimuxRequestID,
+					onTerminal:         keeperTurn.Pending,
+					onTerminalDelivered: func() {
+						keeperDelivered = true
+						if duplexStream() {
+							// A duplex socket answers its later turns on the same upstream
+							// stream and returns only when the socket ends. Each answer came
+							// over an upstream websocket, so it supersedes the
+							// conversation's rows as it is delivered.
+							endKeeperTurn(true)
+						}
+					},
 				},
 			)
 			if !replayedPinnedAuthFailure {
@@ -1522,8 +1553,15 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			break
 		}
 		if forwardErrMsg != nil {
+			endKeeperTurn(keeperDelivered)
 			continue
 		}
+		if keeperTurn != nil && attemptedUpstreamMode == responsesWebsocketUpstreamModeHTTP {
+			statement, _ := answeredAuth.Load().(logging.AuthStatement)
+			winner, _ := statement.Provimux.KeeperWinner.(*coreauth.KeeperWinner)
+			keeperTurn.SetWinner(winner)
+		}
+		endKeeperTurn(keeperDelivered)
 
 		toolCacheTurn.commit()
 		pendingPrewarmID = ""
