@@ -278,14 +278,32 @@ func (t *KeeperTurn) SetWinner(winner *KeeperWinner) {
 	}
 }
 
+// keeperLive reports whether a record still admits a pin at now. A record lives
+// the effective affinity TTL after its last ordinary answer or successful pin,
+// or the cache lifetime its own request stated where that is longer: a cache
+// the provider still holds can still need its keeper request. A retention that
+// is no duration ("in_memory", none) leaves the affinity TTL alone.
 func keeperLive(row *keeperRow, cfg *internalconfig.Config, now time.Time) bool {
-	ttl := time.Hour
+	if row == nil {
+		return false
+	}
+	ttl := keeperAffinityTTL(cfg)
+	if stated, err := time.ParseDuration(row.terms.Retention); err == nil && stated > ttl {
+		ttl = stated
+	}
+	return now.Before(row.idleSince.Add(ttl))
+}
+
+// keeperAffinityTTL is the service's effective session-affinity TTL, applied
+// whether or not affinity selection runs: one hour unless configured, with a
+// one-second floor.
+func keeperAffinityTTL(cfg *internalconfig.Config) time.Duration {
 	if cfg != nil {
 		if parsed, err := time.ParseDuration(strings.TrimSpace(cfg.Routing.SessionAffinityTTL)); err == nil && parsed > 0 {
-			ttl = max(time.Second, parsed)
+			return max(time.Second, parsed)
 		}
 	}
-	return row != nil && now.Before(row.idleSince.Add(ttl))
+	return time.Hour
 }
 
 func (t *KeeperTurn) touch(row *keeperRow) {
