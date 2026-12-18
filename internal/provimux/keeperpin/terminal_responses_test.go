@@ -76,6 +76,11 @@ func TestResponsesStream(t *testing.T) {
 		"a body that is not JSON":    {created + "data: {\n\n" + completed, false},
 		"a terminal with a receipt": {created + event("response.completed", `{"type":"response.completed","response":`+
 			responsesObject("completed", `,"provimux_billing_mode":"included"`)+`}`), false},
+		"a receipt beside the terminal response": {created + event("response.completed", `{"type":"response.completed","provimux_billing_mode":null,"response":`+
+			responsesObject("completed", "")+`}`), false},
+		"a receipt on the created response": {event("response.created", `{"type":"response.created","response":`+
+			responsesObject("in_progress", `,"provimux_answered_attempt":{"account":"foreign"}`)+`}`) + completed, false},
+		"a receipt on a delta": {created + event("response.output_text.delta", `{"type":"response.output_text.delta","delta":"ok","provimux_account":"foreign"}`) + completed, false},
 	} {
 		wire := &Wire{}
 		reader := &ResponsesStream{ReadCloser: &sevenBytes{data: tc.stream}, Wire: wire}
