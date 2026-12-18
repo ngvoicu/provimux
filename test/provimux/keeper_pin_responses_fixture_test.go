@@ -461,6 +461,11 @@ func TestKeeperPinResponsesCredentialChanges(t *testing.T) {
 			a.Attributes[coreauth.AttributeHTTPToWebsockets] = "true"
 			f.update(a)
 		},
+		// The billing flip the other way: the same account ID now holds a login.
+		"replaced by a Codex login": func(f *responsesKeeperFixture, a *coreauth.Auth) {
+			codexLoginAccount(a)
+			f.update(a)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newResponsesKeeperFixture(t, nil, nil, "ra")
@@ -479,18 +484,6 @@ func (f *responsesKeeperFixture) update(a *coreauth.Auth) {
 	if _, err := f.manager.Update(coreauth.WithSkipPersist(f.t.Context()), a); err != nil {
 		f.t.Fatal(err)
 	}
-}
-
-// A Codex login answers ordinary turns, but no pin can prove its wire.
-func TestKeeperPinResponsesCodexLoginRefused(t *testing.T) {
-	f := newResponsesKeeperFixture(t, nil, func(a *coreauth.Auth) {
-		a.Attributes = map[string]string{"priority": "-13", "auth_kind": "oauth"}
-		a.Metadata = map[string]any{"type": "codex", "access_token": "token-login", "account_id": "fixture-account", "expired": time.Now().Add(24 * time.Hour).Format(time.RFC3339)}
-	}, "login")
-	headers := responsesKeeperHeaders()
-	body := responsesKeeperBody("")
-	_, quote := f.baseline(headers, body)
-	f.refuse(headers, quote, body)
 }
 
 // The quote's cache, the prompt cache key, the tier and payload rules must all
