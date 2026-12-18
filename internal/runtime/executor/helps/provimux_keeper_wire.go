@@ -61,6 +61,21 @@ func (info KeeperCodexRequest) Do(client *http.Client, req *http.Request, attemp
 	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove, fresh: fresh}.do(client, req, attempt)
 }
 
+// KeeperGeminiRequest is the Gemini executor's keeper boundary: a Gemini API
+// key's generateContent POST to Google's Gemini API, streamed or not.
+type KeeperGeminiRequest struct {
+	Auth   *coreauth.Auth
+	Config *config.Config
+	Secret string
+	Stream bool
+	Body   []byte
+	Track  func(*http.Client) *http.Client
+}
+
+func (info KeeperGeminiRequest) Do(client *http.Client, req *http.Request, attempt *keeperpin.Attempt) (*http.Response, error) {
+	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove, fresh: newKeeperOpenAITransport}.do(client, req, attempt)
+}
+
 // keeperWire is the send boundary every keeper protocol shares. An ordinary
 // attempt records the proved wire of a direct 2xx answer. A guarded attempt
 // sends once, after admission, on a fresh transport, or not at all.
@@ -266,6 +281,54 @@ func (info KeeperCodexRequest) prove(req *http.Request) *keeperpin.Wire {
 	return &keeperpin.Wire{Model: model, Host: host, Signer: "authorization", Workspace: workspace, Terms: terms}
 }
 
+// keeperGeminiHost is the one host a Gemini API key's keeper wire goes to.
+const keeperGeminiHost = "generativelanguage.googleapis.com"
+
+// prove accepts one generateContent POST of a Gemini API key to Google's own
+// API: no query but alt=sse on a stream, exactly one x-goog-api-key equal to
+// the key, no other credential, billing project or cookie, and a body naming
+// the path's model, no explicit context cache and at most one candidate.
+// Gemini caches implicitly, by prefix: the wire states no cache terms.
+func (info KeeperGeminiRequest) prove(req *http.Request) *keeperpin.Wire {
+	method, query := "generateContent", ""
+	if info.Stream {
+		method, query = "streamGenerateContent", "alt=sse"
+	}
+	if req.Method != http.MethodPost || req.URL == nil || req.URL.Scheme != "https" || !keeperHost(req.URL.Host, keeperGeminiHost) ||
+		req.URL.User != nil || req.URL.RawQuery != query || (req.Host != "" && !keeperHost(req.Host, keeperGeminiHost)) || info.Secret == "" {
+		return nil
+	}
+	if hosts := keeperpin.Values(req.Header, "Host"); len(hosts) > 1 || (len(hosts) == 1 && !keeperHost(hosts[0], keeperGeminiHost)) {
+		return nil
+	}
+	for _, name := range []string{"Proxy-Authorization", "Cookie", "Authorization", "X-Api-Key", "Api-Key", "X-Goog-User-Project", keeperpin.Header} {
+		if len(keeperpin.Values(req.Header, name)) != 0 {
+			return nil
+		}
+	}
+	keys := keeperpin.Values(req.Header, "X-Goog-Api-Key")
+	if len(keys) != 1 || subtle.ConstantTimeCompare([]byte(keys[0]), []byte(info.Secret)) != 1 || !keeperPlainJSON(req.Header) {
+		return nil
+	}
+	body, valid := keeperpin.Object(info.Body)
+	model, modelRead := coreexecutor.ProvimuxPreparedModel(req)
+	if !valid || !modelRead || req.URL.EscapedPath() != "/v1beta/models/"+model+":"+method {
+		return nil
+	}
+	if named := body.Get("model"); named.Exists() && (named.Type != ojson.String || named.String() != model) {
+		return nil
+	}
+	if body.Get("cachedContent").Exists() || body.Get("cached_content").Exists() {
+		return nil
+	}
+	for _, path := range []string{"generationConfig.candidateCount", "generation_config.candidate_count"} {
+		if count := body.Get(path); count.Exists() && (count.Type != ojson.Number || count.Float() > 1) {
+			return nil
+		}
+	}
+	return &keeperpin.Wire{Model: model, Host: keeperGeminiHost}
+}
+
 // keeperHost reports whether host is want, or want on the https default port.
 func keeperHost(host, want string) bool {
 	return strings.EqualFold(host, want) || strings.EqualFold(host, want+":443")
@@ -400,5 +463,13 @@ func keeperCacheTerms(body ojson.Result, headers http.Header, fast bool) (terms 
 func KeeperClaudeJSON(req *http.Request, data []byte) {
 	if attempt := keeperpin.CurrentAttempt(req.Context()); attempt != nil && attempt.Wire != nil {
 		attempt.Wire.ValidTerminal.Store(keeperpin.Message(data))
+	}
+}
+
+// KeeperGeminiJSON records whether a proved generateContent answer read as JSON
+// is a finished one.
+func KeeperGeminiJSON(req *http.Request, data []byte) {
+	if attempt := keeperpin.CurrentAttempt(req.Context()); attempt != nil && attempt.Wire != nil {
+		attempt.Wire.ValidTerminal.Store(keeperpin.GeminiObject(data))
 	}
 }
