@@ -25,7 +25,7 @@ func GeminiObject(raw []byte) bool {
 // RECITATION, a malformed call, an unspecified one); finished is true once the
 // candidate states a successful finish.
 func geminiAnswer(value ojson.Result) (finished, failed bool) {
-	if value.Get("error").Exists() || value.Get("promptFeedback.blockReason").Exists() || value.Get(receipt).Exists() {
+	if value.Get("error").Exists() || value.Get("promptFeedback.blockReason").Exists() || carriesReceipt(value) {
 		return false, true
 	}
 	if usage := value.Get("usageMetadata"); usage.Exists() && !usage.IsObject() {
