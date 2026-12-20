@@ -3,6 +3,7 @@ package cliproxy
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -28,6 +29,7 @@ import (
 type ultraSeen struct {
 	path, authorization, apiClient, userAgent, apiKey, revision string
 	store                                                       ojson.Result
+	body                                                        []byte
 }
 
 // ultraWire records the headers of every request on top of the harness's stand-in, and the usage each answer settled.
@@ -65,7 +67,12 @@ func newUltraHarness(t *testing.T) (*sentHarness, *ultraWire) {
 	catalog := provimuxBuildTestCatalog(t, readings.ProviderReadings{Provider: "google-ai-ultra", Readings: []readings.Reading{reading}})
 	wire := &ultraWire{}
 	h.service.coreManager.SetProvimuxUsageHooks(&coreauth.ProvimuxUsageHooks{
-		Catalog:     func() *readings.Catalog { return catalog },
+		Catalog: func() *readings.Catalog {
+			if held, _ := h.service.ProvimuxReadings(); held != nil {
+				return held
+			}
+			return catalog
+		},
 		BillingMode: executor.ClaudeAnswerBillingMode,
 		Publish: func(_ context.Context, settled cliproxyexecutor.ProvimuxSettledUsage) {
 			wire.mu.Lock()
@@ -83,7 +90,7 @@ func newUltraHarness(t *testing.T) (*sentHarness, *ultraWire) {
 		wire.mu.Lock()
 		wire.seen = append(wire.seen, ultraSeen{path: r.URL.Path, authorization: r.Header.Get("Authorization"), apiClient: r.Header.Get("X-Goog-Api-Client"),
 			userAgent: r.Header.Get("User-Agent"), apiKey: r.Header.Get("X-Goog-Api-Key"), revision: r.Header.Get("Api-Revision"),
-			store: ojson.GetBytes(body, "store")})
+			body: body, store: ojson.GetBytes(body, "store")})
 		wire.mu.Unlock()
 		return h.stand.RoundTrip(r)
 	}))
@@ -225,4 +232,75 @@ func TestProvimuxGoogleUltraOtherHostsAndKinds(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProvimuxGoogleUltraPublishedWire(t *testing.T) {
+	const model, entry = "gemini-helium", "google-ai-ultra/gemini-helium"
+	h, wire, pd := ultraDiscovery(t, ultraPlan(model))
+	auth := ultraLogin(t, h, "ultra-wire.json", nil, nil)
+	ultraRegistered(t, auth, model)
+	manager := h.service.coreManager
+	if manager.ProvimuxExpectedEntry(auth, model) != entry || manager.AuthSupportsKeeperPin(auth, "responses") || manager.AuthSupportsKeeperPin(auth, "messages") {
+		t.Fatal("wrong expected entry or keeper eligibility")
+	}
+	for _, tc := range []struct{ path, fields string }{
+		{"/v1/chat/completions", `"messages":[{"role":"user","content":"question"}],"reasoning_effort":%q`},
+		{"/v1/responses", `"input":"question","reasoning":{"effort":%q}`},
+		{"/v1beta/interactions", `"input":"question","generation_config":{"thinking_level":%q}`},
+	} {
+		for _, stream := range []bool{false, true} {
+			for _, level := range []string{"minimal", "low", "medium", "high", "xhigh"} {
+				h.stand.reset()
+				wire.reset()
+				body := fmt.Sprintf(`{"model":%q,"stream":%t,"service_tier":"priority",%s}`, model, stream, fmt.Sprintf(tc.fields, level))
+				answer := h.post(tc.path, body, nil)
+				got := h.checkSent(answer, auth, "generativelanguage.googleapis.com", entry)
+				seen, settled := wire.last()
+				if got.Model != model || got.Signer != "authorization" || got.Path != "/v1beta/interactions:createPerUserQuota" ||
+					seen.authorization != "Bearer provimux-test-ultra-token" || seen.apiKey != "" || seen.apiClient != sentUltraClientVersion ||
+					ojson.GetBytes(seen.body, "service_tier").Exists() || ojson.GetBytes(seen.body, "stream").Bool() != stream ||
+					ojson.GetBytes(seen.body, "generation_config.thinking_level").String() != level {
+					t.Fatalf("%s stream=%v effort=%s sent %+v %s", tc.path, stream, level, got, seen.body)
+				}
+				if stream && len(parseSSEFrames([]byte(answer.body))) == 0 || !stream && !ojson.ValidBytes([]byte(answer.body)) {
+					t.Fatalf("unexpected answer %s stream=%v: %s", tc.path, stream, answer.body)
+				}
+				ultraCheckSettled(t, settled, auth, entry)
+			}
+		}
+	}
+	h.stand.reset()
+	wire.reset()
+	h.stand.status = func(*http.Request, int) (int, http.Header) { return http.StatusBadRequest, nil }
+	answer := h.post("/v1/chat/completions", chatBody(model, false, ""), nil)
+	if answer.status != http.StatusBadRequest || answer.get(logging.ProvimuxEntryHeader) != "" || len(pd.requestsSnapshot()) != 0 {
+		t.Fatalf("unexpected failure or discovery fetch: %+v", answer)
+	}
+	// Confirmation records which attempt answered, independently of whether
+	// the vendor supplied token counts.
+	checkNoUsage := func(answered bool) {
+		t.Helper()
+		_, settled := wire.last()
+		confirmed := false
+		for _, s := range settled {
+			confirmed = confirmed || s.Confirmed
+			d := s.Record.Detail
+			if d.TotalTokens != 0 || d.InputTokens != 0 || d.OutputTokens != 0 || d.CachedTokens != 0 || d.ReasoningTokens != 0 || d.TokenBreakdown.TotalTokens != 0 {
+				t.Fatalf("fabricated token counts: %+v", d)
+			}
+		}
+		if confirmed != answered {
+			t.Fatalf("confirmed=%v for answered=%v", confirmed, answered)
+		}
+	}
+	checkNoUsage(false)
+	wire.reset()
+	reviewSet(h, reviewRT(func(r *http.Request) (*http.Response, error) {
+		return reviewOK(r, `{"id":"int_no_usage","status":"completed","model":"gemini-helium","steps":[{"type":"model_output","content":[{"type":"text","text":"ok"}]}]}`, "application/json"), nil
+	}))
+	answer = h.post("/v1/chat/completions", chatBody(model, false, ""), nil)
+	if answer.status != http.StatusOK {
+		t.Fatalf("answer without usage: %+v", answer)
+	}
+	checkNoUsage(true)
 }

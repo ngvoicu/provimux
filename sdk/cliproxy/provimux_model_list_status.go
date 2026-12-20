@@ -16,11 +16,13 @@ import (
 // the live-list store, the Copilot and Antigravity records and the registry, and copies values
 // only. Field sources are "built-in" (the catalog gave the value), "live" (the vendor's list did: a
 // learned model, or a field the catalog leaves empty) or "published" (providers.dev did, for a field of a
-// learned model the vendor's list does not state).
+// learned model the vendor's list does not state or a published Ultra entry).
 
 // provimuxModelListLoginTypes are the providers whose credentials get a row: the nine with a live
-// list, and Vertex and AI Studio, which take the catalog.
-var provimuxModelListLoginTypes = []string{"antigravity", "aistudio", "claude", "codex", "copilot", "devin", "gemini", "kimi", "meta", "vertex", "xai"}
+// list, Ultra with published discovery, and Vertex and AI Studio with the catalog.
+var provimuxModelListLoginTypes = []string{"antigravity", "aistudio", "claude", "codex", "copilot", "devin", "gemini", "google-ultra", "kimi", "meta", "vertex", "xai"}
+
+var provimuxModelListFields = []string{"display_name", "context", "output", "input_modalities", "output_modalities", "reasoning_levels"}
 
 func (provimuxLiveListSource) LoginTypes() []string {
 	return append([]string(nil), provimuxModelListLoginTypes...)
@@ -57,7 +59,13 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 	if section == "" {
 		return management.ProvimuxModelListLogin{}, false
 	}
-	catalog := provimuxCatalogOf(section)
+	var catalog []*ModelInfo
+	var published bool
+	if section == "google-ultra" {
+		catalog, published = provimuxUltraSelection(auth, provimuxActiveReadings.heldCatalog())
+	} else {
+		catalog = provimuxCatalogOf(section)
+	}
 	catalogByID := make(map[string]*ModelInfo, len(catalog))
 	for _, model := range catalog {
 		if model != nil {
@@ -116,6 +124,10 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 				vendorOut = append(vendorOut, provimuxVendorModelOf(id, model))
 			}
 		}
+	case "google-ultra":
+		if published && len(catalog) > 0 {
+			state.Source = "published"
+		}
 	case "vertex", "aistudio":
 	default:
 		if liveModelListProvider(auth) == "" || keyFixedAttr(auth) {
@@ -168,7 +180,11 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 		// native id without its devin/ namespace.
 		key := ""
 		if strings.TrimSpace(model.OAuthAlias) == "" {
-			key = provimuxListKeyOfRegistered(section, model.ID)
+			id := model.ID
+			if section == "google-ultra" && model.MetadataModelID != "" {
+				id = model.MetadataModelID
+			}
+			key = provimuxListKeyOfRegistered(section, id)
 		}
 		_, listed := liveIDs[key]
 		_, known := catalogByID[key]
@@ -188,6 +204,13 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 		}
 		_, builtin := builtins[key]
 		switch {
+		case published && known:
+			row.Source = "provimux"
+			for _, field := range provimuxModelListFields {
+				if provimuxModelHas(model, field) && !provimuxFieldDiffers(field, model, catalogByID[key]) {
+					row.Sources[field] = "published"
+				}
+			}
 		case builtin:
 			row.Source = "provimux"
 		case decides && (listed || allLive):
@@ -239,41 +262,21 @@ func provimuxFirstPositive(values ...int) int {
 // catalog's thinking block is kept whole); for a learned model, the vendor's. With allLive every
 // stated value is the account's (Copilot resolves each model from the account's answer).
 func provimuxFieldSources(out map[string]string, vendor, catalog *ModelInfo, allLive bool, filled *ModelInfo) {
-	states := func(model *ModelInfo, field string) bool {
-		if model == nil {
-			return false
-		}
-		switch field {
-		case "display_name":
-			return model.DisplayName != ""
-		case "context":
-			return provimuxFirstPositive(model.ContextLength, model.InputTokenLimit) > 0
-		case "output":
-			return provimuxFirstPositive(model.MaxCompletionTokens, model.OutputTokenLimit) > 0
-		case "input_modalities":
-			return len(model.SupportedInputModalities) > 0
-		case "output_modalities":
-			return len(model.SupportedOutputModalities) > 0
-		case "reasoning_levels":
-			return model.Thinking != nil && len(model.Thinking.Levels) > 0
-		}
-		return false
-	}
-	for _, field := range []string{"display_name", "context", "output", "input_modalities", "output_modalities", "reasoning_levels"} {
+	for _, field := range provimuxModelListFields {
 		switch {
 		case allLive:
-			if states(vendor, field) || states(catalog, field) {
+			if provimuxModelHas(vendor, field) || provimuxModelHas(catalog, field) {
 				out[field] = "live"
 			}
-		case states(catalog, field):
+		case provimuxModelHas(catalog, field):
 			out[field] = "built-in"
-		case catalog != nil && field != "reasoning_levels" && states(vendor, field):
+		case catalog != nil && field != "reasoning_levels" && provimuxModelHas(vendor, field):
 			out[field] = "live" // the vendor fills what the catalog leaves empty, before providers.dev
-		case catalog != nil && field != "reasoning_levels" && states(filled, field):
+		case catalog != nil && field != "reasoning_levels" && provimuxModelHas(filled, field):
 			out[field] = "published" // providers.dev fills a gap both leave
 		case catalog != nil && field == "reasoning_levels":
 			// the catalog's thinking block is kept whole: no levels from the vendor
-		case states(vendor, field):
+		case provimuxModelHas(vendor, field):
 			out[field] = "live"
 		}
 	}

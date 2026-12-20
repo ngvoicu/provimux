@@ -216,7 +216,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 			}
 		}
 	case constant.GoogleUltra:
-		models = sdkAuth.DefaultOAuthModels(provider)
+		models = s.provimuxGoogleUltraModels(cfg, a)
 	case "meta":
 		models = registry.GetMetaModels()
 		if entry := resolveConfigMetaKeyForConfig(cfg, a); entry != nil {

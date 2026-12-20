@@ -164,8 +164,8 @@ func (pd *provimuxV3Transport) requestsSnapshot() []*http.Request {
 	return append([]*http.Request(nil), pd.requests...)
 }
 
-func provimuxInt64(v int64) *int64   { return &v }
-func provimuxStr(v string) *string   { return &v }
+func provimuxInt64(v int64) *int64 { return &v }
+func provimuxStr(v string) *string { return &v }
 
 // provimuxTestRow is a listing provider's model as a test states it: the reading's fields the gap fill reads.
 type provimuxTestRow struct {
@@ -731,5 +731,103 @@ func TestProvimuxPublishedLeavesTheCatalogWithoutALiveList(t *testing.T) {
 	}
 	if swe := provimuxRegisteredModel(auth, "devin/swe-2"); swe == nil || swe.MaxCompletionTokens != catalogSWE.MaxCompletionTokens {
 		t.Fatalf("swe-2 = %+v", swe)
+	}
+}
+
+func TestProvimuxPublishedUltraChanges(t *testing.T) {
+	h, _, pd := ultraDiscovery(t)
+	s := h.service
+	a := ultraLogin(t, h, "ultra-refresh.json", nil, nil)
+	b := ultraLogin(t, h, "ultra-excluded.json", map[string]string{"excluded_models": "gemini-extra"}, nil)
+	if provimuxRegisteredModel(a, "gemini-flash-lite-latest") == nil {
+		t.Fatal("missing cold fallback")
+	}
+	now := time.Now().Add(-time.Hour)
+	publish := func(plan ...readings.ProviderReadings) {
+		t.Helper()
+		now = now.Add(time.Minute)
+		pd.serveListings("", now, plan...)
+		s.refreshProvimuxReadingsNow(t.Context(), s.cfg)
+		if _, st := s.ProvimuxReadings(); st.Err != nil {
+			t.Fatal(st.Err)
+		}
+	}
+	const id = "gemini-helium"
+	publish(ultraPlan(id))
+	ultraRegistered(t, a, id)
+	publish(ultraPlan(id, "gemini-extra"))
+	ultraRegistered(t, a, id, "gemini-extra")
+	ultraRegistered(t, b, id)
+	publish(ultraPlan("gemini-extra", id))
+	ultraRegistered(t, a, "gemini-extra", id)
+	plan := ultraPlan(id)
+	publish(plan)
+	ultraRegistered(t, a, id)
+	plan.Readings[0].EffortLevels = []string{"high"}
+	publish(plan)
+	if m := ultraRegistered(t, a, id)[0]; m.Thinking == nil || strings.Join(m.Thinking.Levels, ",") != "high" {
+		t.Fatalf("stale efforts %+v", m.Thinking)
+	}
+	plan.Readings[0].Limits.MaxOutput.Value = new(int64(1024))
+	publish(plan)
+	if m := ultraRegistered(t, a, id)[0]; m.MaxCompletionTokens != 1024 {
+		t.Fatal("stale limit")
+	}
+	plan.Readings[0].Modalities.Input = []string{"text"}
+	publish(plan)
+	if m := ultraRegistered(t, a, id)[0]; len(m.SupportedInputModalities) != 1 {
+		t.Fatal("stale input kinds")
+	}
+	plan.Readings[0].APIs = []string{"messages"}
+	publish(plan)
+	ultraRegistered(t, a)
+	publish(ultraPlan(id))
+	plan = ultraPlan(id)
+	plan.Readings[0].Access = new("api")
+	publish(plan)
+	ultraRegistered(t, a)
+	publish(ultraPlan(id))
+	plan = ultraPlan(id)
+	plan.Readings[0].ListingOnly = true
+	publish(plan)
+	ultraRegistered(t, a)
+	publish(ultraPlan(id))
+	publish(ultraPlan())
+	ultraRegistered(t, a)
+	publish(ultraPlan(id))
+	publish()
+	ultraRegistered(t, a)
+	ultraRegistered(t, b)
+}
+
+func TestProvimuxPublishedUltraPersistenceError(t *testing.T) {
+	h, _, pd := ultraDiscovery(t, ultraPlan("gemini-helium"))
+	s := h.service
+	auth := ultraLogin(t, h, "ultra-persistence.json", nil, nil)
+	ultraRegistered(t, auth, "gemini-helium")
+	// A directory at the target rejects atomic replacement even when run as root.
+	file := filepath.Join(os.Getenv("WRITABLE_PATH"), "readings", "current.json")
+	if err := os.Rename(file, file+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pd.serveListings(`"v2"`, time.Now(), ultraPlan("gemini-next"))
+	s.refreshProvimuxReadingsNow(t.Context(), s.cfg)
+	held, st := s.ProvimuxReadings()
+	if st.Err == nil || !strings.Contains(st.Err.Error(), "persist readings") || st.Failure == nil || held != provimuxActiveReadings.heldCatalog() {
+		t.Fatalf("persistence failure: %+v", st)
+	}
+	ultraRegistered(t, auth, "gemini-next")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	s.refreshProvimuxReadingsNow(t.Context(), s.cfg)
+	if cur, st := s.ProvimuxReadings(); st.Err != nil || cur != held {
+		t.Fatalf("retry: %+v", st)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal(err)
 	}
 }
