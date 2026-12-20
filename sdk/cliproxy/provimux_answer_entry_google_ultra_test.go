@@ -97,10 +97,7 @@ func newUltraHarness(t *testing.T) (*sentHarness, *ultraWire) {
 	return h, wire
 }
 
-// ultraLogin registers a Google AI Ultra login. With no models given, its models are the gateway's own catalog's, as
-// the service registers them for the login (registry.GetGoogleUltraModels).
-func ultraLogin(t *testing.T, h *sentHarness, file string, attributes map[string]string, metadata map[string]any, models ...string) *coreauth.Auth {
-	t.Helper()
+func ultraAccount(file string, attributes map[string]string, metadata map[string]any) *coreauth.Auth {
 	attrs := map[string]string{"auth_kind": "oauth", "path": "/provimux-test/auths/" + file, "source": "/provimux-test/auths/" + file}
 	for k, v := range attributes {
 		attrs[k] = v
@@ -110,7 +107,13 @@ func ultraLogin(t *testing.T, h *sentHarness, file string, attributes map[string
 	for k, v := range metadata {
 		meta[k] = v
 	}
-	account := h.register(&coreauth.Auth{ID: file, FileName: file, Provider: "google-ultra", Status: coreauth.StatusActive, Attributes: attrs, Metadata: meta}, models...)
+	return &coreauth.Auth{ID: file, FileName: file, Provider: "google-ultra", Status: coreauth.StatusActive, Attributes: attrs, Metadata: meta}
+}
+
+// ultraLogin uses the service's model registration unless the test supplies explicit models.
+func ultraLogin(t *testing.T, h *sentHarness, file string, attributes map[string]string, metadata map[string]any, models ...string) *coreauth.Auth {
+	t.Helper()
+	account := h.register(ultraAccount(file, attributes, metadata), models...)
 	if len(models) == 0 && !h.service.registerModelsForAuth(t.Context(), account) {
 		t.Fatal("fixture: the login's catalog models")
 	}
