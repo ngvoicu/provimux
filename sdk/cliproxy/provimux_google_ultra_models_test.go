@@ -217,35 +217,48 @@ func TestProvimuxGoogleUltraAliasPrefixAndSharedID(t *testing.T) {
 	}
 }
 
-func TestProvimuxGoogleUltraPublicRouteWire(t *testing.T) {
-	const model = "gemini-helium"
-	for _, tc := range []struct{ name, prefix, route string }{
-		{"forced-prefix", "team", "team/" + model},
-		{"non-fork-alias", "", "ultra-only"},
-	} {
-		for _, shared := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/shared=%t", tc.name, shared), func(t *testing.T) {
-				testUltraPublicRouteWire(t, tc.prefix, tc.route, shared)
-			})
-		}
-	}
-}
-
-func testUltraPublicRouteWire(t *testing.T, prefix, route string, shared bool) {
-	const model = "gemini-helium"
-	h, wire, pd := ultraDiscovery(t, ultraPlan(model))
+func registerUltraRoute(t *testing.T, h *sentHarness, model, mode string) (*coreauth.Auth, string) {
+	t.Helper()
 	s := h.service
 	login := ultraAccount("ultra-route.json", nil, nil)
-	if prefix != "" {
-		login.Prefix = prefix
+	route := "team/" + model
+	if mode == "prefix" {
+		login.Prefix = "team"
 		s.cfg.ForceModelPrefix = true
 	} else {
+		route = "ultra-only"
 		s.cfg.OAuthModelAlias = map[string][]config.OAuthModelAlias{"google-ultra": {{Name: model, Alias: route, Fork: false}}}
 		s.coreManager.SetOAuthModelAlias(s.cfg.OAuthModelAlias)
 	}
 	a := h.register(login)
 	s.registerModelsForAuth(t.Context(), a)
 	ultraRegistered(t, a, route)
+	return a, route
+}
+
+func ultraXHighBody(route, path string, stream bool) string {
+	effort := `"generation_config":{"thinking_level":"xhigh"}`
+	if path == "/v1/responses" {
+		effort = `"reasoning":{"effort":"xhigh"}`
+	}
+	return fmt.Sprintf(`{"model":%q,"stream":%t,"input":"question",%s}`, route, stream, effort)
+}
+
+func TestProvimuxGoogleUltraPublicRouteWire(t *testing.T) {
+	for _, mode := range []string{"prefix", "alias"} {
+		for _, shared := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/shared=%t", mode, shared), func(t *testing.T) {
+				testUltraPublicRouteWire(t, mode, shared)
+			})
+		}
+	}
+}
+
+func testUltraPublicRouteWire(t *testing.T, mode string, shared bool) {
+	const model = "gemini-helium"
+	h, wire, pd := ultraDiscovery(t, ultraPlan(model))
+	s := h.service
+	a, route := registerUltraRoute(t, h, model, mode)
 	var key *coreauth.Auth
 	if shared {
 		key = h.register(&coreauth.Auth{ID: "gemini-key", Provider: "gemini", Status: coreauth.StatusActive, Attributes: map[string]string{"auth_kind": "apikey", "api_key": "test-key"}}, model)
@@ -258,12 +271,7 @@ func testUltraPublicRouteWire(t *testing.T, prefix, route string, shared bool) {
 		t.Helper()
 		h.stand.reset()
 		wire.reset()
-		effort := `"generation_config":{"thinking_level":"xhigh"}`
-		if path == "/v1/responses" {
-			effort = `"reasoning":{"effort":"xhigh"}`
-		}
-		body := fmt.Sprintf(`{"model":%q,"stream":%t,"input":"question",%s}`, route, stream, effort)
-		answer := h.post(path, body, nil)
+		answer := h.post(path, ultraXHighBody(route, path, stream), nil)
 		seen, _ := wire.last()
 		return answer, seen
 	}
