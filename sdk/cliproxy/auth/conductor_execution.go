@@ -2155,6 +2155,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 				}
 				return cliproxyexecutor.Response{}, errIntercept
 			}
+			selectedAuth := auth
 			execReq = attachResolvedExecutionModelInfo(routing, execReq, auth, routeModel, upstreamModel, restoreExecutionModel)
 			var activeAuth atomic.Pointer[Auth]
 			activeAuth.Store(auth)
@@ -2202,7 +2203,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 				if refreshed, okRefresh, errRefresh := m.refreshAfterUnauthorizedForRequest(refreshCtx, auth, errExec, didRefreshOnUnauthorized || errIntercept != nil, execOpts.Headers); errRefresh != nil {
 					return cliproxyexecutor.Response{}, errRefresh
 				} else if okRefresh {
-					if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
+					if errBind := m.bindRegisteredAttempt(&execReq, selectedAuth, refreshed, routeModel); errBind != nil {
 						return cliproxyexecutor.Response{}, errBind
 					}
 					preRefreshExecErr = errExec
@@ -2527,6 +2528,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				}
 				return cliproxyexecutor.Response{}, errIntercept
 			}
+			selectedAuth := auth
 			execReq = attachResolvedExecutionModelInfo(routing, execReq, auth, routeModel, upstreamModel, restoreExecutionModel)
 			var activeAuth atomic.Pointer[Auth]
 			activeAuth.Store(auth)
@@ -2572,7 +2574,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				if refreshed, okRefresh, errRefresh := m.refreshAfterUnauthorizedForRequest(refreshCtx, auth, errExec, didRefreshOnUnauthorized || errIntercept != nil, execOpts.Headers); errRefresh != nil {
 					return cliproxyexecutor.Response{}, errRefresh
 				} else if okRefresh {
-					if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
+					if errBind := m.bindRegisteredAttempt(&execReq, selectedAuth, refreshed, routeModel); errBind != nil {
 						return cliproxyexecutor.Response{}, errBind
 					}
 					preRefreshExecErr = errExec
@@ -5272,6 +5274,7 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 	}
 	executor = executorForAuth(baseExecutor, auth)
 
+	selectedAuth := auth
 	var activeVerifyAuth atomic.Pointer[Auth]
 	activeVerifyAuth.Store(auth)
 	syncVerifyAuth := func() {
@@ -5296,7 +5299,7 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 
 	for {
 		activeVerifyAuth.Store(auth)
-		if errBind := m.bindRegisteredDispatch(&req, auth, routeModel); errBind != nil {
+		if errBind := m.bindRegisteredAttempt(&req, selectedAuth, auth, routeModel); errBind != nil {
 			return auth, errBind
 		}
 		verifyStreamStart := time.Now()
@@ -5319,7 +5322,7 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 				opts.Stream = false
 				for {
 					activeVerifyAuth.Store(auth)
-					if errBind := m.bindRegisteredDispatch(&req, auth, routeModel); errBind != nil {
+					if errBind := m.bindRegisteredAttempt(&req, selectedAuth, auth, routeModel); errBind != nil {
 						return auth, errBind
 					}
 					verifyExecStart := time.Now()

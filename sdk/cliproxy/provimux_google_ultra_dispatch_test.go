@@ -18,7 +18,7 @@ import (
 
 func TestProvimuxUltraRebind401(t *testing.T) {
 	for _, mode := range []string{"prefix", "alias"} {
-		for _, change := range []string{"unchanged", "reduced", "removed", "disabled", "deleted"} {
+		for _, change := range []string{"unchanged", "reduced", "removed", "disabled", "deleted", "replace"} {
 			for _, stream := range []bool{false, true} {
 				for _, path := range []string{"/v1beta/interactions", "/v1/responses"} {
 					t.Run(fmt.Sprintf("%s/%s/stream=%t%s", mode, change, stream, path), func(t *testing.T) {
@@ -50,7 +50,7 @@ func (e *bootstrap401Executor) ExecuteStream(ctx context.Context, a *coreauth.Au
 }
 
 func TestProvimuxUltraBootstrap401(t *testing.T) {
-	for _, change := range []string{"reduced", "removed"} {
+	for _, change := range []string{"reduced", "removed", "replace"} {
 		t.Run(change, func(t *testing.T) {
 			testUltraRetry(t, "prefix", change, "/v1/responses", true, true)
 		})
@@ -80,6 +80,9 @@ func testUltraRetry(t *testing.T, mode, change, path string, stream, bootstrap b
 		}
 		updated := a.Clone()
 		updated.Metadata["access_token"] = "rotated-example"
+		if change == "replace" {
+			updated.Metadata["account_id"] = "different-google-subject"
+		}
 		if _, err := s.coreManager.Update(t.Context(), updated); err != nil {
 			t.Errorf("rotate token: %v", err)
 		}
@@ -101,6 +104,10 @@ func testUltraRetry(t *testing.T, mode, change, path string, stream, bootstrap b
 		}
 		rows := GlobalModelRegistry().GetModelsForClient(a.ID)
 		current, found := s.coreManager.GetByID(a.ID)
+		if change == "replace" && (!found || current.RegistrationEpoch != a.RegistrationEpoch ||
+			current.Metadata["account_id"] == a.Metadata["account_id"] || len(rows) == 0) {
+			t.Error("expected a new Google account at the same epoch with the same route")
+		}
 		if change == "disabled" && (!found || !current.Disabled) || change == "deleted" && found {
 			t.Errorf("login change %s was not applied", change)
 		}

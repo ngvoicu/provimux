@@ -305,6 +305,12 @@ func (a *Auth) UsesNativeLiveModels(cfg *internalconfig.Config) bool {
 // while refreshing a 401. Bind the latest private copy before each send so
 // the executor cannot inherit another account's thinking settings.
 func (m *Manager) bindRegisteredDispatch(req *cliproxyexecutor.Request, selected *Auth, routeModel string) error {
+	return m.bindRegisteredAttempt(req, selected, selected, routeModel)
+}
+
+// The refresh result and the manager snapshot can differ if a login file is
+// replaced again. Check both against the credential selected for the first send.
+func (m *Manager) bindRegisteredAttempt(req *cliproxyexecutor.Request, selected, attempt *Auth, routeModel string) error {
 	cfg := m.runtimeConfigSnapshot()
 	if selected == nil {
 		return nil
@@ -317,9 +323,8 @@ func (m *Manager) bindRegisteredDispatch(req *cliproxyexecutor.Request, selected
 	current, found := m.GetByID(selected.ID)
 	// StatusError can reflect a different model's cooldown. Check the same
 	// bare model the selector uses, including its recovery deadline.
-	if bind && found && current.RegistrationEpoch == selected.RegistrationEpoch &&
-		current.Provider == selected.Provider && current.usesRegisteredDispatch(cfg) &&
-		current.Attributes[AttributeAPIKey] == selected.Attributes[AttributeAPIKey] &&
+	if bind && found && current.usesRegisteredDispatch(cfg) &&
+		sameDispatchCredential(selected, current) && sameDispatchCredential(selected, attempt) &&
 		!current.RequiresSignIn && (current.Status == StatusActive || current.Status == StatusError) &&
 		IsAuthAvailableForModel(current, req.Model, time.Now()) {
 		info = lookupRegisteredModelCapability(current, routeModel, req.Model)
@@ -329,6 +334,37 @@ func (m *Manager) bindRegisteredDispatch(req *cliproxyexecutor.Request, selected
 		return wrapRequestStopError(&Error{Code: "model_unavailable", Message: "Credential or model route is no longer available", HTTPStatus: http.StatusConflict})
 	}
 	return nil
+}
+
+// A file update can retain the auth ID and registration epoch while changing
+// the account. A stable identity appearing or disappearing also breaks continuity.
+func sameDispatchCredential(selected, other *Auth) bool {
+	if selected == other {
+		return true
+	}
+	if other == nil || selected.ID != other.ID || selected.RegistrationEpoch != other.RegistrationEpoch ||
+		selected.Provider != other.Provider || selected.AuthKind() != other.AuthKind() ||
+		selected.Attributes[AttributeAPIKey] != other.Attributes[AttributeAPIKey] {
+		return false
+	}
+	if selected.AuthKind() != AuthKindOAuth {
+		return true
+	}
+	before, hadIdentity := ProvimuxAccountIdentity(selected)
+	after, hasIdentity := ProvimuxAccountIdentity(other)
+	if hadIdentity != hasIdentity || before != after {
+		return false
+	}
+	if hadIdentity || !strings.EqualFold(strings.TrimSpace(selected.Provider), "google-ultra") {
+		return true
+	}
+	// Ultra's public marker identifies the file. For dispatch, compare the
+	// Google subject, falling back to email only on two legacy logins.
+	oldSubject, newSubject := authMetadataString(selected, "account_id"), authMetadataString(other, "account_id")
+	if oldSubject != "" || newSubject != "" {
+		return oldSubject == newSubject
+	}
+	return strings.EqualFold(authMetadataString(selected, "email"), authMetadataString(other, "email"))
 }
 
 func (a *Auth) usesRegisteredDispatch(cfg *internalconfig.Config) bool {
