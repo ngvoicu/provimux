@@ -5,6 +5,30 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.25-pmx.4 (2026-12-20)
+
+- **Keeper pins for Responses.** `POST /v1/provimux/keeper/responses` can pin a request to the OpenAI
+  API key, ChatGPT login for Codex, or Gemini API key that answered the conversation. Protocol 3
+  `GET /v1/models` lists the supported formats in `keeper_pin` for the gateway and each account.
+  An OpenAI key and a ChatGPT login can serve the same model on one gateway. The pin checks the
+  account, entry and, for a login, the workspace before sending.
+- **Codex and Gemini turns.** A Codex turn over HTTP or a client WebSocket can establish a pin
+  when the gateway sends upstream over HTTP, including SSE. An upstream WebSocket answer clears
+  the conversation's pins. Gemini keys support `generateContent` and `streamGenerateContent`.
+  Configured headers rule out a Gemini pin, and conflicting event names or a change of candidate
+  invalidate the answer.
+- **Billing and cache lifetime.** Responses follows the Messages billing check. A known change
+  between plan allowance and usage credits returns `412` before any upstream request. Unknown
+  billing still permits a send. Pin records use the longer of the session affinity timeout and
+  the cache lifetime stated in the request.
+- **Receipt checks.** Guarded Messages, Responses and Gemini streams reject an upstream
+  `provimux_answered_attempt` so a provider cannot supply the gateway's receipt.
+- **V3 readings.** The Go reader preserves any non-blank source on limits, prices and cache profiles,
+  including `litellm` and future sources. The worked examples in `examples.json` now match dataset
+  `ae57dc5cfefd7fa6`.
+
+No CLIProxyAPI base change (still built on v8.1.25).
+
 ## v8.1.25-pmx.3 (2026-12-17)
 
 - **Google AI Ultra answers name `google-ai-ultra/<model>`:** An answer from a `google-ultra` login and the
