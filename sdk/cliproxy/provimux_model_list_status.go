@@ -59,18 +59,13 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 	if section == "" {
 		return management.ProvimuxModelListLogin{}, false
 	}
+	native := section == "gemini" || section == "claude" && auth.AuthKind() == coreauth.AuthKindOAuth
 	var catalog []*ModelInfo
 	var published bool
 	if section == "google-ultra" {
 		catalog, published = provimuxUltraSelection(auth, provimuxActiveReadings.heldCatalog())
-	} else {
+	} else if !native {
 		catalog = provimuxCatalogOf(section)
-	}
-	catalogByID := make(map[string]*ModelInfo, len(catalog))
-	for _, model := range catalog {
-		if model != nil {
-			catalogByID[strings.ToLower(model.ID)] = model
-		}
 	}
 	state := management.ProvimuxModelListLogin{Source: "none"}
 	if len(catalog) > 0 {
@@ -143,12 +138,15 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 		liveModelLists.mu.Lock()
 		list, ok := liveModelLists.lists[auth.ID]
 		liveModelLists.mu.Unlock()
-		if ok && list.identity == identity {
+		if ok && list.identity == identity && (!native || list.provider == section && len(list.ids) > 0) {
 			state.FetchedAt, state.Listed, state.FromCache = list.fetchedAt, len(list.ids), list.fromCache
 			state.Held = liveModelListHeld(list, liveModelListNow())
 			state.Expired = !state.Held
 			live = map[string]*ModelInfo{}
 			liveIDs = list.ids
+			if native {
+				list, _ = list.nativeDescriptions(section)
+			}
 			for _, model := range list.extra {
 				if model != nil {
 					live[strings.ToLower(model.ID)] = model
@@ -162,6 +160,18 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 		}
 		if state.Held && liveListsOn {
 			state.Source, decides = "live", true
+		}
+	}
+	if native && !decides {
+		catalog = provimuxCatalogOf(section)
+		if len(catalog) > 0 {
+			state.Source = "built-in"
+		}
+	}
+	catalogByID := make(map[string]*ModelInfo, len(catalog))
+	for _, model := range catalog {
+		if model != nil {
+			catalogByID[strings.ToLower(model.ID)] = model
 		}
 	}
 	if withLive && live != nil {
@@ -181,12 +191,21 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 		key := ""
 		if strings.TrimSpace(model.OAuthAlias) == "" {
 			id := model.ID
-			if section == "google-ultra" && model.MetadataModelID != "" {
+			if (section == "google-ultra" || native) && model.MetadataModelID != "" {
 				id = model.MetadataModelID
 			}
 			key = provimuxListKeyOfRegistered(section, id)
 		}
 		_, listed := liveIDs[key]
+		if native && decides && listed {
+			id := key
+			if vendor := live[key]; vendor != nil {
+				id = vendor.ID
+			}
+			if static, _ := liveWireModel(section, id); static != nil {
+				catalogByID[key] = static
+			}
+		}
 		_, known := catalogByID[key]
 		learned := decides && listed && !known
 		if learned {
@@ -238,6 +257,10 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 				}
 				provimuxFieldSources(row.Sources, vendor, catalog, allLive, filled)
 			}
+		}
+		if native && model.MaxContextLength > 0 {
+			// A configured cap is neither a vendor nor a published limit.
+			delete(row.Sources, "context")
 		}
 		state.Models = append(state.Models, row)
 	}

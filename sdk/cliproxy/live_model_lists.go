@@ -389,10 +389,18 @@ func liveModelListType(auth *coreauth.Auth) string {
 // other logins, or before the first list (fetched or cached) it returns models unchanged (and asks
 // for a fetch).
 func applyLiveModelList(cfg *config.Config, auth *coreauth.Auth, models []*ModelInfo) []*ModelInfo {
+	provider, list, ok := heldLiveModelList(cfg, auth)
+	if !ok {
+		return models
+	}
+	return filterByLiveModelList(provider, models, list)
+}
+
+func heldLiveModelList(cfg *config.Config, auth *coreauth.Auth) (string, liveModelList, bool) {
 	provimuxSetPublishedOn(provimuxPublishedListsOn(cfg))
 	provider := liveModelListProvider(auth)
 	if cfg == nil || !cfg.Models.LiveListsOn() || cfg.Home.Enabled || provider == "" || keyGeminiFixed(cfg, auth) {
-		return models
+		return "", liveModelList{}, false
 	}
 	identity := liveModelListIdentity(auth)
 	list, ok := liveModelLists.get(auth.ID, identity)
@@ -405,9 +413,9 @@ func applyLiveModelList(cfg *config.Config, auth *coreauth.Auth, models []*Model
 	}
 	if !ok {
 		liveModelLists.request(false)
-		return models
+		return "", liveModelList{}, false
 	}
-	return filterByLiveModelList(provider, models, list)
+	return provider, list, true
 }
 
 // applyLiveModelList is the service's entry: it opens the disk cache beside the config file
@@ -884,7 +892,7 @@ func errEmptyLiveModelList(provider string) error {
 // parseClaudeLiveModelList reads GET /v1/models: ids plus each model's window, output limit,
 // efforts and input modalities. A page that says it has more is incomplete and rejected.
 func parseClaudeLiveModelList(body []byte, now time.Time) (liveModelList, error) {
-	list := liveModelList{ids: map[string]struct{}{}, fetchedAt: now}
+	list := liveModelList{provider: "claude", ids: map[string]struct{}{}, fetchedAt: now}
 	if !ojson.ValidBytes(body) {
 		return liveModelList{}, fmt.Errorf("claude model list: invalid JSON")
 	}
@@ -897,7 +905,11 @@ func parseClaudeLiveModelList(body []byte, now time.Time) (liveModelList, error)
 		if id == "" {
 			continue
 		}
-		list.ids[strings.ToLower(id)] = struct{}{}
+		key := strings.ToLower(id)
+		if _, duplicate := list.ids[key]; duplicate {
+			continue
+		}
+		list.ids[key] = struct{}{}
 		caps := item.Get("capabilities")
 		model := &ModelInfo{ID: id, Object: "model", OwnedBy: "anthropic", Type: "claude",
 			DisplayName: item.Get("display_name").String(), ContextLength: int(item.Get("max_input_tokens").Int()),
@@ -906,7 +918,11 @@ func parseClaudeLiveModelList(body []byte, now time.Time) (liveModelList, error)
 		if created, err := time.Parse(time.RFC3339, item.Get("created_at").String()); err == nil {
 			model.Created = created.Unix()
 		}
-		if caps.Get("image_input.supported").Bool() {
+		// A missing capability block gives no input list. An explicit
+		// negative still constrains the model to text.
+		if !caps.Exists() {
+			model.SupportedInputModalities = nil
+		} else if caps.Get("image_input.supported").Bool() {
 			model.SupportedInputModalities = append(model.SupportedInputModalities, "image")
 		}
 		levels := liveModelListLevels(func(level string) bool {
