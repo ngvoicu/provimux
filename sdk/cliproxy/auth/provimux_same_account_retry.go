@@ -124,7 +124,7 @@ func ProvimuxSameAccountRetryStats() ProvimuxSameAccountRetryCounts {
 // allows (see the top of this file) a second try on the same account after the wait. auth points at upstream's
 // variable and sync is upstream's syncActiveAuth, run before the second try, as upstream reads the account after a
 // call. The rule off, or not applying to this try, it is call(ctx, *auth, req, opts) and nothing else.
-func provimuxSameAccountOnce[T any](m *Manager, attempt *context.Context, auth **Auth, exec ProviderExecutor, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, sync func(), call func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (T, error)) (T, error) {
+func provimuxSameAccountOnce[T any](m *Manager, attempt *context.Context, auth **Auth, exec ProviderExecutor, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, routeModel string, sync func(), call func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (T, error)) (T, error) {
 	ctx := m.provimuxDispatch(*attempt, *auth, exec, req.Model)
 	*attempt = ctx
 	if !m.provimuxRuleApplies(ctx, *auth, opts) {
@@ -156,6 +156,10 @@ func provimuxSameAccountOnce[T any](m *Manager, attempt *context.Context, auth *
 	internallogging.SetResponseHeaders(ctx, nil)
 	if sync != nil {
 		sync()
+	}
+	if errBind := m.bindRegisteredDispatch(&req, *auth, routeModel); errBind != nil {
+		var zero T
+		return zero, errBind
 	}
 	ctx = m.provimuxDispatch(ctx, *auth, exec, req.Model)
 	*attempt = ctx

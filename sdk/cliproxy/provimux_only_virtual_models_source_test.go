@@ -102,7 +102,7 @@ var namesRegistryReaders = map[string]string{
 	"sdk/api/handlers/openai/openai_responses_handlers.go Models GetAvailableModels":                                                                                    "list",
 	"sdk/api/handlers/openai/openai_responses_websocket_session.go responsesWebsocketAuthMatchesModel ClientSupportsModel":                                              "after the door",
 	"internal/registry/provimux_only_virtual_models.go ProvimuxFirstServedUnder GetModelCount":                                                                          "list", // auto under the request's rule value: candidates the rule serves
-	"sdk/cliproxy/auth/api_key_model_capabilities.go lookupUltraModelCapability LookupClientModelInfo":                                                                  "after the door",
+	"sdk/cliproxy/auth/api_key_model_capabilities.go lookupRegisteredModelCapability LookupClientModelInfo":                                                             "after the door",
 	"sdk/cliproxy/auth/conductor_cooldown.go markResult GetModelsAndEpochForClient":                                                                                     "no client name",
 	"sdk/cliproxy/auth/conductor_cooldown.go ResetQuota GetModelsAndEpochForClient":                                                                                     "no client name",
 	"sdk/cliproxy/auth/conductor_cooldown.go modelsForRegisteredAuth GetModelsForClient":                                                                                "no client name",
