@@ -55,7 +55,7 @@ type ProviderReadings struct {
 // measured lower bound of an input window.
 type Limit struct {
 	Value   *int64  `json:"value" wire:"positive"`
-	Source  string  `json:"source" wire:"measured|providers.dev|provider-docs|models.dev|pi.dev|listing"`
+	Source  string  `json:"source" wire:"nonblank"`
 	Date    *string `json:"date,omitempty" wire:"day"`
 	AtLeast bool    `json:"at_least,omitempty" wire:"true"`
 }
@@ -134,8 +134,9 @@ type Through struct {
 }
 
 type Profile struct {
-	RetentionS *int64 `json:"retention_s,omitempty"`
-	RelyOnS    *int64 `json:"rely_on_s,omitempty"`
+	RetentionS *int64  `json:"retention_s,omitempty"`
+	RelyOnS    *int64  `json:"rely_on_s,omitempty"`
+	Source     *string `json:"source,omitempty" wire:"nonblank"`
 	CheckCounts
 	Through map[string]Through `json:"through,omitempty"`
 }
@@ -185,7 +186,7 @@ func (r *Reference) OwnRates() bool { return len(r.Text) > 0 || len(r.Other) > 0
 
 type Price struct {
 	Rates
-	Source      *string        `json:"source,omitempty" wire:"measured|providers.dev|provider-docs|models.dev|pi.dev|listing"`
+	Source      *string        `json:"source,omitempty" wire:"nonblank"`
 	Date        *string        `json:"date,omitempty" wire:"day"`
 	Billing     Table[*string] `json:"billing,omitempty" wire:"per_use|included"`
 	Reference   *Reference     `json:"reference,omitempty"`

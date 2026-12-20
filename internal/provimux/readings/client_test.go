@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/MoeForge/moego/ojson"
 )
 
 const testProvider = "openai"
@@ -225,12 +227,73 @@ func TestCorruptCacheFallsBackUnconditionally(t *testing.T) {
 	}
 }
 
+func TestSourceWireAndVerbatimPreservation(t *testing.T) {
+	root := t.TempDir()
+	snapshot := testSnapshot(1)
+	data := map[string][]byte{"/api/v3/meta": mustJSON(t, testMeta(snapshot, defaultProviders[:]...))}
+	var models []Reading
+	for i, source := range []string{"litellm", "future-catalog.v2", "  Mixed Case  ", "listing"} {
+		r := testReading(fmt.Sprintf("model-%d", i), 1)
+		r.Limits = Limits{
+			InputWindow: &Limit{Value: new(int64(8192)), Source: source},
+			MaxOutput:   &Limit{Value: new(int64(512)), Source: source},
+		}
+		var optional *string
+		if source != "listing" {
+			optional = &source
+		}
+		r.Price = Price{Source: optional, Rates: Rates{Text: RateTable{{Value: &Card{Input: new(2.5)}}}}}
+		r.Cache = Cache{Support: "yes", ShortProfile: new("short"), Profiles: map[string]Profile{
+			"short": {RetentionS: new(int64(300)), RelyOnS: new(int64(240)), Source: optional},
+		}}
+		models = append(models, r)
+	}
+	for _, id := range defaultProviders {
+		data["/api/v3/readings/"+id] = mustJSON(t, One[ProviderReadings]{snapshot, ProviderReadings{id, models}})
+	}
+	transport := func(req *http.Request) (*http.Response, error) {
+		return respond(req, http.StatusOK, "", data[req.URL.Path]), nil
+	}
+	c := newTestClient(t, root, transport)
+	if err := c.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(t *testing.T, cat *Catalog) {
+		t.Helper()
+		for _, id := range defaultProviders {
+			if raw, ok := cat.RawProvider(id); !ok || !bytes.Equal(raw.Body, data["/api/v3/readings/"+id]) {
+				t.Fatalf("raw shard changed for %s", id)
+			}
+		}
+		for _, want := range models {
+			ref := testProvider + "/" + want.Model
+			r, ok := cat.Lookup(Ref(ref))
+			if !ok || !reflect.DeepEqual(r.Limits, want.Limits) || !reflect.DeepEqual(r.Price.Source, want.Price.Source) ||
+				!reflect.DeepEqual(r.Cache.Profiles["short"].Source, want.Cache.Profiles["short"].Source) {
+				t.Fatalf("%s lost source information: %s", ref, mustJSON(t, r))
+			}
+			result := Evaluate(r, Facts{At: &snapshot.GeneratedAt}, snapshot.GeneratedAt, "", false)
+			if !reflect.DeepEqual(result.Limits, want.Limits.Values()) || !reflect.DeepEqual(result.Price, [4]*float64{new(2.5)}) ||
+				result.RetentionS == nil || *result.RetentionS != 300 || result.RelyOnS == nil || *result.RelyOnS != 240 {
+				t.Fatalf("%s evaluation: %s", ref, mustJSON(t, result))
+			}
+			values := cat.ValuesOf([]string{ref})
+			if values.Window == nil || *values.Window != 8192 || values.MaxOutput == nil || *values.MaxOutput != 512 {
+				t.Fatalf("%s limits: %+v", ref, values)
+			}
+		}
+	}
+	t.Run("refresh", func(t *testing.T) { check(t, c.Held()) })
+	t.Run("disk reload", func(t *testing.T) { check(t, newTestClient(t, root, transport).Held()) })
+}
+
 func TestRefreshRejectsInvalidCandidate(t *testing.T) {
 	metaPath, providerPath := "/api/v3/meta", "/api/v3/readings/"+testProvider
-	for _, test := range []struct {
+	type invalidCandidate struct {
 		name  string
 		apply func(map[string][]byte)
-	}{
+	}
+	tests := []invalidCandidate{
 		{"rollback", func(d map[string][]byte) { d[metaPath] = mustJSON(t, testMeta(testSnapshot(0), testProvider)) }},
 		{"conflict", func(d map[string][]byte) {
 			s := testSnapshot(1)
@@ -288,10 +351,34 @@ func TestRefreshRejectsInvalidCandidate(t *testing.T) {
 		{"limit date not a day", func(d map[string][]byte) {
 			d[providerPath] = bytes.Replace(d[providerPath], []byte(`"cache":{`), []byte(`"limits":{"max_output":{"value":1000,"source":"listing","date":"soon"}},"cache":{`), 1)
 		}},
-	} {
+	}
+	for _, field := range []string{"limits.input_window", "limits.max_output", "price", "cache.profiles.implicit"} {
+		values := []string{`""`, `"   "`, `"\t\n"`, "null", "123", "true", "[]", "{}"}
+		if strings.HasPrefix(field, "limits.") {
+			values = append(values, "omitted")
+		}
+		for _, value := range values {
+			doc := ojson.NewDoc(testPublication(t, 2)[providerPath])
+			path := "data.readings.0." + field
+			if strings.HasPrefix(field, "limits.") {
+				if err := doc.Set(path+".value", 1000); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if value != "omitted" {
+				if err := doc.SetRaw(path+".source", value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			body := doc.Bytes()
+			tests = append(tests, invalidCandidate{field + ".source/" + value, func(d map[string][]byte) { d[providerPath] = body }})
+		}
+	}
+	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			data := testPublication(t, 1)
-			c := newTestClient(t, "", func(req *http.Request) (*http.Response, error) {
+			root := t.TempDir()
+			c := newTestClient(t, root, func(req *http.Request) (*http.Response, error) {
 				body, ok := data[req.URL.Path]
 				if !ok {
 					return respond(req, http.StatusNotFound, "", nil), nil
@@ -302,10 +389,18 @@ func TestRefreshRejectsInvalidCandidate(t *testing.T) {
 				t.Fatal(err)
 			}
 			held := c.Held()
+			path := filepath.Join(root, "readings", "current.json")
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
 			data = testPublication(t, 2)
 			test.apply(data)
 			if err := c.Refresh(t.Context()); err == nil || c.Held() != held {
 				t.Fatalf("invalid candidate changed snapshot: %v", err)
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+				t.Fatalf("invalid candidate changed disk cache: %v", err)
 			}
 		})
 	}
