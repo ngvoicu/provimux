@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/providers"
 )
 
 const (
@@ -60,13 +62,7 @@ func responseError(err error) error {
 
 var errSkew = errors.New("readings snapshot mismatch")
 
-// This is the union of the stock gateway's attribution and listing providers.
-// Keeping it independent of credentials makes every installation request the same shards.
-var defaultProviders = [...]string{
-	"anthropic", "antigravity", "cerebras", "claude-subscription", "deepseek", "devin", "fireworks-ai",
-	"github-copilot", "google", "google-vertex", "groq", "kimi-code-plan-global", "meta-subscription",
-	"mistral", "moonshotai", "openai", "openai-codex", "openrouter", "togetherai", "xai",
-}
+var defaultProviders = providers.ListingProviders()
 
 type Options struct {
 	// CacheRoot is the writable parent of readings/. An empty root disables persistence.
@@ -138,7 +134,7 @@ func NewClient(options Options) (*Client, error) {
 	}
 	providers := options.Providers
 	if providers == nil {
-		providers = defaultProviders[:]
+		providers = defaultProviders
 	}
 	for _, id := range providers {
 		if !validProvider(id) {
