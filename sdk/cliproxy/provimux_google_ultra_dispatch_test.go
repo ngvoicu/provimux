@@ -193,3 +193,75 @@ func testUltraBeforeBind(t *testing.T, model string, native, remove bool) {
 		t.Fatalf("active route: sent %s, error %v", seen.body, err)
 	}
 }
+
+func TestProvimuxUltraModelCooldown(t *testing.T) {
+	const helium, neon = "gemini-helium", "gemini-4-neon"
+	for _, tc := range []struct {
+		status int
+		next   string
+	}{
+		{http.StatusTooManyRequests, neon},
+		{http.StatusServiceUnavailable, neon},
+		{http.StatusTooManyRequests, helium},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d/%s/stream=%t", tc.status, tc.next, stream), func(t *testing.T) {
+				testUltraModelCooldown(t, tc.status, tc.next, stream)
+			})
+		}
+	}
+}
+
+func testUltraModelCooldown(t *testing.T, status int, next string, stream bool) {
+	const helium, neon = "gemini-helium", "gemini-4-neon"
+	h, wire, _ := ultraDiscovery(t, ultraPlan(helium, neon))
+	s := h.service
+	s.cfg.ForceModelPrefix = true
+	login := ultraAccount("ultra-recovery.json", nil, nil)
+	login.Prefix = "team"
+	a := h.register(login)
+	s.registerModelsForAuth(t.Context(), a)
+	ultraRegistered(t, a, "team/"+helium, "team/"+neon)
+	send := func(model string) sentAnswer {
+		const path = "/v1/responses"
+		return h.post(path, ultraXHighBody("team/"+model, path, stream), nil)
+	}
+	h.stand.refusal = fmt.Sprintf(`{"error":{"code":%d,"message":"temporary failure"}}`, status)
+	h.stand.status = func(*http.Request, int) (int, http.Header) {
+		return status, http.Header{"Retry-After": {"1"}}
+	}
+	first := send(helium)
+	if first.status != status || len(h.stand.all()) != 1 {
+		t.Fatalf("Helium got HTTP %d after %d sends, want one HTTP %d", first.status, len(h.stand.all()), status)
+	}
+	h.stand.reset()
+	wire.reset()
+	current, found := s.coreManager.GetByID(a.ID)
+	if !found || current.Status != coreauth.StatusError || current.ModelStates[helium] == nil || coreauth.IsAuthAvailableForModel(current, helium, time.Now()) {
+		t.Fatal("expected a model-specific Helium cooldown")
+	}
+	if next == helium {
+		// Move only the recorded deadlines into the past. Keep the
+		// aggregate error until the model gets its first success.
+		state := current.ModelStates[helium]
+		expired := time.Now().Add(-time.Minute)
+		state.NextRetryAfter, state.Quota.NextRecoverAt = expired, expired
+		current.NextRetryAfter, current.Quota.NextRecoverAt = expired, expired
+		var err error
+		current, err = s.coreManager.Update(t.Context(), current)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if current.Status != coreauth.StatusError || !coreauth.IsAuthAvailableForModel(current, next, time.Now()) {
+		t.Fatalf("expected eligible %s under aggregate error, status %s", next, current.Status)
+	}
+	answer := send(next)
+	h.checkSent(answer, a, "generativelanguage.googleapis.com", "google-ai-ultra/"+next)
+	seen, _ := wire.last()
+	if len(h.stand.all()) != 1 || ojson.GetBytes(seen.body, "model").String() != next ||
+		ojson.GetBytes(seen.body, "generation_config.thinking_level").String() != "xhigh" ||
+		ojson.GetBytes(seen.body, "stream").Bool() != stream {
+		t.Fatalf("unexpected recovery request: %s", seen.body)
+	}
+}

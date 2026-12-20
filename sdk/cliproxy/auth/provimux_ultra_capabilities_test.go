@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -87,4 +89,40 @@ func TestProvimuxUltraCapabilityPerAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	attempt(login, route, "")
+}
+
+// Selection can precede a failure on the same model or the whole credential.
+// Neither may be bypassed by an otherwise valid route.
+func TestProvimuxUltraDispatchBlocked(t *testing.T) {
+	const model, route = "gemini-helium", "team/helium"
+	for _, tc := range []struct {
+		name    string
+		current Auth
+	}{
+		{"disabled", Auth{Status: StatusActive, Disabled: true}},
+		{"sign-in", Auth{Status: StatusActive, RequiresSignIn: true}},
+		{"unauthorized", Auth{Status: StatusError, Unavailable: true, LastError: &Error{HTTPStatus: http.StatusUnauthorized}}},
+		{"model cooldown", Auth{Status: StatusError, ModelStates: map[string]*ModelState{
+			model: {Status: StatusError, Unavailable: true, NextRetryAfter: time.Now().Add(time.Hour)},
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(nil, nil, nil)
+			current := tc.current.Clone()
+			current.ID, current.Provider = t.Name(), "google-ultra"
+			current.Attributes = map[string]string{"auth_kind": "oauth"}
+			registered, err := m.Register(t.Context(), current)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg := registry.GetGlobalRegistry()
+			reg.RegisterClient(current.ID, current.Provider, []*registry.ModelInfo{{ID: route, Type: current.Provider, MetadataModelID: model}})
+			t.Cleanup(func() { reg.UnregisterClient(current.ID) })
+			selected := &Auth{ID: current.ID, Provider: current.Provider, Attributes: current.Attributes, Status: StatusActive, RegistrationEpoch: registered.RegistrationEpoch}
+			req := cliproxyexecutor.Request{Model: model + "(xhigh)"}
+			if err := m.bindUltraDispatch(&req, selected, route); !isRequestStopError(err) {
+				t.Fatalf("expected dispatch to stop, got %v", err)
+			}
+		})
+	}
 }
