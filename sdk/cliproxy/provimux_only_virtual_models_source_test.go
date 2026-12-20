@@ -81,6 +81,10 @@ var namesRegistryReaders = map[string]string{
 	"internal/registry/model_definitions.go AntigravityWebSearchModelFor GetAvailableModelsByProvider":                                                                  "no client name",
 	"internal/runtime/executor/claude_executor_cloaking.go ensureModelMaxTokensDoc GetModelInfo":                                                                        "after the door",
 	"internal/runtime/executor/claude_executor_cloaking.go ensureModelMaxTokensDoc GetModelProviders":                                                                   "after the door",
+	"internal/runtime/executor/helps/gemini_openai_images.go IsGeminiGenerateContentImageModelForProvider GetModelInfo":                                                 "after the door",
+	"internal/runtime/executor/helps/gemini_openai_images.go IsGeminiGenerateContentImageModelForProvider GetModelProviders":                                            "after the door",
+	"internal/translator/gemini/openai/responses/gemini_openai-responses_request.go ModelSupportsImageGeneration GetModelInfo":                                          "no client name",
+	"internal/translator/gemini/openai/responses/gemini_openai-responses_request.go ModelSupportsImageGeneration GetModelProviders":                                     "no client name",
 	"internal/translator/antigravity/openai/chat-completions/antigravity_openai_request.go antigravitySupportsNativeOpenAIWebSearch GetAvailableModelsByProvider":       "no client name",
 	"internal/translator/antigravity/openai/responses/antigravity_openai-responses_request.go antigravitySupportsNativeResponsesWebSearch GetAvailableModelsByProvider": "no client name",
 	"internal/util/provider.go GetProviderName GetModelProviders":                                                                                                       "after the door", // RegisteredModelProviders, behind providersForExecution and the websocket's pinned-login match
@@ -88,6 +92,9 @@ var namesRegistryReaders = map[string]string{
 	"sdk/api/handlers/claude/code_handlers.go Models GetAvailableModels":                                                                                                "list",
 	"sdk/api/handlers/gemini/gemini_handlers.go Models GetAvailableModels":                                                                                              "list",
 	"sdk/api/handlers/openai/openai_handlers.go Models GetAvailableModels":                                                                                              "list",
+	"sdk/api/handlers/handlers_routing.go providerHasOpenAIImageModelInfo GetModelInfo":                                                                                 "after the door",
+	"sdk/api/handlers/openai/openai_images_handlers.go isOpenAICompatImagesModel GetModelInfo":                                                                          "after the door",
+	"sdk/api/handlers/openai/openai_images_handlers.go isOpenAICompatImagesModel GetModelProviders":                                                                     "after the door",
 	"sdk/api/handlers/openai/openai_images_handlers.go registeredXAIImagesModel GetModelProviders":                                                                      "after the door", // decides the image route's model; executes through the door
 	"sdk/cliproxy/auth/provimux_session_route.go provimuxListed GetModelsForClient":                                                                                     "after the door", // session-route: the name a show asks about passed the door first (internal/api/provimux_session_route.go)
 	"sdk/cliproxy/provimux_expected_entry.go provimuxModelMayGoUnnamed GetModelInfo":                                                                                    "no client name", // a model's kind, for contract 2's expected
