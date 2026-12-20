@@ -236,6 +236,14 @@ func TestProvimuxReadingsUltraSwitch(t *testing.T) {
 }
 
 func TestProvimuxReadingsUltraConcurrentReplacement(t *testing.T) {
+	for _, change := range []string{"exclusions", "disable", "remove"} {
+		t.Run(change, func(t *testing.T) {
+			testUltraConcurrentReplacement(t, change)
+		})
+	}
+}
+
+func testUltraConcurrentReplacement(t *testing.T, change string) {
 	h, _, pd := ultraDiscovery(t)
 	s := h.service
 	blocked, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -246,7 +254,7 @@ func TestProvimuxReadingsUltraConcurrentReplacement(t *testing.T) {
 			<-release
 		}
 	}}
-	a := h.register(&coreauth.Auth{ID: "ultra-interleave.json", Provider: "google-ultra", Runtime: runtime, Status: coreauth.StatusActive, Attributes: map[string]string{"auth_kind": "oauth"}})
+	a := h.register(&coreauth.Auth{ID: "ultra-interleave.json", Provider: "google-ultra", Runtime: runtime, Status: coreauth.StatusActive, Attributes: map[string]string{"auth_kind": "oauth"}}, "gemini-existing")
 	now := time.Now().Add(-time.Minute)
 	pd.serveListings("", now, ultraPlan("gemini-old"))
 	go func() {
@@ -259,16 +267,37 @@ func TestProvimuxReadingsUltraConcurrentReplacement(t *testing.T) {
 		close(release)
 		t.Fatal("first registration did not reach the publication fence")
 	}
-	next := *s.currentConfig()
-	next.OAuthExcludedModels = map[string][]string{"google-ultra": {"gemini-hidden"}}
-	s.commitConfigUpdate(&next)
+	switch change {
+	case "exclusions":
+		next := *s.currentConfig()
+		next.OAuthExcludedModels = map[string][]string{"google-ultra": {"gemini-hidden"}}
+		s.commitConfigUpdate(&next)
+	case "disable":
+		disabled := a.Clone()
+		disabled.Disabled, disabled.Status = true, coreauth.StatusDisabled
+		s.applyCoreAuthAddOrUpdate(t.Context(), disabled)
+	case "remove":
+		s.applyCoreAuthRemoval(t.Context(), a.ID)
+	}
 	pd.serveListings("", now.Add(time.Second), ultraPlan("gemini-new", "gemini-hidden"))
 	s.refreshProvimuxReadingsNow(t.Context(), s.currentConfig())
 	close(release)
-	<-done
-	ultraRegistered(t, a, "gemini-new")
-	if reads.Load() < 5 {
-		t.Fatalf("expected registration retry on snapshot replacement, got %d reads", reads.Load())
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("blocked refresh did not finish")
+	}
+	if change == "exclusions" {
+		ultraRegistered(t, a, "gemini-new")
+		if reads.Load() < 5 {
+			t.Fatalf("expected registration retry on snapshot replacement, got %d reads", reads.Load())
+		}
+	} else {
+		ultraRegistered(t, a)
+		current, found := s.coreManager.GetByID(a.ID)
+		if change == "disable" && (!found || !current.Disabled) || change == "remove" && found {
+			t.Fatalf("concurrent %s did not persist", change)
+		}
 	}
 	held, _ := s.ProvimuxReadings()
 	if held != provimuxActiveReadings.heldCatalog() {

@@ -1,8 +1,10 @@
 package cliproxy
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,5 +214,102 @@ func TestProvimuxGoogleUltraAliasPrefixAndSharedID(t *testing.T) {
 	}
 	if status != 200 || !key || !login {
 		t.Fatalf("shared model accounts %d: %s", status, body)
+	}
+}
+
+func TestProvimuxGoogleUltraPublicRouteWire(t *testing.T) {
+	const model = "gemini-helium"
+	for _, tc := range []struct{ name, prefix, route string }{
+		{"forced-prefix", "team", "team/" + model},
+		{"non-fork-alias", "", "ultra-only"},
+	} {
+		for _, shared := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/shared=%t", tc.name, shared), func(t *testing.T) {
+				testUltraPublicRouteWire(t, tc.prefix, tc.route, shared)
+			})
+		}
+	}
+}
+
+func testUltraPublicRouteWire(t *testing.T, prefix, route string, shared bool) {
+	const model = "gemini-helium"
+	h, wire, pd := ultraDiscovery(t, ultraPlan(model))
+	s := h.service
+	login := ultraAccount("ultra-route.json", nil, nil)
+	if prefix != "" {
+		login.Prefix = prefix
+		s.cfg.ForceModelPrefix = true
+	} else {
+		s.cfg.OAuthModelAlias = map[string][]config.OAuthModelAlias{"google-ultra": {{Name: model, Alias: route, Fork: false}}}
+		s.coreManager.SetOAuthModelAlias(s.cfg.OAuthModelAlias)
+	}
+	a := h.register(login)
+	s.registerModelsForAuth(t.Context(), a)
+	ultraRegistered(t, a, route)
+	var key *coreauth.Auth
+	if shared {
+		key = h.register(&coreauth.Auth{ID: "gemini-key", Provider: "gemini", Status: coreauth.StatusActive, Attributes: map[string]string{"auth_kind": "apikey", "api_key": "test-key"}}, model)
+	}
+	if s.coreManager.AuthSupportsKeeperPin(a, "responses") || s.coreManager.AuthSupportsKeeperPin(a, "messages") {
+		t.Fatal("Ultra login gained a keeper pin")
+	}
+	const native = "/v1beta/interactions"
+	send := func(path string, stream bool) (sentAnswer, ultraSeen) {
+		t.Helper()
+		h.stand.reset()
+		wire.reset()
+		effort := `"generation_config":{"thinking_level":"xhigh"}`
+		if path == "/v1/responses" {
+			effort = `"reasoning":{"effort":"xhigh"}`
+		}
+		body := fmt.Sprintf(`{"model":%q,"stream":%t,"input":"question",%s}`, route, stream, effort)
+		answer := h.post(path, body, nil)
+		seen, _ := wire.last()
+		return answer, seen
+	}
+	check := func(path, want string) {
+		t.Helper()
+		for _, stream := range []bool{false, true} {
+			answer, seen := send(path, stream)
+			h.checkSent(answer, a, "generativelanguage.googleapis.com", "google-ai-ultra/"+model)
+			if stream && len(parseSSEFrames([]byte(answer.body))) == 0 || !stream && !ojson.ValidBytes([]byte(answer.body)) {
+				t.Fatalf("unexpected answer stream=%v: %s", stream, answer.body)
+			}
+			if ojson.GetBytes(seen.body, "model").String() != model || ojson.GetBytes(seen.body, "stream").Bool() != stream ||
+				ojson.GetBytes(seen.body, "generation_config.thinking_level").String() != want || seen.apiKey != "" || seen.authorization != "Bearer provimux-test-ultra-token" {
+				t.Fatalf("stream=%v want bare model and %s, sent %s", stream, want, seen.body)
+			}
+		}
+	}
+	check(native, "xhigh")
+	check("/v1/responses", "xhigh")
+	now := time.Now().Add(-time.Minute)
+	changed := ultraPlan(model)
+	changed.Readings[0].EffortLevels = []string{"low", "medium"}
+	pd.serveListings("", now, changed)
+	s.refreshProvimuxReadingsNow(t.Context(), s.currentConfig())
+	ultraRegistered(t, a, route)
+	// Native requests reject unsupported levels. Translated requests clamp
+	// to the new maximum, which also differs from the default high.
+	for _, stream := range []bool{false, true} {
+		answer, seen := send(native, stream)
+		if answer.status != http.StatusBadRequest || !strings.Contains(answer.body, "valid levels: low, medium") || seen.path != "" {
+			t.Fatalf("withdrawn level: %d %s %s", answer.status, answer.body, seen.body)
+		}
+	}
+	check("/v1/responses", "medium")
+	pd.serveListings("", now.Add(time.Second), ultraPlan())
+	s.refreshProvimuxReadingsNow(t.Context(), s.currentConfig())
+	ultraRegistered(t, a)
+	for _, stream := range []bool{false, true} {
+		answer, seen := send(native, stream)
+		if answer.status < 400 || seen.path != "" {
+			t.Fatalf("removed route still served: %d %s %s", answer.status, answer.body, seen.body)
+		}
+	}
+	if shared {
+		if info := ultraRegistered(t, key, model)[0]; info.Thinking != nil || info.OwnedBy != "provimux-test" {
+			t.Fatalf("Ultra capabilities leaked to Gemini: %+v", info)
+		}
 	}
 }
