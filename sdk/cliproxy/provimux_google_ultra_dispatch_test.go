@@ -32,12 +32,12 @@ func TestProvimuxUltraRebind401(t *testing.T) {
 
 // Report the transport's 401 on the first stream chunk to exercise the
 // separate bootstrap retry inside the conductor.
-type ultraBootstrap401 struct {
+type bootstrap401Executor struct {
 	coreauth.ProviderExecutor
 	delivered atomic.Bool
 }
 
-func (e *ultraBootstrap401) ExecuteStream(ctx context.Context, a *coreauth.Auth, req executor.Request, opts executor.Options) (*executor.StreamResult, error) {
+func (e *bootstrap401Executor) ExecuteStream(ctx context.Context, a *coreauth.Auth, req executor.Request, opts executor.Options) (*executor.StreamResult, error) {
 	stream, err := e.ProviderExecutor.ExecuteStream(ctx, a, req, opts)
 	if err == nil {
 		return stream, nil
@@ -62,7 +62,7 @@ func testUltraRetry(t *testing.T, mode, change, path string, stream, bootstrap b
 	h, wire, pd := ultraDiscovery(t, ultraPlan(model))
 	s := h.service
 	a, route := registerUltraRoute(t, h, model, mode)
-	var wrapper ultraBootstrap401
+	var wrapper bootstrap401Executor
 	if bootstrap {
 		base, ok := s.coreManager.Executor(a.Provider)
 		if !ok {

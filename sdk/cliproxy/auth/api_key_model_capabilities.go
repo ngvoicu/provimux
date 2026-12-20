@@ -19,7 +19,7 @@ import (
 const (
 	resolvedAPIKeyModelInfoMetadataKey     = "cliproxy.resolved_api_key_model_info"
 	resolvedCodexOAuthModelInfoMetadataKey = "cliproxy.resolved_codex_oauth_model_info"
-	resolvedUltraModelInfoMetadataKey      = "provimux.resolved_ultra_model_info"
+	resolvedRouteModelInfoMetadataKey      = "provimux.resolved_route_model_info"
 	resolvedHomeModelInfoMetadataKey       = "cliproxy.resolved_home_model_info"
 	resolvedHomeModelOptionsMetadataKey    = "cliproxy.resolved_home_model_options"
 )
@@ -76,7 +76,7 @@ func ResolvedModelInfo(req cliproxyexecutor.Request) (*registry.ModelInfo, bool)
 	if modelInfo, ok := req.Metadata[resolvedCodexOAuthModelInfoMetadataKey].(*registry.ModelInfo); ok && modelInfo != nil {
 		return modelInfo, true
 	}
-	if modelInfo, ok := req.Metadata[resolvedUltraModelInfoMetadataKey].(*registry.ModelInfo); ok && modelInfo != nil {
+	if modelInfo, ok := req.Metadata[resolvedRouteModelInfoMetadataKey].(*registry.ModelInfo); ok && modelInfo != nil {
 		return modelInfo, true
 	}
 	return ResolvedAPIKeyModelInfo(req)
@@ -232,8 +232,8 @@ func withResolvedModelInfo(req cliproxyexecutor.Request, metadataKey string, mod
 	if modelInfo == nil {
 		_, hadAPIKey := req.Metadata[resolvedAPIKeyModelInfoMetadataKey]
 		_, hadOAuth := req.Metadata[resolvedCodexOAuthModelInfoMetadataKey]
-		_, hadUltra := req.Metadata[resolvedUltraModelInfoMetadataKey]
-		if !hadAPIKey && !hadOAuth && !hadUltra {
+		_, hadRoute := req.Metadata[resolvedRouteModelInfoMetadataKey]
+		if !hadAPIKey && !hadOAuth && !hadRoute {
 			return req
 		}
 	}
@@ -241,7 +241,7 @@ func withResolvedModelInfo(req cliproxyexecutor.Request, metadataKey string, mod
 	maps.Copy(metadata, req.Metadata)
 	delete(metadata, resolvedAPIKeyModelInfoMetadataKey)
 	delete(metadata, resolvedCodexOAuthModelInfoMetadataKey)
-	delete(metadata, resolvedUltraModelInfoMetadataKey)
+	delete(metadata, resolvedRouteModelInfoMetadataKey)
 	if modelInfo != nil {
 		metadata[metadataKey] = modelInfo
 	}
@@ -276,40 +276,78 @@ func lookupUnlistedCodexAPIKeyModelCapability(routing *apiKeyModelRoutingSnapsho
 	return info, true
 }
 
-// A local Ultra login can lose its route between selection and dispatch,
-// including while a 401 is being refreshed. Never send an unbound request:
-// the executor would look up the bare ID in the shared catalog.
-func (m *Manager) bindUltraDispatch(req *cliproxyexecutor.Request, selected *Auth, routeModel string) error {
-	if !isUltraLogin(selected) || m.HomeEnabled() {
+// UsesNativeLiveModels identifies the accounts where registration takes its
+// routes from a native model list, without configured API-key model rows.
+func (a *Auth) UsesNativeLiveModels(cfg *internalconfig.Config) bool {
+	if a == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(a.Provider)) {
+	case "claude":
+		return a.AuthKind() == AuthKindOAuth
+	case "gemini":
+		if a.AuthKind() != AuthKindAPIKey || a.Attributes["fixed_models"] == "true" {
+			return false
+		}
+		if host, ok := a.baseURLHost(); !ok || host != "" && host != "generativelanguage.googleapis.com" {
+			return false
+		}
+		if cfg == nil || isNonConfigSourceAuth(a) {
+			return true
+		}
+		entry := ResolveCatalogAPIKeyConfig(cfg.GeminiKey, a)
+		return entry == nil || !entry.FixedModels && len(entry.Models) == 0
+	}
+	return false
+}
+
+// A credential can lose its route between selection and dispatch, including
+// while refreshing a 401. Bind the latest private copy before each send so
+// the executor cannot inherit another account's thinking settings.
+func (m *Manager) bindRegisteredDispatch(req *cliproxyexecutor.Request, selected *Auth, routeModel string) error {
+	cfg := m.runtimeConfigSnapshot()
+	if selected == nil {
+		return nil
+	}
+	bind := selected.usesRegisteredDispatch(cfg)
+	if !bind && req.Metadata[resolvedRouteModelInfoMetadataKey] == nil {
 		return nil
 	}
 	var info *registry.ModelInfo
 	current, found := m.GetByID(selected.ID)
 	// StatusError can reflect a different model's cooldown. Check the same
 	// bare model the selector uses, including its recovery deadline.
-	if found && isUltraLogin(current) && current.RegistrationEpoch == selected.RegistrationEpoch &&
+	if bind && found && current.RegistrationEpoch == selected.RegistrationEpoch &&
+		current.Provider == selected.Provider && current.usesRegisteredDispatch(cfg) &&
+		current.Attributes[AttributeAPIKey] == selected.Attributes[AttributeAPIKey] &&
 		!current.RequiresSignIn && (current.Status == StatusActive || current.Status == StatusError) &&
 		IsAuthAvailableForModel(current, req.Model, time.Now()) {
-		info = lookupUltraModelCapability(current, routeModel, req.Model)
+		info = lookupRegisteredModelCapability(current, routeModel, req.Model)
 	}
-	*req = withResolvedModelInfo(*req, resolvedUltraModelInfoMetadataKey, info)
+	*req = withResolvedModelInfo(*req, resolvedRouteModelInfoMetadataKey, info)
 	if info == nil {
-		return wrapRequestStopError(&Error{Code: "model_unavailable", Message: "Google Ultra login or model route is no longer available", HTTPStatus: http.StatusConflict})
+		return wrapRequestStopError(&Error{Code: "model_unavailable", Message: "Credential or model route is no longer available", HTTPStatus: http.StatusConflict})
 	}
 	return nil
 }
 
-func isUltraLogin(auth *Auth) bool {
-	return auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "google-ultra") && auth.AuthKind() == AuthKindOAuth
+func (a *Auth) usesRegisteredDispatch(cfg *internalconfig.Config) bool {
+	if cfg != nil && cfg.Home.Enabled {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(a.Provider), "google-ultra") {
+		return a.AuthKind() == AuthKindOAuth
+	}
+	return cfg != nil && cfg.Models.LiveListsOn() && a.UsesNativeLiveModels(cfg)
 }
 
-func lookupUltraModelCapability(auth *Auth, routeModel, upstreamModel string) *registry.ModelInfo {
+func lookupRegisteredModelCapability(auth *Auth, routeModel, upstreamModel string) *registry.ModelInfo {
 	exact, fallback := PublishedModelCandidates(auth.Provider, routeModel)
 	info := registry.GetGlobalRegistry().LookupClientModelInfo(auth.ID, exact, fallback)
-	if info == nil || info.Type != "google-ultra" {
+	if info == nil || !strings.EqualFold(info.Type, strings.TrimSpace(auth.Provider)) {
 		return nil
 	}
-	source := cmp.Or(info.SourceModelID, info.OAuthAliasSource, info.MetadataModelID, info.ID)
+	source := thinking.ParseSuffix(cmp.Or(info.SourceModelID, info.OAuthAliasSource, info.MetadataModelID, info.ID)).ModelName
 	if !strings.EqualFold(source, thinking.ParseSuffix(upstreamModel).ModelName) {
 		return nil
 	}
