@@ -133,7 +133,7 @@ A **listing** is the model list of one provider and access method: what the vend
 | xAI | `xai` | yes, models.dev | models.dev; discovery if the login's list differs |
 | Gemini key, AI Studio | `google` | yes, models.dev | models.dev |
 | Vertex | `google-vertex` | yes, models.dev | models.dev |
-| Google AI Ultra login | `google-ai-ultra` | yes, authored | not read yet: no section of the catalog overlay or of the learned models is `google-ultra` (13.5) |
+| Google AI Ultra login | `google-ai-ultra` | yes, authored | canonical subscription entries on the native Interactions endpoint (13.7) |
 | Claude key, Codex key | `anthropic`, `openai` | yes, models.dev | models.dev |
 
 Provider ids are from `data/upstream/providers/` and `data/authored/providers/` [read]. Which Kimi host is "global" is [infer]. The map from login to listing lives in Provimux, not in providers.dev: the API knows providers, not Provimux.
@@ -905,13 +905,15 @@ The critical review found that the fixtures for both were shapes from documentat
 
 ### 13.5 Step P3 as built
 
+This section records the original gap-fill rules. Section 13.7 supersedes the membership, effort and status rules for Google AI Ultra.
+
 Built on branch `providers-dev-lists`, from `003d1f273` (8.1.1-pmx.2). The tests serve providers.dev from a test server; none reaches the site.
 
 | Design | As built |
 |---|---|
 | The client (4.2, 7) | `internal/provimux/modellists/published.go`. One request: `GET https://providers.dev/api/v1/listings?view=full&limit=40&provider=<the fixed set of 4.1's map>`, with `User-Agent: provimux/<version>` and `If-None-Match` only (Go's transport adds `Accept-Encoding`), through the configured proxy, within 30 seconds |
 | "One request ... and gets every listing" (4.2) | **As built (decided 2026-11-24): one filtered request**, `?view=full&limit=40&provider=<the fixed set>`. As written it is not possible: since API 1.5.1 a page in full holds at most 40 listings, and providers.dev serves 329 (about 11 MB in nine pages). The filter is a constant of Provimux, so the request is the same for every user and says nothing about which logins a user holds (section 7). P3's test row ("no parameter beyond `view` and `limit`") reads: no parameter beyond `view`, `limit` and this `provider` |
-| The login types' listings (4.1) | `claude-subscription`, `openai-codex`, `github-copilot`, `antigravity`, `devin`, `meta-subscription`, `kimi-code-plan-global`, `xai`, `google` (Gemini keys, AI Studio), `google-vertex`. `google-ai-ultra` is the Google AI Ultra login's listing, but no overlay or learned section is `google-ultra`, so nothing is filled from it. API keys keep the catalog (13.1), so `anthropic` and `openai` are not asked. On 2026-11-24 providers.dev had no listing for `claude-subscription`, `devin`, `antigravity` or `meta-subscription`: their learned models get nothing from providers.dev until discovery (G1) publishes them |
+| The login types' listings (4.1) | `claude-subscription`, `openai-codex`, `github-copilot`, `antigravity`, `devin`, `meta-subscription`, `kimi-code-plan-global`, `xai`, `google` (Gemini keys, AI Studio), `google-vertex`. Google AI Ultra uses separate V3 discovery (13.7). API keys keep the catalog (13.1), so `anthropic` and `openai` are not asked. On 2026-11-24 providers.dev had no listing for `claude-subscription`, `devin`, `antigravity` or `meta-subscription`: their learned models get nothing from providers.dev until discovery (G1) publishes them |
 | How often (5.2) | At start, in the background; every 6 hours; on `POST /v8/management/models/refresh` (the registry's refresh hook). After a failure: 10 minutes, then 1 hour, then 6 hours. A `304` changes nothing: no list, no field, no disk write, no date; it counts as the 6-hourly fetch |
 | Replaces the held document only if (5.3) | HTTP 200; well-formed; complete (`next_offset` null and `total` equal to the listings on the page); at most 8 MB; `meta.generated_at` not before the held document's. Anything else is a failure, recorded as a code (`http_status`, `invalid_response`, `network`) and logged as one line; the held document stays |
 | One bad listing (5.3, P3) | A listing that is missing, malformed, empty or has a row without an id keeps that provider's held listing (and only it); the other listings of the document are taken. A missing listing with nothing held is not a warning: most do not exist yet |
@@ -938,3 +940,22 @@ The owner's rule of 2026-12-01: Provimux and the clients read providers.dev's da
 | The listings asked for | the login types' listings as on pmx.3, and those of every provider the request-to-provider map names (`prices-and-cache.md` 6.2), in the one request |
 
 So the registry still holds 13.5's filled values, and they decide what is sent; they are not a model's values for anyone who reads a list. The console's login details (`model-lists?auth_index=…`, 5.5) still show them, labelled: each model carries `"values_for": "requests_sent_upstream"` (the vendor's list or the built-in catalog, used for requests sent upstream, not providers.dev), and provimux-ui shows them as such, never as the model's limits.
+
+### 13.7 Google AI Ultra discovery from V3
+
+Google AI Ultra has no vendor list. For a native `google-ultra` OAuth login the service reads the validated `google-ai-ultra` shard from the same 21-provider selection used by the readings client. No extra request is made. Each unique, unambiguous primary Gemini subscription entry supporting Interactions with text or unstated output becomes a model in publication order. Listing-only rows and variant names add no routes. A plan listing cannot guarantee access or quota for a particular account.
+
+A valid empty plan or a complete publication that drops the plan withdraws its models. A failed download keeps the last validated selection. Changes take effect in memory even if writing the disk cache fails. A cold start without a validated selection, Home mode, `models.published-lists: false` and custom origins use the built-in list. The login still needs its OAuth client settings.
+
+The published list includes `gemini-helium` and intentionally drops the rolling name `gemini-flash-lite-latest`. Operators who want that spelling to select a fixed model can add an explicit alias in `config.yaml`. This example keeps the canonical name and pins the alias to Flash-Lite 3.5. It will not follow future vendor changes.
+
+```yaml
+oauth:
+  model-alias:
+    google-ultra:
+      - name: gemini-3.5-flash-lite
+        alias: gemini-flash-lite-latest
+        fork: true
+```
+
+The normal exclusions, aliases, settings and prefixes apply after discovery. Published fields include the name, safe limits, modalities and supported Interactions effort levels. An absent output modality stays unknown. Management shows the login source as `published`, `built-in` or `none`. Published models use the `provimux` category with `published` field sources and no learned or live-list counts. A Gemini key with the same model ID has its own forecast and Keeper eligibility. Ultra has no Keeper pin.

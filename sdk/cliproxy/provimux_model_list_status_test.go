@@ -3,6 +3,7 @@ package cliproxy
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -59,5 +60,43 @@ func TestProvimuxModelListSource(t *testing.T) {
 	antigravity := &coreauth.Auth{ID: "antigravity-status", Provider: "antigravity", Attributes: map[string]string{"auth_kind": "oauth"}}
 	if state, _ := source.ModelListLogin(antigravity, true, false, false); state.Source != "none" || !state.Supported {
 		t.Fatalf("an Antigravity account that has not answered offers nothing: %+v", state)
+	}
+}
+
+func TestProvimuxModelListUltra(t *testing.T) {
+	h, _, pd := ultraDiscovery(t)
+	s := h.service
+	auth := ultraLogin(t, h, "ultra-status.json", nil, nil)
+	custom := ultraLogin(t, h, "ultra-status-relay.json", map[string]string{"base_url": "https://relay.invalid"}, nil)
+	source := provimuxLiveListSource{}
+	if liveModelListAsked["google-ultra"] || liveModelListProvider(auth) != "" {
+		t.Fatal("Ultra must never request a vendor list")
+	}
+	if st, ok := source.ModelListLogin(auth, true, true, true); !ok || st.Source != "built-in" || st.Supported || len(st.Models) == 0 || st.Models[0].Sources["context"] != "built-in" {
+		t.Fatalf("cold: %+v", st)
+	}
+	now := time.Now().Add(-time.Minute)
+	pd.serveListings("", now, ultraPlan("gemini-helium"))
+	s.refreshProvimuxReadingsNow(t.Context(), s.cfg)
+	st, ok := source.ModelListLogin(auth, false, true, true)
+	if !ok || st.Source != "published" || st.Supported || st.Held || st.Fetching || st.Listed != 0 || st.Live != nil || st.Learned != 0 || len(st.Models) != 1 {
+		t.Fatalf("warm: %+v", st)
+	}
+	row := st.Models[0]
+	if row.ID != "gemini-helium" || row.Source != "provimux" || row.Learned || len(row.Sources) != 5 || row.Sources["output_modalities"] != "" {
+		t.Fatalf("published row: %+v", row)
+	}
+	for _, field := range []string{"display_name", "context", "output", "input_modalities", "reasoning_levels"} {
+		if row.Sources[field] != "published" {
+			t.Fatalf("%s source: %+v", field, row)
+		}
+	}
+	if st, _ := source.ModelListLogin(custom, true, true, true); st.Source != "built-in" {
+		t.Fatalf("custom: %+v", st)
+	}
+	pd.serveListings("", now.Add(time.Second), ultraPlan())
+	s.refreshProvimuxReadingsNow(t.Context(), s.cfg)
+	if st, _ := source.ModelListLogin(auth, true, true, true); st.Source != "none" || st.Supported || len(st.Models) != 0 {
+		t.Fatalf("empty: %+v", st)
 	}
 }

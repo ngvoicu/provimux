@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -106,16 +105,10 @@ func (s *Service) newReadingsClientLocked(cfg *config.Config, next readingsConfi
 	if transport == nil && cfg != nil {
 		transport = util.SetProxy(&cfg.SDKConfig, &http.Client{}).Transport
 	}
-	providers := st.providers
-	if providers == nil {
-		providers = append(modellists.EntryProviders(), modellists.ListingProviders()...)
-		slices.Sort(providers)
-		providers = slices.Compact(providers)
-	}
 	return readings.NewClient(readings.Options{
 		CacheRoot:    next.root,
 		Transport:    transport,
-		Providers:    providers,
+		Providers:    st.providers,
 		Now:          func() time.Time { return liveModelListNow() },
 		UserAgent:    "provimux/" + buildinfo.DisplayVersion(),
 		AssetTimeout: st.assetTimeout,
@@ -141,6 +134,12 @@ func (s *Service) prepareProvimuxReadings(cfg *config.Config) {
 	st := &s.readingsRefresh
 	st.mu.Lock()
 	if st.ctx != nil && st.ctx.Err() != nil {
+		st.mu.Unlock()
+		return
+	}
+	// Once running, only configureProvimuxReadings may replace the client.
+	// An in-flight registration can still carry the previous configuration.
+	if st.prepared && st.ctx != nil {
 		st.mu.Unlock()
 		return
 	}
@@ -178,8 +177,8 @@ func (s *Service) prepareProvimuxReadings(cfg *config.Config) {
 			st.status.FetchedAt = fetchedAt
 		}
 	}
-	st.mu.Unlock()
 	provimuxActiveReadings.set(st, next.on, held, fromCache, fetchedAt, nil)
+	st.mu.Unlock()
 	registry.ProvimuxCatalogOverlayChanged()
 	if held != nil && fromCache {
 		snap := held.Snapshot()
@@ -247,10 +246,9 @@ func (s *Service) configureProvimuxReadings(cfg *config.Config) {
 			st.status.FetchedAt = fetchedAt
 		}
 	}
+	provimuxActiveReadings.set(st, next.on, held, fromCache, fetchedAt, nil)
 	st.signal()
 	st.mu.Unlock()
-
-	provimuxActiveReadings.set(st, next.on, held, fromCache, fetchedAt, nil)
 	registry.ProvimuxCatalogOverlayChanged()
 	if prevOn != next.on {
 		s.provimuxPublishedChanged(provimuxAllSections())
