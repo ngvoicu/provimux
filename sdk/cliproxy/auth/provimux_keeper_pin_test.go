@@ -248,6 +248,10 @@ func TestKeeperGeminiAPIKeyVouch(t *testing.T) {
 		want bool
 	}{
 		"a Gemini key":                {key(nil), true},
+		"a custom header":             {key(func(a *Auth) { a.Attributes["header:X-Example"] = "value" }), false},
+		"a project header":            {key(func(a *Auth) { a.Attributes["header:X-Goog-User-Project"] = "project" }), false},
+		"an API key header":           {key(func(a *Auth) { a.Attributes["header:X-Goog-Api-Key"] = "other" }), false},
+		"an authorization header":     {key(func(a *Auth) { a.Attributes["header:Authorization"] = "Bearer other" }), false},
 		"a key without a kind":        {key(func(a *Auth) { delete(a.Attributes, "auth_kind") }), true},
 		"a key naming Google's API":   {key(func(a *Auth) { a.Attributes["base_url"] = "https://generativelanguage.googleapis.com/" }), true},
 		"a key to a relay":            {key(func(a *Auth) { a.Attributes["base_url"] = "https://relay.example" }), false},

@@ -61,13 +61,24 @@ func TestGeminiStream(t *testing.T) {
 		stream string
 		want   bool
 	}{
-		"stopped":                {delta + stopped, true},
-		"capped":                 {delta + capped, true},
-		"the finish alone":       {stopped, true},
-		"over LF":                {strings.ReplaceAll(delta+stopped, "\r\n", "\n"), true},
-		"terminal at EOF":        {delta + strings.TrimSuffix(stopped, "\r\n\r\n"), true},
-		"a comment and an id":    {": keep-alive\r\n\r\nid: 1\r\n" + delta + stopped, true},
-		"one event on two lines": {delta + "data: {\"candidates\":[{\"index\":0,\"finishReason\":\"STOP\"}],\r\ndata: " + geminiUsage + "}\r\n\r\n", true},
+		"stopped":                  {delta + stopped, true},
+		"message event":            {"event: message\r\n" + delta + stopped, true},
+		"empty event":              {"event:\r\n" + stopped, true},
+		"event reset on blank":     {"event: ignored\r\n\r\n" + stopped, true},
+		"error before STOP":        {"event: error\r\n" + geminiEvent(`{"code":503,"message":"error"}`) + stopped, false},
+		"STOP under error":         {"event: error\r\n" + stopped, false},
+		"other named event":        {"event: other\r\n" + stopped, false},
+		"candidate changed":        {strings.Replace(delta, `"index":0`, `"index":1`, 1) + stopped, false},
+		"same nonzero index":       {strings.ReplaceAll(delta+stopped, `"index":0`, `"index":1`), true},
+		"implicit zero":            {strings.Replace(delta, `,"index":0`, "", 1) + stopped, true},
+		"changed to implicit zero": {strings.Replace(delta, `"index":0`, `"index":1`, 1) + strings.Replace(stopped, `"index":0,`, "", 1), false},
+		"invalid index":            {strings.Replace(delta, `"index":0`, `"index":"0"`, 1) + stopped, false},
+		"capped":                   {delta + capped, true},
+		"the finish alone":         {stopped, true},
+		"over LF":                  {strings.ReplaceAll(delta+stopped, "\r\n", "\n"), true},
+		"terminal at EOF":          {delta + strings.TrimSuffix(stopped, "\r\n\r\n"), true},
+		"a comment and an id":      {": keep-alive\r\n\r\nid: 1\r\n" + delta + stopped, true},
+		"one event on two lines":   {delta + "data: {\"candidates\":[{\"index\":0,\"finishReason\":\"STOP\"}],\r\ndata: " + geminiUsage + "}\r\n\r\n", true},
 		"usage on an earlier event": {geminiEvent(`{"candidates":[{"content":{"parts":[{"text":"o"}]},"index":0}],`+geminiUsage+`}`) +
 			geminiEvent(`{"candidates":[{"content":{"parts":[{"text":""}]},"index":0,"finishReason":"STOP"}]}`), true},
 		"no finish":                {delta, false},
@@ -87,8 +98,8 @@ func TestGeminiStream(t *testing.T) {
 	} {
 		wire := &Wire{}
 		reader := &GeminiStream{ReadCloser: &sevenBytes{data: tc.stream}, Wire: wire}
-		if _, err := io.ReadAll(reader); err != nil {
-			t.Fatalf("%s: %v", name, err)
+		if raw, err := io.ReadAll(reader); err != nil || string(raw) != tc.stream {
+			t.Fatalf("%s: stream changed or read failed: %v", name, err)
 		}
 		if got := wire.ValidTerminal.Load(); got != tc.want {
 			t.Errorf("%s: ValidTerminal = %v, want %v", name, got, tc.want)
