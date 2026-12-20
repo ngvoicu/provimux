@@ -98,17 +98,14 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 	var models []*ModelInfo
 	switch provider {
 	case constant.Gemini:
-		models = registry.GetGeminiModels()
-		if entry := resolveConfigGeminiKeyForConfig(cfg, a); entry == nil || len(entry.Models) == 0 {
-			models = s.applyLiveModelList(cfg, a, models)
+		entry := resolveConfigGeminiKeyForConfig(cfg, a)
+		if entry != nil && len(entry.Models) > 0 {
+			models = buildGeminiConfigModels(entry)
+		} else {
+			models = s.liveFirstModels(cfg, a, registry.GetGeminiModels)
 		}
-		if entry := resolveConfigGeminiKeyForConfig(cfg, a); entry != nil {
-			if len(entry.Models) > 0 {
-				models = buildGeminiConfigModels(entry)
-			}
-			if authKind == "apikey" {
-				excluded = entry.ExcludedModels
-			}
+		if entry != nil && authKind == "apikey" {
+			excluded = entry.ExcludedModels
 		}
 	case constant.GeminiInteractions:
 		models = registry.GetGeminiModels()
@@ -152,6 +149,10 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 			models = registry.GetAntigravityModels()
 		}
 	case "claude":
+		if authKind == coreauth.AuthKindOAuth {
+			models = s.liveFirstModels(cfg, a, registry.GetClaudeModels)
+			break
+		}
 		models = registry.GetClaudeModels()
 		if entry := resolveConfigClaudeKeyForConfig(cfg, a); entry != nil {
 			if len(entry.Models) > 0 {
