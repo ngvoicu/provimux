@@ -76,13 +76,13 @@ func (s *Service) provimuxPublishedChanged(sections []string) {
 		if !want[section] {
 			continue
 		}
-		if section != "google-ultra" {
+		if section != "google-ultra" && !s.liveFirstRoute(auth) {
 			s.refreshModelRegistrationForAuth(auth)
 			continue
 		}
 		// Registration fences cover auth and registry changes. Recheck the
 		// snapshot separately, without holding a refresh lock during registration.
-		for provimuxNativeUltra(auth) {
+		for auth != nil && (section != "google-ultra" || provimuxNativeUltra(auth)) {
 			before, _ := s.ProvimuxReadings()
 			s.refreshModelRegistrationForAuth(auth)
 			after, _ := s.ProvimuxReadings()

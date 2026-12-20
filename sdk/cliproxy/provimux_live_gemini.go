@@ -65,7 +65,7 @@ func fetchGeminiLiveModelList(_ *coreauth.Auth, get liveModelListGet) (liveModel
 // parseGeminiLiveModelList reads every page of one fetch. A page that still names a next page
 // after the last one read means the fetch is incomplete.
 func parseGeminiLiveModelList(pages [][]byte, now time.Time) (liveModelList, error) {
-	list := liveModelList{ids: map[string]struct{}{}, fetchedAt: now}
+	list := liveModelList{provider: "gemini", ids: map[string]struct{}{}, fetchedAt: now}
 	for i, page := range pages {
 		if !ojson.ValidBytes(page) {
 			return liveModelList{}, fmt.Errorf("gemini model list: invalid JSON")
