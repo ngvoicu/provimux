@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 )
 
@@ -32,6 +33,32 @@ func keeperGeminiRequest(t *testing.T, target, body string) *http.Request {
 	req.Header.Set("X-Goog-Api-Key", keeperGeminiKey)
 	req.Header.Set("Content-Type", "application/json")
 	return req
+}
+
+func TestKeeperGeminiGenerationConfig(t *testing.T) {
+	for _, cfg := range []string{"generationConfig", "generation_config"} {
+		for _, field := range []string{"candidateCount", "candidate_count", "responseModalities", "response_modalities"} {
+			values := map[string]bool{"1": true, "0": false, "-1": false, "1.5": false, "2": false, "null": false, `"1"`: false}
+			if strings.HasPrefix(field, "response") {
+				values = map[string]bool{`["TEXT"]`: true, `["TEXT","IMAGE"]`: false, `["AUDIO"]`: false, `"TEXT"`: false, "null": false}
+			}
+			for value, want := range values {
+				body := `{"` + cfg + `":{"` + field + `":` + value + `}}`
+				if got := keeperGeminiTextOnly(ojson.Parse(body)); got != want {
+					t.Errorf("%s: allowed=%v, want %v", body, got, want)
+				}
+			}
+		}
+	}
+	for _, body := range []string{
+		`{"generationConfig":{"candidateCount":1,"candidate_count":1}}`,
+		`{"generation_config":{"responseModalities":["TEXT"],"response_modalities":["IMAGE"]}}`,
+		`{"generationConfig":{"candidateCount":1},"generation_config":{"candidate_count":2}}`,
+	} {
+		if keeperGeminiTextOnly(ojson.Parse(body)) {
+			t.Errorf("ambiguous request accepted: %s", body)
+		}
+	}
 }
 
 func TestKeeperGeminiRequestProve(t *testing.T) {
