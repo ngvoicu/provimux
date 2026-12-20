@@ -94,6 +94,11 @@ func keeperCodexHTTP(a *Auth) bool {
 // Gemini API, the one host its wire proof covers: not a key to another base
 // URL (a relay or a proxy), and not the Interactions provider's.
 func keeperGeminiAPIKey(a *Auth) bool {
+	for key := range a.Attributes {
+		if strings.HasPrefix(key, "header:") {
+			return false
+		}
+	}
 	baseURL := strings.TrimSuffix(strings.TrimSpace(a.Attributes["base_url"]), "/")
 	return strings.EqualFold(strings.TrimSpace(a.Provider), "gemini") && a.AuthKind() == AuthKindAPIKey &&
 		strings.TrimSpace(a.Attributes[AttributeAPIKey]) != "" &&
