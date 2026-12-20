@@ -182,6 +182,10 @@ func checkText(value, rule string) error {
 		if value != "" {
 			return nil
 		}
+	case "nonblank":
+		if strings.TrimSpace(value) != "" {
+			return nil
+		}
 	default:
 		if slices.Contains(strings.Split(rule, "|"), value) {
 			return nil

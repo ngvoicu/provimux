@@ -221,6 +221,31 @@ func TestClaudeReceiptJSONAndSSEThroughUsagePublisher(t *testing.T) {
 	}
 }
 
+func TestSettledReceiptPreservesPriceSource(t *testing.T) {
+	at := time.Now().UTC()
+	snapshot := readings.Snapshot{ContractVersion: 3, DatasetVersion: "test", GeneratedAt: readings.Instant(at.Format(time.RFC3339Nano))}
+	for _, source := range []string{"litellm", "future-x"} {
+		catalog, err := readings.BuildCatalog(snapshot, readings.ProviderReadings{
+			Provider: "openai", Readings: []readings.Reading{{Model: "fixture", Price: readings.Price{Source: &source}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := makeReceipt(executor.ProvimuxSettledUsage{
+			Catalog: catalog, Entry: "openai/fixture", At: at, Primary: true, Confirmed: true,
+			Record: usage.Record{RequestID: uuid.NewString(), Detail: usage.Detail{
+				TokenBreakdown: usage.NewIndependentTokenBreakdown(100, 0, 0, 1, 0, 101),
+			}},
+		})
+		if got.Stamp == nil || got.Stamp.Source == nil || *got.Stamp.Source != source {
+			t.Fatalf("receipt stamp %+v, want source %q", got.Stamp, source)
+		}
+		if got.Amounts.Listed.Total != nil || got.Amounts.Charged != nil {
+			t.Fatalf("source %q alone established a price or charge: %+v", source, got.Amounts)
+		}
+	}
+}
+
 func TestConditionalReceiptRatesAndWholeInput(t *testing.T) {
 	catalog, at := receiptCatalog(t, "anthropic", "claude-subscription", "openai", "devin", "deepseek", "google")
 	recordOf := func(entry readings.Ref, whole, cached, writes int64, tier, region string, batch bool) executor.ProvimuxSettledUsage {
