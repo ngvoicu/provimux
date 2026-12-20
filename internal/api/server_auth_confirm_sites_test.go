@@ -48,7 +48,7 @@ var confirmationSites = map[string]int{
 	"sdk/api/handlers/openai/openai_images_handlers.go streamImagesFromResponses ConfirmAnswer":         1,
 	"sdk/api/handlers/openai/openai_videos_handlers.go collectXAIVideosNative ConfirmAnswer":            1,
 	"sdk/api/handlers/openai/openai_videos_handlers.go collectXAIVideosCreate ConfirmAnswer":            1,
-	"sdk/api/handlers/openai/openai_videos_handlers.go VideosRetrieve ConfirmAnswer":                    1,
+	"sdk/api/handlers/openai/openai_videos_handlers.go collectVideosRetrieve ConfirmAnswer":             1,
 	"sdk/api/handlers/openai/openai_videos_handlers.go writeVideoContentFromURL ConfirmAnswer":          1,
 	"sdk/api/handlers/openai/openai_speech_handlers.go handleXAISpeech ConfirmAnswer":                   1,
 	"sdk/api/handlers/openai/openai_decisions_handlers.go Decisions ConfirmAnswer":                      1, // 8.1.12's Decisions route
