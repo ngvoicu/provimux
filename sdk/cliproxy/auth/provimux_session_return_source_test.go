@@ -22,8 +22,9 @@ import (
 // binding, after the rule (and its keepalive branch, which the rule notes and never returns); LookupAffinity only
 // observes (it selects nothing); explicitAffinityBinding is Pick's look-up; and peekRequestBinding (with its wrappers
 // boundAuthForRequest and peekBoundAuthForRequest) is used only where session-affinity-rebind-on is "never" for the
-// model (rebindNeverForModel), where the rule is not in effect. As of 8.1.13 (8.1.12 returns the binding's provider
-// from the look-ups Pick and explicitAffinityBinding use: the same places, under new names).
+// model (rebindNeverForModel), where the rule is not in effect.
+// In 8.1.33, Pick can also adopt a concurrent binding after a restore or a failed conditional bind.
+// Both cache calls that can return that account run after provimuxReturn.
 var provimuxCacheReads = map[string][]string{
 	"Get":                              {"selector.go:LookupAffinity"},
 	"PeekWithBinding":                  {"selector.go:peekRequestBinding"},
@@ -37,6 +38,13 @@ var provimuxCacheReads = map[string][]string{
 	"peekWithAffinityOnly":             {"selector.go:pickAntigravityKeepaliveReadOnly"},
 	"peekWithBindingProvider":          {"selector.go:explicitAffinityBinding"},
 	"releasedSessionHistory":           {"selector.go:Pick"},
+	// Binding reads while resolving concurrent requests.
+	"peekConcurrentExplicitBinding":                              {"selector.go:Pick"},
+	"setSessionAliasesPreserveForeignOwnersIfUnchangedWithEpoch": {"selector.go:Pick"},
+	// Release checks and timing metadata never return an account.
+	"isReleasedAfterForModel": {"selector.go:Pick"},
+	"TTL":                     {"selector.go:Pick", "selector.go:onResultWithExplicitBinding"},
+	"now":                     {"selector.go:now"},
 	// The selector's readers, by caller.
 	"explicitAffinityBinding": {"selector.go:Pick", "selector.go:pickAntigravityKeepaliveReadOnly"},
 	"peekRequestBinding":      {"conductor_home.go:findAllAntigravityCreditsCandidateAuths", "conductor_selection.go:shouldRetryAfterErrorWithAttempted", "selector.go:peekBoundAuthForRequest"},
@@ -47,6 +55,8 @@ var provimuxCacheReads = map[string][]string{
 // provimuxCacheWrites are the session cache's methods that read no binding for a selection: they write, refresh,
 // remove or count. Every other method called on the cache is a read and must be in provimuxCacheReads.
 var provimuxCacheWrites = map[string]bool{
+	"invalidateAuthUnprotectedWithModels": true, "invalidateSessionsWithVerified": true,
+	"setSessionAliasesAdoptedPreserveOtherLiveBindings": true, "touchWithDetails": true,
 	"CompareAndDelete": true, "InvalidateAuthCount": true, "InvalidateAuthUnprotectedCount": true, "InvalidateSessions": true, "InvalidationEpoch": true,
 	"MarkCrossAccount": true, "MarkSessionCrossAccountForAuth": true, "MarkSessionCrossAccountForScopeAndAuth": true, "Stop": true, "Touch": true,
 	"setAliasesWithCrossAccountPreserveForeignOwnersIfEpoch": true, "setSessionAliasesPreserveForeignOwnersIfEpoch": true,

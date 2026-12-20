@@ -73,7 +73,7 @@ func TestProvimuxAffinityPinAcrossBuilds(t *testing.T) {
 		{"lifetime: a new or reused binding lives two TTLs", cache,
 			`c.replaceAliasGroupsLocked(authID, now.Add(c.ttl), aliases, binding, crossAccount, previousGroups...)`, `c.replaceAliasGroupsLocked(authID, now.Add(2*c.ttl), aliases, binding, crossAccount, previousGroups...)`, "whole"},
 		{"lifetime: a successful result renews for two TTLs", cache,
-			`c.replaceAliasGroupsLocked(expectedAuthID, now.Add(c.ttl), aliases, entry.binding, entry.crossAccount, entry)`, `c.replaceAliasGroupsLocked(expectedAuthID, now.Add(2*c.ttl), aliases, entry.binding, entry.crossAccount, entry)`, "whole"},
+			`expires := now.Add(c.ttl)`, `expires := now.Add(2*c.ttl)`, "whole"},
 		{"expiry: an expired entry is still used", cache,
 			`	if !now.Before(entry.expiresAt) {
 		c.removeAliasGroupLocked(entry)
