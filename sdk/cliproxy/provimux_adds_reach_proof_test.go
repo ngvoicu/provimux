@@ -14,6 +14,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gorilla/websocket"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -33,6 +34,27 @@ func reachProofConfig() string {
 		"          alias: provimux-test-codex-key\n        - name: image-backend\n          alias: grok-imagine-image\n", 1)
 	return strings.Replace(cfg, "          alias: provimux-test-router\n",
 		"          alias: provimux-test-router\n        - name: provimux-test-lab/provimux-test-picture\n          alias: provimux-test-router-image\n          image: true\n", 1)
+}
+
+// v8.1.33 requires image capability on a non-native Codex alias. Declare it on
+// the fixture's registered model after each reload, keeping the hosted image path.
+func registerHostedImageAlias(t *testing.T, g *reachGateway) {
+	t.Helper()
+	catalog := registry.GetGlobalRegistry()
+	for _, auth := range g.service.coreManager.List() {
+		if auth.Provider != "codex" {
+			continue
+		}
+		models := catalog.GetModelsForClient(auth.ID)
+		for _, model := range models {
+			if model.ID == "grok-imagine-image" {
+				model.Type = registry.OpenAIImageModelType
+				catalog.RegisterClient(auth.ID, auth.Provider, models)
+				return
+			}
+		}
+	}
+	t.Fatal("missing hosted image alias")
 }
 
 // Every request path of every listed kind that applies payload rules and reaches the wire, proven: a rule for every
@@ -77,6 +99,7 @@ func TestProvimuxAddsProtocolSetsOnTheWire(t *testing.T) {
 	}
 	table := []string{"claude", "codex", "openai-response", "openai", "meta"}
 	g.rules("")
+	registerHostedImageAlias(t, g)
 	for _, p := range paths {
 		if got := reachRetention(t, g.sendBody(p.path, p.body)); got != "" {
 			t.Fatalf("%s: with no rule the wire carries a retention %q", p.name, got)
@@ -84,6 +107,7 @@ func TestProvimuxAddsProtocolSetsOnTheWire(t *testing.T) {
 	}
 	for _, protocol := range table {
 		g.rules(reachRule("override", reachModel("*", protocol), reachRetention24h))
+		registerHostedImageAlias(t, g)
 		for _, p := range paths {
 			got := reachRetention(t, g.sendBody(p.path, p.body))
 			if want := p.protocol == protocol; (got == "24h") != want {
@@ -256,6 +280,7 @@ func TestProvimuxAddsReachReviewFindings(t *testing.T) {
 		cfg = strings.ReplaceAll(cfg, "alias: provimux-test-codex-key", "alias: grok-imagine-image") + "models:\n  answered-by: true\n"
 		g := newReachHarness(t, cfg)
 		g.rules(reachRule("override", reachModel("gpt-5.4-mini", "codex"), reachRetention24h))
+		registerHostedImageAlias(t, g)
 		if got := g.listed("grok-imagine-image"); got != "null" {
 			t.Fatalf("adds %s", got)
 		}
