@@ -2180,10 +2180,10 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			var resp cliproxyexecutor.Response
 			errExec := errIntercept
 			if errExec == nil {
-				if errBind := m.bindUltraDispatch(&execReq, auth, routeModel); errBind != nil {
+				if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
 					return cliproxyexecutor.Response{}, errBind
 				}
-				resp, errExec = provimuxSameAccountOnce(m, &execCtx, &auth, executor, execReq, execOpts, syncActiveAuth, executor.Execute) // Provimux: one second try after an overload refusal
+				resp, errExec = provimuxSameAccountOnce(m, &execCtx, &auth, executor, execReq, execOpts, routeModel, syncActiveAuth, executor.Execute) // Provimux: one second try after an overload refusal
 			}
 			syncActiveAuth()
 			errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
@@ -2202,7 +2202,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 				if refreshed, okRefresh, errRefresh := m.refreshAfterUnauthorizedForRequest(refreshCtx, auth, errExec, didRefreshOnUnauthorized || errIntercept != nil, execOpts.Headers); errRefresh != nil {
 					return cliproxyexecutor.Response{}, errRefresh
 				} else if okRefresh {
-					if errBind := m.bindUltraDispatch(&execReq, auth, routeModel); errBind != nil {
+					if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
 						return cliproxyexecutor.Response{}, errBind
 					}
 					preRefreshExecErr = errExec
@@ -2552,7 +2552,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			var resp cliproxyexecutor.Response
 			errExec := errIntercept
 			if errExec == nil {
-				if errBind := m.bindUltraDispatch(&execReq, auth, routeModel); errBind != nil {
+				if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
 					return cliproxyexecutor.Response{}, errBind
 				}
 				resp, errExec = executor.CountTokens(execCtx, auth, execReq, execOpts)
@@ -2572,7 +2572,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				if refreshed, okRefresh, errRefresh := m.refreshAfterUnauthorizedForRequest(refreshCtx, auth, errExec, didRefreshOnUnauthorized || errIntercept != nil, execOpts.Headers); errRefresh != nil {
 					return cliproxyexecutor.Response{}, errRefresh
 				} else if okRefresh {
-					if errBind := m.bindUltraDispatch(&execReq, auth, routeModel); errBind != nil {
+					if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
 						return cliproxyexecutor.Response{}, errBind
 					}
 					preRefreshExecErr = errExec
@@ -5296,7 +5296,7 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 
 	for {
 		activeVerifyAuth.Store(auth)
-		if errBind := m.bindUltraDispatch(&req, auth, routeModel); errBind != nil {
+		if errBind := m.bindRegisteredDispatch(&req, auth, routeModel); errBind != nil {
 			return auth, errBind
 		}
 		verifyStreamStart := time.Now()
@@ -5319,7 +5319,7 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 				opts.Stream = false
 				for {
 					activeVerifyAuth.Store(auth)
-					if errBind := m.bindUltraDispatch(&req, auth, routeModel); errBind != nil {
+					if errBind := m.bindRegisteredDispatch(&req, auth, routeModel); errBind != nil {
 						return auth, errBind
 					}
 					verifyExecStart := time.Now()
