@@ -287,7 +287,7 @@ const keeperGeminiHost = "generativelanguage.googleapis.com"
 // prove accepts one generateContent POST of a Gemini API key to Google's own
 // API: no query but alt=sse on a stream, exactly one x-goog-api-key equal to
 // the key, no other credential, billing project or cookie, and a body naming
-// the path's model, no explicit context cache and at most one candidate.
+// the path's model, no explicit context cache and one text candidate.
 // Gemini caches implicitly, by prefix: the wire states no cache terms.
 func (info KeeperGeminiRequest) prove(req *http.Request) *keeperpin.Wire {
 	method, query := "generateContent", ""
@@ -318,15 +318,41 @@ func (info KeeperGeminiRequest) prove(req *http.Request) *keeperpin.Wire {
 	if named := body.Get("model"); named.Exists() && (named.Type != ojson.String || named.String() != model) {
 		return nil
 	}
-	if body.Get("cachedContent").Exists() || body.Get("cached_content").Exists() {
+	if body.Get("cachedContent").Exists() || body.Get("cached_content").Exists() || !keeperGeminiTextOnly(body) {
 		return nil
 	}
-	for _, path := range []string{"generationConfig.candidateCount", "generation_config.candidate_count"} {
-		if count := body.Get(path); count.Exists() && (count.Type != ojson.Number || count.Float() > 1) {
-			return nil
+	return &keeperpin.Wire{Model: model, Host: keeperGeminiHost}
+}
+
+// Payload rules can use either spelling independently at each level. Two
+// spellings of the same field leave the final request ambiguous.
+func keeperGeminiField(object ojson.Result, camel, snake string) (ojson.Result, bool) {
+	first, second := object.Get(camel), object.Get(snake)
+	if first.Exists() {
+		return first, !second.Exists()
+	}
+	return second, true
+}
+
+func keeperGeminiTextOnly(body ojson.Result) bool {
+	cfg, ok := keeperGeminiField(body, "generationConfig", "generation_config")
+	if !ok || (cfg.Exists() && !cfg.IsObject()) {
+		return false
+	}
+	count, ok := keeperGeminiField(cfg, "candidateCount", "candidate_count")
+	if !ok || (count.Exists() && (count.Type != ojson.Number || count.Float() != 1)) {
+		return false
+	}
+	modes, ok := keeperGeminiField(cfg, "responseModalities", "response_modalities")
+	if !ok || (modes.Exists() && !modes.IsArray()) {
+		return false
+	}
+	for _, mode := range modes.Array() {
+		if mode.Type != ojson.String || mode.String() != "TEXT" {
+			return false
 		}
 	}
-	return &keeperpin.Wire{Model: model, Host: keeperGeminiHost}
+	return true
 }
 
 // keeperHost reports whether host is want, or want on the https default port.
