@@ -16,6 +16,7 @@ import (
 const (
 	resolvedAPIKeyModelInfoMetadataKey     = "cliproxy.resolved_api_key_model_info"
 	resolvedCodexOAuthModelInfoMetadataKey = "cliproxy.resolved_codex_oauth_model_info"
+	resolvedUltraModelInfoMetadataKey      = "provimux.resolved_ultra_model_info"
 	resolvedHomeModelInfoMetadataKey       = "cliproxy.resolved_home_model_info"
 	resolvedHomeModelOptionsMetadataKey    = "cliproxy.resolved_home_model_options"
 )
@@ -70,6 +71,9 @@ func ResolvedModelInfo(req cliproxyexecutor.Request) (*registry.ModelInfo, bool)
 		return modelInfo, true
 	}
 	if modelInfo, ok := req.Metadata[resolvedCodexOAuthModelInfoMetadataKey].(*registry.ModelInfo); ok && modelInfo != nil {
+		return modelInfo, true
+	}
+	if modelInfo, ok := req.Metadata[resolvedUltraModelInfoMetadataKey].(*registry.ModelInfo); ok && modelInfo != nil {
 		return modelInfo, true
 	}
 	return ResolvedAPIKeyModelInfo(req)
@@ -219,9 +223,14 @@ func attachResolvedAPIKeyModelInfo(routing *apiKeyModelRoutingSnapshot, req clip
 		metadataKey = resolvedCodexOAuthModelInfoMetadataKey
 	}
 	if !ok {
+		modelInfo, ok = lookupUltraModelCapability(auth, routeModel, upstreamModel)
+		metadataKey = resolvedUltraModelInfoMetadataKey
+	}
+	if !ok {
 		_, hadAPIKey := req.Metadata[resolvedAPIKeyModelInfoMetadataKey]
 		_, hadOAuth := req.Metadata[resolvedCodexOAuthModelInfoMetadataKey]
-		if !hadAPIKey && !hadOAuth {
+		_, hadUltra := req.Metadata[resolvedUltraModelInfoMetadataKey]
+		if !hadAPIKey && !hadOAuth && !hadUltra {
 			return req
 		}
 	}
@@ -229,6 +238,7 @@ func attachResolvedAPIKeyModelInfo(routing *apiKeyModelRoutingSnapshot, req clip
 	maps.Copy(metadata, req.Metadata)
 	delete(metadata, resolvedAPIKeyModelInfoMetadataKey)
 	delete(metadata, resolvedCodexOAuthModelInfoMetadataKey)
+	delete(metadata, resolvedUltraModelInfoMetadataKey)
 	if ok {
 		metadata[metadataKey] = modelInfo
 	}
@@ -260,6 +270,28 @@ func lookupUnlistedCodexAPIKeyModelCapability(routing *apiKeyModelRoutingSnapsho
 	}
 	info := modelconfig.ResolveModelInfo(upstreamModel, "codex", nil)
 	info.SupportConfigurationUpdate = false
+	return info, true
+}
+
+// Provimux: the public Ultra route may be the only registration for this
+// model. Resolve it afresh for each attempt, before discarding the prefix or alias.
+func lookupUltraModelCapability(auth *Auth, routeModel, upstreamModel string) (*registry.ModelInfo, bool) {
+	if isAuthDisabled(auth) || !strings.EqualFold(strings.TrimSpace(auth.Provider), "google-ultra") || auth.AuthKind() != AuthKindOAuth {
+		return nil, false
+	}
+	exact, fallback := PublishedModelCandidates(auth.Provider, routeModel)
+	info := registry.GetGlobalRegistry().LookupClientModelInfo(auth.ID, exact, fallback)
+	if info == nil || info.Type != "google-ultra" {
+		return nil, false
+	}
+	source := info.MetadataModelID
+	if source == "" {
+		source = info.ID
+	}
+	if !strings.EqualFold(source, thinking.ParseSuffix(upstreamModel).ModelName) {
+		return nil, false
+	}
+	info.ID = source
 	return info, true
 }
 

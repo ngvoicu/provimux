@@ -1624,6 +1624,29 @@ func (r *ModelRegistry) LookupClientModelRoute(clientID string, modelIDs ...stri
 	r.mutex.RLock()
 	defer r.mutex.RUnlock()
 
+	info := r.lookupClientModelLocked(clientID, modelIDs)
+	if info == nil {
+		return ClientModelRouteInfo{}
+	}
+	return ClientModelRouteInfo{
+		ID:                info.ID,
+		SourceModelID:     info.SourceModelID,
+		MetadataModelID:   info.MetadataModelID,
+		OAuthAlias:        info.OAuthAlias,
+		OAuthAliasSource:  info.OAuthAliasSource,
+		SupportsDecisions: info.SupportsDecisions,
+	}
+}
+
+// LookupClientModelInfo returns a private copy of this client's registered
+// route, without falling back to another client or a static catalog.
+func (r *ModelRegistry) LookupClientModelInfo(clientID string, modelIDs ...string) *ModelInfo {
+	r.mutex.RLock()
+	defer r.mutex.RUnlock()
+	return cloneModelInfo(r.lookupClientModelLocked(clientID, modelIDs))
+}
+
+func (r *ModelRegistry) lookupClientModelLocked(clientID string, modelIDs []string) *ModelInfo {
 	models := r.clientModelInfos[clientID]
 	for _, modelID := range modelIDs {
 		if modelID == "" {
@@ -1641,17 +1664,10 @@ func (r *ModelRegistry) LookupClientModelRoute(clientID string, modelIDs ...stri
 			}
 		}
 		if info != nil {
-			return ClientModelRouteInfo{
-				ID:                info.ID,
-				SourceModelID:     info.SourceModelID,
-				MetadataModelID:   info.MetadataModelID,
-				OAuthAlias:        info.OAuthAlias,
-				OAuthAliasSource:  info.OAuthAliasSource,
-				SupportsDecisions: info.SupportsDecisions,
-			}
+			return info
 		}
 	}
-	return ClientModelRouteInfo{}
+	return nil
 }
 
 // IsModelSuspendedForClient reports whether a model is currently suspended for a specific client.
