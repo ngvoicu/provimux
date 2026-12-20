@@ -130,6 +130,7 @@ func provimuxSameAccountOnce[T any](m *Manager, attempt *context.Context, auth *
 	if !m.provimuxRuleApplies(ctx, *auth, opts) {
 		return call(ctx, *auth, req, opts)
 	}
+	selected := *auth
 	observed := &provimuxObservation{}
 	first, errFirst := call(provimuxObserve(ctx, observed), *auth, req, opts)
 	if errFirst == nil {
@@ -157,7 +158,7 @@ func provimuxSameAccountOnce[T any](m *Manager, attempt *context.Context, auth *
 	if sync != nil {
 		sync()
 	}
-	if errBind := m.bindRegisteredDispatch(&req, *auth, routeModel); errBind != nil {
+	if errBind := m.bindRegisteredAttempt(&req, selected, *auth, routeModel); errBind != nil {
 		var zero T
 		return zero, errBind
 	}

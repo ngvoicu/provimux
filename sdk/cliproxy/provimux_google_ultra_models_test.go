@@ -220,7 +220,7 @@ func TestProvimuxGoogleUltraAliasPrefixAndSharedID(t *testing.T) {
 func registerUltraRoute(t *testing.T, h *sentHarness, model, mode string) (*coreauth.Auth, string) {
 	t.Helper()
 	s := h.service
-	login := ultraAccount("ultra-route.json", nil, nil)
+	login := ultraAccount("ultra-route.json", nil, map[string]any{"account_id": "original-google-subject"})
 	route := "team/" + model
 	if mode == "prefix" {
 		login.Prefix = "team"
