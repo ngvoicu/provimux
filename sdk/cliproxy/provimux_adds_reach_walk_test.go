@@ -733,6 +733,7 @@ var walkReviewedValues = map[string]string{
 	"recordPassthroughMCPTools recordRename":           "a parameter; both callers (claude_executor_request.go) pass a local function literal recordRename(original, renamed) that records a tool's name",
 	"CodexWebsocketsExecutor.streamCodexDuplex ready":  "the parameter of the local waitFor(ready func() bool); both calls pass a function literal that reads the pending state",
 	"CodexWebsocketsExecutor.streamCodexDuplex unlock": "a parameter func(); its one caller (codex_websockets_stream.go) passes unlockStreamSession, a local literal that releases the session",
+	"CodexExecutor.executeTurn prepareHeaders":         "a local literal that sets Codex headers, routing hints, model headers and content encoding",
 	"doCodexRequest prepareHeaders":                    "a parameter func(*http.Request); every caller passes a local literal prepareHeaders that sets the request's headers",
 	"doCodexRequest responseReady":                     "a parameter func(*http.Response); its callers pass nil or a local literal responseReady (codex_executor_stream.go) that reads the response",
 	"sendTerminalWebsocketRead invalidate":             "a parameter func(); every caller passes a local literal invalidate that drops the WebSocket connection",
