@@ -118,9 +118,8 @@ func (st *readingsRefresh) refreshWithContext(ctx context.Context, s *Service, f
 			st.failures++
 		}
 		st.status.Next = now.Add(wait)
-		failureCopy := *failure
+		provimuxActiveReadings.set(st, true, cur, fromCache, fetchedAt, failure)
 		st.mu.Unlock()
-		provimuxActiveReadings.set(st, true, cur, fromCache, fetchedAt, &failureCopy)
 		if cur != prev {
 			registry.ProvimuxCatalogOverlayChanged()
 			if sections := provimuxChangedListingSections(prev, cur); len(sections) > 0 {
@@ -143,9 +142,9 @@ func (st *readingsRefresh) refreshWithContext(ctx context.Context, s *Service, f
 	if cur != nil {
 		st.lastLogged = cur.Snapshot().DatasetVersion
 	}
-	st.mu.Unlock()
-
+	// Publish the management view in generation order. Registry work runs unlocked.
 	provimuxActiveReadings.set(st, true, cur, fromCache, fetchedAt, nil)
+	st.mu.Unlock()
 	if cur != prev {
 		registry.ProvimuxCatalogOverlayChanged()
 		if cur != nil && !logged {
@@ -179,6 +178,16 @@ func provimuxChangedListingSections(prev, cur *readings.Catalog) []string {
 	for _, section := range provimuxAllSections() {
 		provider := modellists.ListingProvider(section)
 		if provider == "" {
+			continue
+		}
+		if section == "google-ultra" {
+			// Membership depends on the ordered plan, including variants,
+			// APIs and access. A cold start differs from a held empty plan.
+			before, had := prev.Readings(provider)
+			after, has := cur.Readings(provider)
+			if (prev == nil) != (cur == nil) || had != has || !reflect.DeepEqual(before, after) {
+				sections = append(sections, section)
+			}
 			continue
 		}
 		prevRows, prevOK := provimuxGapRows(prev, provider)

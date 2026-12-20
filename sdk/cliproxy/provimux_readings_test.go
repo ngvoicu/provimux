@@ -9,13 +9,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
@@ -169,5 +172,106 @@ func waitReadings(t *testing.T, s *Service, ready func(*readings.Catalog, Provim
 		default:
 			runtime.Gosched()
 		}
+	}
+}
+
+func TestProvimuxReadingsProviderSelection(t *testing.T) {
+	h, _, pd := ultraDiscovery(t)
+	names := modellists.ListingProviders()
+	if len(names) != 21 || !slices.Contains(names, "google-ai-ultra") {
+		t.Fatalf("selection: %v", names)
+	}
+	var plans []readings.ProviderReadings
+	for _, id := range append(names, "unused") {
+		plans = append(plans, provimuxV3Provider(id))
+	}
+	pd.serveListings("", time.Now(), plans...)
+	client, err := readings.NewClient(readings.Options{Transport: pd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.service.refreshProvimuxReadingsNow(t.Context(), h.service.cfg)
+	held, st := h.service.ProvimuxReadings()
+	if st.Err != nil {
+		t.Fatal(st.Err)
+	}
+	for _, catalog := range []*readings.Catalog{client.Held(), held} {
+		for _, id := range names {
+			if _, ok := catalog.Readings(id); !ok {
+				t.Fatalf("missing %s", id)
+			}
+		}
+		if _, ok := catalog.Readings("unused"); ok {
+			t.Fatal("unselected provider fetched")
+		}
+	}
+}
+
+func TestProvimuxReadingsUltraSwitch(t *testing.T) {
+	h, _, _ := ultraDiscovery(t, ultraPlan("gemini-helium"))
+	s := h.service
+	auth := ultraLogin(t, h, "ultra-switch.json", nil, nil)
+	ultraRegistered(t, auth, "gemini-helium")
+	// Drive the configuration transitions synchronously without a background worker.
+	s.readingsRefresh.ctx = t.Context()
+	on := s.currentConfig()
+	off := *on
+	off.Models.PublishedLists = new(false)
+	s.commitConfigUpdate(&off)
+	s.configureProvimuxReadings(&off)
+	// A paused registration from before disable must not install its old client.
+	s.prepareProvimuxReadings(on)
+	if held, st := s.ProvimuxReadings(); held != nil || st.Enabled || provimuxActiveReadings.heldCatalog() != nil {
+		t.Fatal("stale registration re-enabled readings")
+	}
+	if provimuxRegisteredModel(auth, "gemini-helium") != nil || provimuxRegisteredModel(auth, "gemini-flash-lite-latest") == nil {
+		t.Fatal("published list survived disable")
+	}
+	s.commitConfigUpdate(on)
+	s.configureProvimuxReadings(on)
+	ultraRegistered(t, auth, "gemini-helium")
+}
+
+func TestProvimuxReadingsUltraConcurrentReplacement(t *testing.T) {
+	h, _, pd := ultraDiscovery(t)
+	s := h.service
+	blocked, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var reads atomic.Int32
+	runtime := &registrationInterleaveRuntime{onRead: func() {
+		if reads.Add(1) == 1 {
+			close(blocked)
+			<-release
+		}
+	}}
+	a := h.register(&coreauth.Auth{ID: "ultra-interleave.json", Provider: "google-ultra", Runtime: runtime, Status: coreauth.StatusActive, Attributes: map[string]string{"auth_kind": "oauth"}})
+	now := time.Now().Add(-time.Minute)
+	pd.serveListings("", now, ultraPlan("gemini-old"))
+	go func() {
+		defer close(done)
+		s.refreshProvimuxReadingsNow(t.Context(), s.currentConfig())
+	}()
+	select {
+	case <-blocked:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("first registration did not reach the publication fence")
+	}
+	next := *s.currentConfig()
+	next.OAuthExcludedModels = map[string][]string{"google-ultra": {"gemini-hidden"}}
+	s.commitConfigUpdate(&next)
+	pd.serveListings("", now.Add(time.Second), ultraPlan("gemini-new", "gemini-hidden"))
+	s.refreshProvimuxReadingsNow(t.Context(), s.currentConfig())
+	close(release)
+	<-done
+	ultraRegistered(t, a, "gemini-new")
+	if reads.Load() < 5 {
+		t.Fatalf("expected registration retry on snapshot replacement, got %d reads", reads.Load())
+	}
+	held, _ := s.ProvimuxReadings()
+	if held != provimuxActiveReadings.heldCatalog() {
+		t.Fatal("stale status snapshot")
 	}
 }

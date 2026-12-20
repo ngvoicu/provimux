@@ -12,10 +12,10 @@ import (
 // Provimux: providers.dev's model-list gap filling, sourced from the single held readings catalog
 // (provimux_readings.go; model-lists.md 13.5).
 //
-// providers.dev fills gaps only, never overrides, and only name, window, output limit and modalities;
-// never the thinking block or web search, for any model. A model the catalog has: the vendor's list where
-// the catalog leaves a field empty (13.1), then the catalog, then providers.dev for a field both leave
-// empty (the registry's catalog overlay, provimuxCatalogOverlayOf). A model the catalog lacks (a learned
+// For these overlays providers.dev fills gaps only: name, window, output limit and modalities.
+// The separate Ultra discovery path uses plan entries (provimux_google_ultra_models.go).
+// For a catalog model, the vendor fills empty fields first (13.1), then providers.dev
+// fills the remaining gaps in provimuxCatalogOverlayOf. A model the catalog lacks (a learned
 // model): the vendor's live list first; then the model's providers.dev reading, for those fields the vendor's
 // list does not state, within the guards of provimuxComposeLearned; then the parser's placeholder (a name
 // equal to the id, text output), never an invented limit. Which models a login offers is not decided here:
@@ -49,13 +49,17 @@ func (s *Service) provimuxPublishedChanged(sections []string) {
 	if len(sections) == 0 {
 		return
 	}
-	provimuxUpdateLearnedModels(sections...)
-	if s == nil || s.coreManager == nil {
-		return
-	}
 	want := map[string]bool{}
+	var learned []string
 	for _, section := range sections {
 		want[section] = true
+		if registry.ProvimuxLearnedSection(section) != "" {
+			learned = append(learned, section)
+		}
+	}
+	provimuxUpdateLearnedModels(learned...)
+	if s == nil || s.coreManager == nil {
+		return
 	}
 	for _, auth := range s.coreManager.List() {
 		if auth == nil || auth.Disabled {
@@ -69,15 +73,30 @@ func (s *Service) provimuxPublishedChanged(sections []string) {
 				section = provider
 			}
 		}
-		if want[section] {
+		if !want[section] {
+			continue
+		}
+		if section != "google-ultra" {
 			s.refreshModelRegistrationForAuth(auth)
+			continue
+		}
+		// Registration fences cover auth and registry changes. Recheck the
+		// snapshot separately, without holding a refresh lock during registration.
+		for provimuxNativeUltra(auth) {
+			before, _ := s.ProvimuxReadings()
+			s.refreshModelRegistrationForAuth(auth)
+			after, _ := s.ProvimuxReadings()
+			if before == after {
+				break
+			}
+			auth, _ = s.latestAuthForModelRegistration(auth.ID)
 		}
 	}
 }
 
-// provimuxAllSections are the login types whose learned models providers.dev can fill.
+// provimuxAllSections are the login types affected by a published list change.
 func provimuxAllSections() []string {
-	return append(append([]string(nil), liveModelListTypes...), "copilot", "antigravity", "vertex", "aistudio")
+	return append(append([]string(nil), liveModelListTypes...), "copilot", "antigravity", "vertex", "aistudio", "google-ultra")
 }
 
 func provimuxShortVersion(version string) string {
@@ -221,7 +240,7 @@ func provimuxLearnedFieldSources(out map[string]string, section string, live *Mo
 		return
 	}
 	composed := provimuxComposeLearned(section, live)
-	for _, field := range []string{"display_name", "context", "output", "input_modalities", "output_modalities", "reasoning_levels"} {
+	for _, field := range provimuxModelListFields {
 		switch {
 		case field != "reasoning_levels" && provimuxLiveStates(section, live, field):
 			out[field] = "live"
@@ -236,6 +255,9 @@ func provimuxLearnedFieldSources(out map[string]string, section string, live *Mo
 }
 
 func provimuxModelHas(model *ModelInfo, field string) bool {
+	if model == nil {
+		return false
+	}
 	switch field {
 	case "display_name":
 		return model.DisplayName != ""
