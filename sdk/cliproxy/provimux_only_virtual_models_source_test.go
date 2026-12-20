@@ -55,7 +55,7 @@ func namesGoFiles(t *testing.T, root string, visit func(rel string, file *ast.Fi
 	}
 }
 
-// namesRegistryReaders classifies every use of the registry's eleven read methods outside tests and the
+// namesRegistryReaders classifies every use of the registry's read methods outside tests and the
 // registry's own file, called or taken as a method value (file, function, method -> class). list: it reads a gated loop (G1). after the door: it
 // runs for a request providersForExecution let through, or decides a capability and executes nothing. no
 // client name: management, state and cooldown reconciliation, the scheduler's copy, Muse Code's relay,
@@ -102,6 +102,7 @@ var namesRegistryReaders = map[string]string{
 	"sdk/api/handlers/openai/openai_responses_handlers.go Models GetAvailableModels":                                                                                    "list",
 	"sdk/api/handlers/openai/openai_responses_websocket_session.go responsesWebsocketAuthMatchesModel ClientSupportsModel":                                              "after the door",
 	"internal/registry/provimux_only_virtual_models.go ProvimuxFirstServedUnder GetModelCount":                                                                          "list", // auto under the request's rule value: candidates the rule serves
+	"sdk/cliproxy/auth/api_key_model_capabilities.go lookupUltraModelCapability LookupClientModelInfo":                                                                  "after the door",
 	"sdk/cliproxy/auth/conductor_cooldown.go markResult GetModelsAndEpochForClient":                                                                                     "no client name",
 	"sdk/cliproxy/auth/conductor_cooldown.go ResetQuota GetModelsAndEpochForClient":                                                                                     "no client name",
 	"sdk/cliproxy/auth/conductor_cooldown.go modelsForRegisteredAuth GetModelsForClient":                                                                                "no client name",
@@ -137,7 +138,7 @@ var namesRegistryMethods = map[string]string{
 	"GetAvailableModelsByProvider": "read: not gated, callers above", "GetModelCandidatesByProvider": "read: not gated, callers above",
 	"GetModelCount": "read: callers above", "GetModelProviders": "read: callers above",
 	"GetModelInfo": "read: callers above", "GetModelsAndEpochForClient": "read: callers above", "GetModelsForClient": "read: callers above",
-	"ClientSupportsModel": "read: callers above", "LookupClientModelRoute": "read: callers above",
+	"ClientSupportsModel": "read: callers above", "LookupClientModelRoute": "read: callers above", "LookupClientModelInfo": "read: callers above",
 	"ClientModelRoute": "read: one account's route metadata, after the door", "GetResponsesWebSearchCapability": "read: a capability",
 	"IsModelQuotaExceededForClient": "read: state", "IsModelSuspendedForClient": "read: state", "GetGeneration": "read: a counter",
 	"RegistrationEpoch": "read: a counter", "ClientRegistrationEpoch": "read: a counter",
@@ -147,13 +148,13 @@ var namesRegistryMethods = map[string]string{
 	"ResumeClientModel": "write: state", "CleanupExpiredQuotas": "write: state", "SetHook": "setup",
 }
 
-// K3: every call of the eleven read methods outside tests and the registry's own file is classified, and so is
+// K3: every call of the read methods outside tests and the registry's own file is classified, and so is
 // every exported method of ModelRegistry.
 func TestProvimuxOnlyVirtualModelsRegistryReaders(t *testing.T) {
 	root := namesRepoRoot(t)
-	eleven := map[string]bool{"GetAvailableModels": true, "GetAvailableModelInfos": true, "GetAvailableModelsByProvider": true, "GetModelCandidatesByProvider": true, "GetModelCount": true,
+	readMethods := map[string]bool{"GetAvailableModels": true, "GetAvailableModelInfos": true, "GetAvailableModelsByProvider": true, "GetModelCandidatesByProvider": true, "GetModelCount": true,
 		"GetModelProviders": true, "GetModelInfo": true, "GetFirstAvailableModel": true, "GetModelsAndEpochForClient": true, "GetModelsForClient": true,
-		"ClientSupportsModel": true, "LookupClientModelRoute": true}
+		"ClientSupportsModel": true, "LookupClientModelRoute": true, "LookupClientModelInfo": true}
 	found := map[string]bool{}
 	methods := map[string]bool{}
 	namesGoFiles(t, root, func(rel string, file *ast.File) {
@@ -177,7 +178,7 @@ func TestProvimuxOnlyVirtualModelsRegistryReaders(t *testing.T) {
 			// Every selector of a read method, called or taken as a method value (a reader stored as a function
 			// and called later is a reader too).
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if sel, ok := n.(*ast.SelectorExpr); ok && eleven[sel.Sel.Name] {
+				if sel, ok := n.(*ast.SelectorExpr); ok && readMethods[sel.Sel.Name] {
 					found[rel+" "+fn.Name.Name+" "+sel.Sel.Name] = true
 				}
 				return true
