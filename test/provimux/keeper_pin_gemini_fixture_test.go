@@ -201,6 +201,27 @@ func TestKeeperPinGeminiModelListPerAccount(t *testing.T) {
 	}
 }
 
+// Without protocol negotiation or a pin, the regular Responses endpoint
+// sends once on the ordinary transport and returns no keeper receipt.
+func TestGeminiResponsesWithoutKeeperHeaders(t *testing.T) {
+	f := newGeminiPinFixture(t, nil)
+	for _, stream := range []string{"", `,"stream":true`} {
+		before := len(f.peer.calls())
+		out := f.post("/v1/responses", geminiPinBody(stream), nil)
+		calls := f.peer.calls()[before:]
+		if out.Code != 200 || len(calls) != 1 || calls[0].guarded || calls[0].token != "token-ga" || responsesReceipt(out).Exists() {
+			t.Fatalf("ordinary Gemini answer %d arrivals=%v body=%s", out.Code, calls, out.Body)
+		}
+		if stream == "" {
+			if ojson.GetBytes(out.Body.Bytes(), "status").String() != "completed" {
+				t.Fatalf("ordinary Gemini JSON: %s", out.Body)
+			}
+		} else if strings.Count(out.Body.String(), "event: response.completed") != 1 {
+			t.Fatalf("ordinary Gemini stream: %s", out.Body)
+		}
+	}
+}
+
 // An ordinary Gemini turn, streamed or not, can be pinned: the guarded send
 // goes once to Google's API on the key that answered and carries the receipt
 // before its one terminal. A refresh capped by maxOutputTokens streams to a
@@ -306,6 +327,22 @@ func (f *geminiPinFixture) refuseOn(session, quote, body string) {
 	}
 }
 
+// Once another key answers the same conversation, restoring the old key
+// cannot revive its quote. Only the new account can be pinned.
+func TestKeeperPinGeminiAccountChanged(t *testing.T) {
+	f := newGeminiPinFixture(t, nil, "ga", "gb")
+	body := geminiPinBody("")
+	f.coolAuth("keeper-gb", "gemini")
+	quoteA := f.ordinaryGemini(responsesKeeperSession, body, "token-ga")
+	f.healAuth("keeper-gb", "gemini")
+	f.coolAuth("keeper-ga", "gemini")
+	f.refuseOn(responsesKeeperSession, quoteA, body)
+	quoteB := f.ordinaryGemini(responsesKeeperSession, body, "token-gb")
+	f.healAuth("keeper-ga", "gemini")
+	f.refuseOn(responsesKeeperSession, quoteA, body)
+	f.acceptGemini(responsesKeeperSession, quoteB, body, "token-gb")
+}
+
 // Any change to the pinned key or to the gateway's authority after the answer
 // refuses the pin with zero sends: rotation, a relay, a disabled or cooling
 // key, a key that turned into another provider's credential, a reloaded
@@ -407,6 +444,8 @@ func TestKeeperPinGeminiBehindAntigravity(t *testing.T) {
 	f.acceptGemini(responsesKeeperSession, quote, body, "token-ga")
 
 	f.coolAuth("keeper-ga", "gemini")
+	// A guarded turn cannot fall back to the available provider.
+	f.refuseOn(responsesKeeperSession, quote, body)
 	antigravity()
 	f.healAuth("keeper-ga", "gemini")
 	f.refuseOn(responsesKeeperSession, quote, body)
