@@ -1215,6 +1215,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 			}
 			return nil, errIntercept
 		}
+		selectedAuth := auth
 		execReq = attachResolvedExecutionModelInfo(routing, execReq, auth, routeModel, execModel, executionModel != "")
 		if errCtx := execCtx.Err(); errCtx != nil {
 			return nil, errCtx
@@ -1351,7 +1352,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					return nil, errRefresh
 				}
 				if okRefresh {
-					if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
+					if errBind := m.bindRegisteredAttempt(&execReq, selectedAuth, refreshed, routeModel); errBind != nil {
 						return nil, errBind
 					}
 					preRefreshStreamErr = errStream
@@ -1465,7 +1466,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					return nil, errRefresh
 				}
 				if okRefresh {
-					if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
+					if errBind := m.bindRegisteredAttempt(&execReq, selectedAuth, refreshed, routeModel); errBind != nil {
 						return nil, errBind
 					}
 					preRefreshBootstrapErr = bootstrapErr

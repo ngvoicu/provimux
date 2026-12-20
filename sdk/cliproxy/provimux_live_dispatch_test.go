@@ -55,7 +55,7 @@ func TestProvimuxClaudeLiveRetry(t *testing.T) {
 	// date-safe: the dated Haiku ID is a known catalog model.
 	for _, model := range []string{"claude-haiku-4-5-20251001", "claude-review-future"} {
 		for _, mode := range []string{"json", "stream", "bootstrap"} {
-			for _, change := range []string{"withdraw", "retain"} {
+			for _, change := range []string{"withdraw", "retain", "replace", "recreate"} {
 				t.Run(model+"/"+mode+"/"+change, func(t *testing.T) {
 					testClaudeLiveRetry(t, model, mode, change)
 				})
@@ -100,20 +100,42 @@ func testClaudeLiveRetry(t *testing.T, model, mode, change string) {
 			return 0, nil
 		}
 		updated := a.Clone()
+		// The watcher supplies an unversioned update. A different login can
+		// occupy the same file and keep its registration epoch and route.
+		updated.Generation, updated.RegistrationEpoch = 0, 0
 		updated.Metadata["access_token"] = "sk-ant-oat01-rotated-" + a.ID
-		if _, err := s.coreManager.Update(t.Context(), updated); err != nil {
-			t.Errorf("rotate token: %v", err)
+		replaced := change == "replace" || change == "recreate"
+		if replaced {
+			updated.Metadata["account_id"] = "different-account"
+			updated.Metadata["account_uuid"] = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+			updated.Metadata["organization_uuid"] = "22222222-2222-4222-8222-222222222222"
+			updated.Metadata["refresh_token"] = "different-refresh"
+		}
+		if change == "recreate" {
+			s.coreManager.Remove(t.Context(), a.ID)
+		}
+		s.applyCoreAuthAddOrUpdate(t.Context(), updated)
+		current, found := s.coreManager.GetByID(a.ID)
+		if !found || current.Metadata["access_token"] != updated.Metadata["access_token"] ||
+			(current.RegistrationEpoch != a.RegistrationEpoch) != (change == "recreate") {
+			t.Error("credential update or epoch mismatch")
+			return http.StatusBadRequest, nil
+		}
+		before, hadIdentity := coreauth.ProvimuxAccountIdentity(a)
+		after, hasIdentity := coreauth.ProvimuxAccountIdentity(current)
+		if !hadIdentity || !hasIdentity || (before != after) != replaced {
+			t.Error("unexpected account identity after update")
 		}
 		next := model
 		if change == "withdraw" {
 			next = "claude-replacement"
 		}
-		list := liveFirstList(t, updated, next)
+		list := liveFirstList(t, current, next)
 		list.extra[0].MaxCompletionTokens = 6543
 		liveModelLists.put(a.ID, list)
 		provimuxUpdateLearnedModels(a.Provider)
-		s.refreshModelRegistrationForAuth(updated)
-		if provimuxRegisteredModel(updated, next) == nil || change == "withdraw" && provimuxRegisteredModel(updated, model) != nil {
+		s.refreshModelRegistrationForAuth(current)
+		if provimuxRegisteredModel(current, next) == nil || change == "withdraw" && provimuxRegisteredModel(current, model) != nil {
 			t.Error("replacement list did not take effect")
 		}
 		return http.StatusUnauthorized, nil
@@ -122,9 +144,9 @@ func testClaudeLiveRetry(t *testing.T, model, mode, change string) {
 	if mode == "bootstrap" && !wrapper.delivered.Load() {
 		t.Fatal("expected 401 on the first stream chunk")
 	}
-	attempts, status := 2, http.StatusOK
-	if change == "withdraw" {
-		attempts, status = 1, http.StatusConflict
+	attempts, status := 1, http.StatusConflict
+	if change == "retain" {
+		attempts, status = 2, http.StatusOK
 	}
 	if got := h.stand.all(); len(got) != attempts || answer.status != status {
 		t.Fatalf("got HTTP %d after %+v, want HTTP %d after %d attempts", answer.status, got, status, attempts)
