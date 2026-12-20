@@ -3,6 +3,7 @@ package keeperpin
 import (
 	"bytes"
 	"io"
+	"strconv"
 
 	"github.com/MoeForge/moego/ojson"
 )
@@ -62,6 +63,8 @@ type GeminiStream struct {
 	io.ReadCloser
 	Wire                         *Wire
 	line, data                   []byte
+	event                        string
+	candidate                    *uint64
 	hasData                      bool
 	finished, usage, failed, eof bool
 }
@@ -115,7 +118,9 @@ func (r *GeminiStream) observe(line []byte) {
 		r.data = append(r.data, value...)
 		r.hasData = true
 		r.failed = len(r.data) > geminiEventLimit
-	case "event", "id", "retry":
+	case "event":
+		r.event = string(value)
+	case "id", "retry":
 	default:
 		r.failed = true
 	}
@@ -123,20 +128,43 @@ func (r *GeminiStream) observe(line []byte) {
 
 // dispatch judges the event whose data lines end at a blank line or at EOF.
 func (r *GeminiStream) dispatch() {
+	event := r.event
+	r.event = ""
 	if !r.hasData {
 		return
 	}
 	value, ok := Object(r.data)
 	r.data, r.hasData = r.data[:0], false
-	if !ok || r.finished {
+	if !ok || r.finished || (event != "" && event != "message") {
 		r.failed = true
 		return
 	}
 	finished, failed := geminiAnswer(value)
-	if failed {
+	if failed || !r.sameCandidate(value) {
 		r.failed = true
 		return
 	}
 	r.finished = finished
 	r.usage = r.usage || value.Get("usageMetadata").IsObject()
+}
+
+// A metadata-only event does not choose a candidate. An omitted index on a
+// candidate means zero, including after a chunk that named another index.
+func (r *GeminiStream) sameCandidate(value ojson.Result) bool {
+	candidates := value.Get("candidates")
+	if !candidates.Exists() {
+		return true
+	}
+	var index uint64
+	if field := candidates.Get("0.index"); field.Exists() {
+		n, err := strconv.ParseUint(field.Raw, 10, 31)
+		if err != nil {
+			return false
+		}
+		index = n
+	}
+	if r.candidate == nil {
+		r.candidate = new(index)
+	}
+	return *r.candidate == index
 }
