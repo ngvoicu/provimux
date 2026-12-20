@@ -36,7 +36,7 @@ func liveFirstList(t *testing.T, a *coreauth.Auth, ids ...string) liveModelList 
 		if a.Provider == "gemini" {
 			rows = append(rows, fmt.Sprintf(`{"name":"models/%s","supportedGenerationMethods":["generateContent"]}`, id))
 		} else {
-			rows = append(rows, fmt.Sprintf(`{"id":"%s"}`, id))
+			rows = append(rows, fmt.Sprintf(`{"id":%q,"display_name":%q}`, id, "Vendor "+id))
 		}
 	}
 	var list liveModelList
@@ -151,7 +151,10 @@ func TestProvimuxLiveFirstProtocol3(t *testing.T) {
 			if registry.ProvimuxRawCatalogModel(provider, id) != nil {
 				t.Fatal("fixture is no longer new")
 			}
-			liveModelLists.put(a.ID, liveFirstList(t, a, id))
+			list := liveFirstList(t, a, id)
+			// Leave the name open for the published reading.
+			list.extra[0].DisplayName = ""
+			liveModelLists.put(a.ID, list)
 			liveModelLists.put(b.ID, liveFirstList(t, b, other))
 			provimuxUpdateLearnedModels(provider)
 			s.registerModelsForAuth(t.Context(), a)
@@ -187,6 +190,9 @@ func TestProvimuxLiveFirstProtocol3(t *testing.T) {
 				if row.Sources[field] != "published" {
 					t.Fatalf("sources: %v", row.Sources)
 				}
+			}
+			if provider == "claude" && row.Sources["output_modalities"] != "published" {
+				t.Fatalf("published text output lost its source: %v", row.Sources)
 			}
 			code, _, raw := proto3Do(t, h, http.MethodGet, "/v1/models", "", sentClientKey, http.Header{"X-Provimux-Protocol": {"3"}})
 			accounts := ojson.GetBytes(raw, `data.#(id=="`+id+`").accounts`).Array()
@@ -244,5 +250,61 @@ func TestProvimuxLiveFirstNoBorrowedCapabilities(t *testing.T) {
 		if m.Thinking != nil || m.MaxCompletionTokens != 0 || m.OutputTokenLimit != 0 || m.NativeCapabilities != nil || m.SupportsWebSearch {
 			t.Fatalf("borrowed capabilities: %+v", m)
 		}
+	}
+}
+
+func TestProvimuxLiveFirstClaudeDescriptions(t *testing.T) {
+	const sparse = `{"id":"claude-review-sparse"}`
+	const described = `{"id":"claude-described","display_name":"Vendor"}`
+	for _, tc := range []struct {
+		name, rows string
+		calls      int
+		ids        []string
+	}{
+		{"raw", sparse, 1, []string{"claude-review-sparse"}},
+		{"mixed", described + "," + sparse, 1, []string{"claude-described", "claude-review-sparse"}},
+		{"legacy", sparse, 1, nil},
+		{"name", described, 0, []string{"claude-described"}},
+		{"limit", `{"id":"claude-limit","max_tokens":1234}`, 0, []string{"claude-limit"}},
+		{"capabilities", `{"id":"claude-text","capabilities":{"image_input":{"supported":false}}}`, 0, []string{"claude-text"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := liveDispatchHarness(t)
+			s := h.service
+			a := h.register(liveFirstAccount(t, "claude", "sparse.json"))
+			list, err := parseClaudeLiveModelList([]byte(`{"data":[`+tc.rows+`]}`), liveModelListNow())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "legacy" {
+				list.extra = nil
+			}
+			list.identity = liveModelListIdentity(a)
+			liveModelLists.put(a.ID, list)
+			provimuxUpdateLearnedModels(a.Provider)
+			calls := 0
+			got := s.liveFirstModels(s.cfg, a, func() []*ModelInfo {
+				calls++
+				return registry.GetClaudeModels()
+			})
+			if calls != tc.calls || !slices.Equal(liveIDs(got), tc.ids) {
+				t.Fatalf("fallback calls=%d ids=%v, want %d %v", calls, liveIDs(got), tc.calls, tc.ids)
+			}
+			s.registerModelsForAuth(t.Context(), a)
+			state, ok := (provimuxLiveListSource{}).ModelListLogin(a, true, true, true)
+			if !ok || len(state.Models) != len(tc.ids) || len(state.Live) != len(list.ids) {
+				t.Fatalf("unexpected status: %+v", state)
+			}
+			for _, row := range state.Models {
+				if row.Sources["output_modalities"] != "" || row.ID == "claude-described" && row.Sources["display_name"] != "live" {
+					t.Fatalf("unexpected field sources for %s: %v", row.ID, row.Sources)
+				}
+			}
+			for _, vendor := range state.Live {
+				if len(vendor.Outputs) != 0 {
+					t.Fatalf("synthetic output reported as vendor data: %+v", vendor)
+				}
+			}
+		})
 	}
 }

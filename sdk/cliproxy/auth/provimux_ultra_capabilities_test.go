@@ -31,7 +31,7 @@ func TestProvimuxUltraCapabilityPerAttempt(t *testing.T) {
 		if a != login {
 			req = attachResolvedExecutionModelInfo(nil, req, a, public, req.Model, false)
 		}
-		errBind := m.bindUltraDispatch(&req, a, public)
+		errBind := m.bindRegisteredDispatch(&req, a, public)
 		wantStop := a == login && want == ""
 		if wantStop != isRequestStopError(errBind) || !wantStop && errBind != nil {
 			t.Fatalf("binding %s, expected level %q, got error %v", public, want, errBind)
@@ -120,7 +120,7 @@ func TestProvimuxUltraDispatchBlocked(t *testing.T) {
 			t.Cleanup(func() { reg.UnregisterClient(current.ID) })
 			selected := &Auth{ID: current.ID, Provider: current.Provider, Attributes: current.Attributes, Status: StatusActive, RegistrationEpoch: registered.RegistrationEpoch}
 			req := cliproxyexecutor.Request{Model: model + "(xhigh)"}
-			if err := m.bindUltraDispatch(&req, selected, route); !isRequestStopError(err) {
+			if err := m.bindRegisteredDispatch(&req, selected, route); !isRequestStopError(err) {
 				t.Fatalf("expected dispatch to stop, got %v", err)
 			}
 		})
