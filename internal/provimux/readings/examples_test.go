@@ -46,7 +46,7 @@ type vector struct {
 }
 
 // The shared conformance oracle: providers.dev's /api/v3/examples.json, pinned by its SHA-256.
-const examplesDigest = "aa1989a86ca7386d060d45adc20e1f0d5c4f463b2a321ab5da8fa9cf7559866a"
+const examplesDigest = "421077f1fc4548da8c169857d9f478fbdd79cdb429440316e15ad4b3774631c8"
 
 type examples struct {
 	Meta
@@ -219,7 +219,7 @@ func TestExamplesDecodedFields(t *testing.T) {
 			}
 		}
 	}
-	if windows != 1612 || outputs != 1477 || dated != windows+outputs || atLeast != 22 || tiered != 120 || checked != 55 {
+	if windows != 1660 || outputs != 1526 || dated != windows+outputs || atLeast != 22 || tiered != 127 || checked != 55 {
 		t.Fatalf("%d input windows, %d max outputs, %d dated, %d at_least; %d tiered readings, %d checked profiles",
 			windows, outputs, dated, atLeast, tiered, checked)
 	}
@@ -256,7 +256,7 @@ func TestExamplesCacheShorthands(t *testing.T) {
 			}
 		}
 	}
-	if len(shorthands["no"]) != 54 || len(shorthands["yes"]) != 450 || len(shorthands["default"]) != 74 ||
+	if len(shorthands["no"]) != 54 || len(shorthands["yes"]) != 452 || len(shorthands["default"]) != 74 ||
 		!reflect.DeepEqual(shorthands["null"], []Ref{
 			"aimlapi/anthropic/claude-haiku-5.5", "aimlapi/anthropic/claude-opus-5.5", "aimlapi/anthropic/claude-sonnet-5.5",
 			"alibaba/qwen4-35b-a3b", "alibaba/qwen4-max", "alibaba-cn/qwen4-max",
