@@ -11,14 +11,7 @@ import (
 
 // liveFirstRoute mirrors the registration branches eligible for live discovery.
 func (s *Service) liveFirstRoute(auth *coreauth.Auth) bool {
-	switch liveModelListProvider(auth) {
-	case "claude":
-		return auth.AuthKind() == coreauth.AuthKindOAuth
-	case "gemini":
-		entry := resolveConfigGeminiKeyForConfig(s.currentConfig(), auth)
-		return entry == nil || !entry.FixedModels && len(entry.Models) == 0
-	}
-	return false
+	return liveModelListProvider(auth) != "" && auth.UsesNativeLiveModels(s.currentConfig())
 }
 
 // Native Gemini keys without configured rows and Claude logins describe each
@@ -81,6 +74,13 @@ func (list liveModelList) nativeDescriptions(provider string) (liveModelList, bo
 		}
 		key := strings.ToLower(model.ID)
 		if _, listed := list.ids[key]; !listed || seen[key] || model.Type == "" {
+			complete = false
+		}
+		// Claude's parser supplies text output even for an ID-only item.
+		// One sparse item makes the whole list use the filtered catalog.
+		if provider == "claude" && strings.TrimSpace(model.DisplayName) == "" &&
+			model.ContextLength <= 0 && model.MaxCompletionTokens <= 0 &&
+			model.Thinking == nil && len(model.SupportedInputModalities) == 0 {
 			complete = false
 		}
 		seen[key] = true

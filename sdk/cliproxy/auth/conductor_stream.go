@@ -1317,7 +1317,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 			onUpstreamAttempt(auth)
 		}
 		if errIntercept == nil {
-			if errBind := m.bindUltraDispatch(&execReq, auth, routeModel); errBind != nil {
+			if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
 				return nil, errBind
 			}
 		}
@@ -1328,7 +1328,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 		var streamResult *cliproxyexecutor.StreamResult
 		errStream := errIntercept
 		if errStream == nil {
-			streamResult, errStream = provimuxSameAccountOnce(m, &attemptCtx, &auth, executor, execReq, execOpts, syncActiveAuth, executor.ExecuteStream) // Provimux: one second try after an overload refusal
+			streamResult, errStream = provimuxSameAccountOnce(m, &attemptCtx, &auth, executor, execReq, execOpts, routeModel, syncActiveAuth, executor.ExecuteStream) // Provimux: one second try after an overload refusal
 		}
 		syncActiveAuth()
 		errStream = markUpstreamExecutionAttemptFromContext(attemptCtx, errStream)
@@ -1354,7 +1354,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					return nil, errRefresh
 				}
 				if okRefresh {
-					if errBind := m.bindUltraDispatch(&execReq, auth, routeModel); errBind != nil {
+					if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
 						return nil, errBind
 					}
 					preRefreshStreamErr = errStream
@@ -1468,7 +1468,7 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					return nil, errRefresh
 				}
 				if okRefresh {
-					if errBind := m.bindUltraDispatch(&execReq, auth, routeModel); errBind != nil {
+					if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
 						return nil, errBind
 					}
 					preRefreshBootstrapErr = bootstrapErr

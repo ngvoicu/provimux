@@ -149,6 +149,13 @@ func (source provimuxLiveListSource) ModelListLogin(auth *coreauth.Auth, liveLis
 			}
 			for _, model := range list.extra {
 				if model != nil {
+					// Claude's parser supplies text output for the wire, even
+					// on an ID-only row. It is not a vendor-stated field.
+					if section == "claude" && !provimuxLiveStates(section, model, "output_modalities") {
+						vendor := *model
+						vendor.SupportedOutputModalities = nil
+						model = &vendor
+					}
 					live[strings.ToLower(model.ID)] = model
 				}
 			}
