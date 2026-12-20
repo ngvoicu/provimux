@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	native "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
@@ -219,6 +220,104 @@ func TestGeminiResponsesWithoutKeeperHeaders(t *testing.T) {
 		} else if strings.Count(out.Body.String(), "event: response.completed") != 1 {
 			t.Fatalf("ordinary Gemini stream: %s", out.Body)
 		}
+	}
+}
+
+// A bad stream cannot establish a pin or complete a guarded refresh, even
+// when the translated Responses stream would otherwise end successfully.
+func TestKeeperPinGeminiInvalidStream(t *testing.T) {
+	stopped := geminiPinSSE("STOP")
+	for name, stream := range map[string]string{
+		"error before STOP": "event: error\r\ndata: {\"code\":503,\"message\":\"error\"}\r\n\r\n" + stopped,
+		"STOP under error":  "event: error\r\ndata: " + geminiPinAnswer("STOP") + "\r\n\r\n",
+		"candidate changed": strings.Replace(stopped, `"index":0`, `"index":1`, 1),
+	} {
+		for _, guarded := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/guarded=%t", name, guarded), func(t *testing.T) {
+				f := newGeminiPinFixture(t, nil)
+				body := geminiPinBody(`,"stream":true`)
+				quote := f.ordinaryGemini(responsesKeeperSession, body, "token-ga")
+				f.peer.respond(func(req *http.Request, _ keeperArrival) *http.Response {
+					return keeperPeerReply(req, 200, "text/event-stream", &keeperSplitReader{data: stream})
+				})
+				headers := conversationHeaders(responsesKeeperSession)
+				before := len(f.peer.calls())
+				var out *httptest.ResponseRecorder
+				if guarded {
+					out = f.guarded(headers, quote, body)
+				} else {
+					out = f.post("/v1/responses", body, headers)
+				}
+				if calls := f.peer.calls()[before:]; len(calls) != 1 || calls[0].guarded != guarded {
+					t.Fatalf("unexpected arrivals %v", calls)
+				}
+				if guarded {
+					if responsesReceipt(out).Exists() || strings.Contains(out.Body.String(), "response.completed") {
+						t.Fatalf("invalid stream completed: %s", out.Body)
+					}
+					return
+				}
+				if out.Code != 200 {
+					t.Fatalf("ordinary stream status %d: %s", out.Code, out.Body)
+				}
+				f.answerWith("STOP")
+				f.refuseOn(responsesKeeperSession, quote, body)
+			})
+		}
+	}
+}
+
+func TestKeeperPinGeminiFinalRequest(t *testing.T) {
+	for _, stream := range []string{"", `,"stream":true`} {
+		body := geminiPinBody(stream)
+		prefix := fmt.Sprintf("stream=%t/", stream != "")
+		t.Run(prefix+"Responses image output", func(t *testing.T) {
+			f := newGeminiPinFixture(t, nil)
+			quote := f.ordinaryGemini(responsesKeeperSession, body, "token-ga")
+			f.refuseOn(responsesKeeperSession, quote, geminiPinBody(stream+`,"modalities":["text","image"]`))
+			f.acceptGemini(responsesKeeperSession, quote, body, "token-ga")
+		})
+		for _, cfg := range []string{"generationConfig", "generation_config"} {
+			for field, value := range map[string]any{
+				"candidateCount": 2, "candidate_count": 2,
+				"responseModalities": []any{"TEXT", "IMAGE"}, "response_modalities": []any{"IMAGE"},
+			} {
+				path := cfg + "." + field
+				t.Run(prefix+path, func(t *testing.T) {
+					f := newGeminiPinFixture(t, nil)
+					const header = "X-Fixture-Override"
+					f.cfg.Payload.Override = []config.PayloadRule{{
+						Models: []config.PayloadModelRule{{Name: geminiPinModel, Headers: map[string]string{header: "change"}}},
+						Params: map[string]any{path: value},
+					}}
+					quote := f.ordinaryGemini(responsesKeeperSession, body, "token-ga")
+					headers := conversationHeaders(responsesKeeperSession)
+					headers.Set(header, "change")
+					f.refuse(headers, quote, body)
+					f.acceptGemini(responsesKeeperSession, quote, body, "token-ga")
+				})
+			}
+		}
+	}
+}
+
+func TestKeeperPinGeminiConfiguredHeaders(t *testing.T) {
+	for _, name := range []string{"X-Example", "Authorization", "X-Goog-Api-Key", "X-Goog-User-Project"} {
+		t.Run(name, func(t *testing.T) {
+			f := newGeminiPinFixture(t, nil)
+			body := geminiPinBody("")
+			quote := f.ordinaryGemini(responsesKeeperSession, body, "token-ga")
+			a, _ := f.manager.GetByID("keeper-ga")
+			a.Attributes["header:"+name] = "fixture"
+			f.update(a)
+			f.refuseOn(responsesKeeperSession, quote, body)
+			out := httptest.NewRecorder()
+			f.handler.ServeHTTP(out, f.request(http.MethodGet, "/v1/models", keeperClient, "", http.Header{handlers.ProvimuxProtocolHeader: {"3"}}))
+			rows := keeperPinRows(t, out.Body.Bytes())
+			if out.Code != 200 || rows["gemini[]"] != 1 || rows[`gemini["responses"]`] != 0 {
+				t.Fatalf("unexpected account pins %v", rows)
+			}
+		})
 	}
 }
 
