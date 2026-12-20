@@ -1,10 +1,11 @@
 # Upstream workflows in Provimux
 
-Provimux carries CLIProxyAPI's `.github/workflows/` files unchanged, so that rebasing onto each upstream release never conflicts on them. All six are switched off in the GitHub settings of `ngvoicu/provimux` (`gh workflow disable`), not by editing or deleting the files.
+Provimux carries CLIProxyAPI's `.github/workflows/` files unchanged, so that rebasing onto each upstream release never conflicts on them. Disable each workflow in the GitHub settings of `ngvoicu/provimux` with `gh workflow disable`. For new files, follow the two-push procedure with Actions off in [SYNC.md](SYNC.md#new-upstream-workflow-files).
 
 | Workflow file | Trigger | State in ngvoicu/provimux | Why |
 |---|---|---|---|
 | `agents-md-guard.yml` | `pull_request_target` | disabled in ngvoicu/provimux | Polices upstream's own PR rule (closes PRs that change `AGENTS.md`); not a Provimux rule. |
+| `auto-label-fixed-issues.yml` | `push` to `dev` | **Pending manual disable at publication** | Uses `issues: write` to replace existing labels on referenced issues with `Fixed`. Provimux has no `dev` branch. |
 | `auto-retarget-main-pr-to-dev.yml` | `pull_request_target` | disabled in ngvoicu/provimux | Enforces upstream's `main`/`dev` branch flow by retargeting PRs to `dev`; Provimux has no `dev` branch. |
 | `docker-image.yml` | `push` of tags `v*` | disabled in ngvoicu/provimux | Builds and pushes CLIProxyAPI-named images to router-for-me's Docker Hub repo (`eceasy/cli-proxy-api`) with their `DOCKERHUB_*` secrets. |
 | `release.yaml` | `push` of any tag | disabled in ngvoicu/provimux | Publishes CLIProxyAPI-named GitHub releases and binaries; any tag pushed here (including upstream's version tags) would publish a CPA release under Provimux. |
