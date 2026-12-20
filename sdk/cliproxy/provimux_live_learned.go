@@ -40,8 +40,24 @@ func provimuxCatalogIDs(section string) map[string]struct{} {
 	return ids
 }
 
+// A complete native list needs only exact lookups for the IDs it names.
+// Other providers still compare against their full catalog (including plans).
+func provimuxKnownModel(provider string) func(string) bool {
+	if provider == "gemini" || provider == "claude" {
+		return func(id string) bool { return registry.ProvimuxCatalogPosition(provider, id) >= 0 }
+	}
+	catalog := provimuxCatalogIDs(provider)
+	return func(id string) bool {
+		_, known := catalog[strings.ToLower(strings.TrimSpace(id))]
+		return known
+	}
+}
+
 // provimuxLiveLearned returns the models of a list that the catalog lacks, in list order.
-func provimuxLiveLearned(provider string, list liveModelList, catalog map[string]struct{}) []*ModelInfo {
+func provimuxLiveLearned(provider string, list liveModelList, known func(string) bool) []*ModelInfo {
+	if provider == "gemini" || provider == "claude" {
+		list, _ = list.nativeDescriptions(provider)
+	}
 	builtins := liveModelListBuiltins(provider)
 	var learned []*ModelInfo
 	for _, model := range list.extra {
@@ -50,9 +66,8 @@ func provimuxLiveLearned(provider string, list liveModelList, catalog map[string
 		}
 		key := strings.ToLower(strings.TrimSpace(model.ID))
 		_, listed := list.ids[key]
-		_, known := catalog[key]
 		_, builtin := builtins[key]
-		if listed && !known && !builtin {
+		if listed && !known(model.ID) && !builtin {
 			learned = append(learned, model)
 		}
 	}
@@ -86,7 +101,7 @@ func provimuxUpdateLearnedModels(sections ...string) {
 // provimuxStoreLearned is the union, by auth ID order, of the learned models of the held lists of a
 // login type.
 func provimuxStoreLearned(provider string) []*ModelInfo {
-	catalog := provimuxCatalogIDs(provider)
+	known := provimuxKnownModel(provider)
 	now := liveModelListNow()
 	liveModelLists.mu.Lock()
 	ids := make([]string, 0, len(liveModelLists.lists))
@@ -104,7 +119,7 @@ func provimuxStoreLearned(provider string) []*ModelInfo {
 	var learned []*ModelInfo
 	seen := map[string]struct{}{}
 	for _, list := range lists {
-		for _, model := range provimuxLiveLearned(provider, list, catalog) {
+		for _, model := range provimuxLiveLearned(provider, list, known) {
 			key := strings.ToLower(model.ID)
 			if _, dup := seen[key]; dup {
 				continue
@@ -140,7 +155,7 @@ func provimuxLiveLogName(auth *coreauth.Auth) string {
 // provimuxLiveLogLine is the line of a login whose list changed:
 // "model list for devin login a8d1…: live, 53 models, 1 not in the catalog yet (gemini-4-neon)".
 func provimuxLiveLogLine(provider string, auth *coreauth.Auth, list liveModelList) string {
-	learned := provimuxLiveLearned(provider, list, provimuxCatalogIDs(provider))
+	learned := provimuxLiveLearned(provider, list, provimuxKnownModel(provider))
 	line := fmt.Sprintf("model list for %s login %s: live, %d models", provider, provimuxLiveLogName(auth), len(list.ids))
 	if len(learned) > 0 {
 		names := make([]string, 0, 5)

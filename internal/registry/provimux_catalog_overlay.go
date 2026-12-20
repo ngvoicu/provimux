@@ -221,3 +221,15 @@ func ProvimuxRawOfOverlaid(section string, model *ModelInfo) *ModelInfo {
 	}
 	return nil
 }
+
+// ProvimuxCatalogPosition returns the position of an exact channel entry, or -1.
+// Unlike LookupStaticModelInfoByChannel this never resolves families, qualified
+// names or the union of learned models from other accounts.
+func ProvimuxCatalogPosition(section, id string) int {
+	for i, model := range staticModelDefinitionsByChannel(section) {
+		if model != nil && model.ID == id {
+			return i
+		}
+	}
+	return -1
+}
