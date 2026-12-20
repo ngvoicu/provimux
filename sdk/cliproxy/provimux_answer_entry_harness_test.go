@@ -325,7 +325,11 @@ func (h *sentHarness) register(auth *coreauth.Auth, models ...string) *coreauth.
 	if len(models) > 0 {
 		infos := make([]*registry.ModelInfo, 0, len(models))
 		for _, model := range models {
-			infos = append(infos, &registry.ModelInfo{ID: model, Object: "model", OwnedBy: "provimux-test"})
+			info := &registry.ModelInfo{ID: model, Object: "model", OwnedBy: "provimux-test"}
+			if registered.Provider == "google-ultra" {
+				info.Type = registered.Provider
+			}
+			infos = append(infos, info)
 		}
 		registry.GetGlobalRegistry().RegisterClient(registered.ID, registered.Provider, infos)
 	}

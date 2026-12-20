@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"cmp"
 	"maps"
+	"net/http"
 	"strings"
 
 	"github.com/MoeForge/moego/json"
@@ -219,14 +221,14 @@ func attachResolvedAPIKeyModelInfo(routing *apiKeyModelRoutingSnapshot, req clip
 	}
 	metadataKey := resolvedAPIKeyModelInfoMetadataKey
 	if !ok {
-		modelInfo, ok = lookupCodexOAuthModelCapability(auth, upstreamModel)
+		modelInfo, _ = lookupCodexOAuthModelCapability(auth, upstreamModel)
 		metadataKey = resolvedCodexOAuthModelInfoMetadataKey
 	}
-	if !ok {
-		modelInfo, ok = lookupUltraModelCapability(auth, routeModel, upstreamModel)
-		metadataKey = resolvedUltraModelInfoMetadataKey
-	}
-	if !ok {
+	return withResolvedModelInfo(req, metadataKey, modelInfo)
+}
+
+func withResolvedModelInfo(req cliproxyexecutor.Request, metadataKey string, modelInfo *registry.ModelInfo) cliproxyexecutor.Request {
+	if modelInfo == nil {
 		_, hadAPIKey := req.Metadata[resolvedAPIKeyModelInfoMetadataKey]
 		_, hadOAuth := req.Metadata[resolvedCodexOAuthModelInfoMetadataKey]
 		_, hadUltra := req.Metadata[resolvedUltraModelInfoMetadataKey]
@@ -239,7 +241,7 @@ func attachResolvedAPIKeyModelInfo(routing *apiKeyModelRoutingSnapshot, req clip
 	delete(metadata, resolvedAPIKeyModelInfoMetadataKey)
 	delete(metadata, resolvedCodexOAuthModelInfoMetadataKey)
 	delete(metadata, resolvedUltraModelInfoMetadataKey)
-	if ok {
+	if modelInfo != nil {
 		metadata[metadataKey] = modelInfo
 	}
 	req.Metadata = metadata
@@ -273,26 +275,42 @@ func lookupUnlistedCodexAPIKeyModelCapability(routing *apiKeyModelRoutingSnapsho
 	return info, true
 }
 
-// Provimux: the public Ultra route may be the only registration for this
-// model. Resolve it afresh for each attempt, before discarding the prefix or alias.
-func lookupUltraModelCapability(auth *Auth, routeModel, upstreamModel string) (*registry.ModelInfo, bool) {
-	if isAuthDisabled(auth) || !strings.EqualFold(strings.TrimSpace(auth.Provider), "google-ultra") || auth.AuthKind() != AuthKindOAuth {
-		return nil, false
+// A local Ultra login can lose its route between selection and dispatch,
+// including while a 401 is being refreshed. Never send an unbound request:
+// the executor would look up the bare ID in the shared catalog.
+func (m *Manager) bindUltraDispatch(req *cliproxyexecutor.Request, selected *Auth, routeModel string) error {
+	if !isUltraLogin(selected) || m.HomeEnabled() {
+		return nil
 	}
+	var info *registry.ModelInfo
+	current, found := m.GetByID(selected.ID)
+	if found && isUltraLogin(current) && current.RegistrationEpoch == selected.RegistrationEpoch &&
+		!current.Disabled && current.Status == StatusActive && !current.RequiresSignIn {
+		info = lookupUltraModelCapability(current, routeModel, req.Model)
+	}
+	*req = withResolvedModelInfo(*req, resolvedUltraModelInfoMetadataKey, info)
+	if info == nil {
+		return wrapRequestStopError(&Error{Code: "model_unavailable", Message: "Google Ultra login or model route is no longer available", HTTPStatus: http.StatusConflict})
+	}
+	return nil
+}
+
+func isUltraLogin(auth *Auth) bool {
+	return auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "google-ultra") && auth.AuthKind() == AuthKindOAuth
+}
+
+func lookupUltraModelCapability(auth *Auth, routeModel, upstreamModel string) *registry.ModelInfo {
 	exact, fallback := PublishedModelCandidates(auth.Provider, routeModel)
 	info := registry.GetGlobalRegistry().LookupClientModelInfo(auth.ID, exact, fallback)
 	if info == nil || info.Type != "google-ultra" {
-		return nil, false
+		return nil
 	}
-	source := info.MetadataModelID
-	if source == "" {
-		source = info.ID
-	}
+	source := cmp.Or(info.SourceModelID, info.OAuthAliasSource, info.MetadataModelID, info.ID)
 	if !strings.EqualFold(source, thinking.ParseSuffix(upstreamModel).ModelName) {
-		return nil, false
+		return nil
 	}
 	info.ID = source
-	return info, true
+	return info
 }
 
 func lookupCodexOAuthModelCapability(auth *Auth, upstreamModel string) (*registry.ModelInfo, bool) {

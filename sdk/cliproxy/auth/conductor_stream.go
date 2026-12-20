@@ -1313,6 +1313,11 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 		if onUpstreamAttempt != nil {
 			onUpstreamAttempt(auth)
 		}
+		if errIntercept == nil {
+			if errBind := m.bindUltraDispatch(&execReq, auth, routeModel); errBind != nil {
+				return nil, errBind
+			}
+		}
 		var preRefreshStreamErr error
 		attemptCtx = startAttempt(execCtx)
 		startStream := time.Now()
@@ -1346,6 +1351,9 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					return nil, errRefresh
 				}
 				if okRefresh {
+					if errBind := m.bindUltraDispatch(&execReq, auth, routeModel); errBind != nil {
+						return nil, errBind
+					}
 					preRefreshStreamErr = errStream
 					auth = refreshed
 					publishSelectedAuthMetadata(execOpts.Metadata, auth)
@@ -1457,6 +1465,9 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 					return nil, errRefresh
 				}
 				if okRefresh {
+					if errBind := m.bindUltraDispatch(&execReq, auth, routeModel); errBind != nil {
+						return nil, errBind
+					}
 					preRefreshBootstrapErr = bootstrapErr
 					preRefreshBootstrapHeaders = streamResult.Headers
 					auth = refreshed
