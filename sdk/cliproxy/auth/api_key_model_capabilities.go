@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/MoeForge/moego/json"
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -284,8 +285,11 @@ func (m *Manager) bindUltraDispatch(req *cliproxyexecutor.Request, selected *Aut
 	}
 	var info *registry.ModelInfo
 	current, found := m.GetByID(selected.ID)
+	// StatusError can reflect a different model's cooldown. Check the same
+	// bare model the selector uses, including its recovery deadline.
 	if found && isUltraLogin(current) && current.RegistrationEpoch == selected.RegistrationEpoch &&
-		!current.Disabled && current.Status == StatusActive && !current.RequiresSignIn {
+		!current.RequiresSignIn && (current.Status == StatusActive || current.Status == StatusError) &&
+		IsAuthAvailableForModel(current, req.Model, time.Now()) {
 		info = lookupUltraModelCapability(current, routeModel, req.Model)
 	}
 	*req = withResolvedModelInfo(*req, resolvedUltraModelInfoMetadataKey, info)
