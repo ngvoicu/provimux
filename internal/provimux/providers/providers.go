@@ -2,21 +2,34 @@
 package providers
 
 import (
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 )
 
-// entryProviders is every providers.dev provider EntryProvider can answer, sorted: the logins' and keys' rows of
-// the map and its generic hosts.
-var entryProviders = []string{
-	"anthropic", "antigravity", "cerebras", "claude-subscription", "deepseek", "devin", "fireworks-ai",
-	"github-copilot", "google", "google-ai-ultra", "google-vertex", "groq", "meta-subscription", "mistral",
-	"moonshotai", "openai", "openai-codex", "openrouter", "togetherai", "xai",
+// EntryProviderForAPIKeyHost looks up an exact, canonical hostname. The caller
+// checks the credential kind, signer and HTTPS authority before using it.
+func EntryProviderForAPIKeyHost(host string) (string, bool) {
+	provider, ok := entryHostProviders[host]
+	return provider, ok
+}
+
+// The native rows of modellists.EntryProvider are selected by credential and
+// signer. Generic API key hosts can have multiple aliases for the same owner.
+var entryProviders = withOwners([]string{
+	"anthropic", "antigravity", "claude-subscription", "devin", "github-copilot",
+	"google", "google-ai-ultra", "google-vertex", "meta-subscription", "openai", "openai-codex", "xai",
+}, entryHostProviders)
+
+func withOwners(native []string, owners map[string]string) []string {
+	all := slices.AppendSeq(slices.Clone(native), maps.Values(owners))
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // EntryProviders returns every providers.dev provider the map can name, sorted. Provimux asks providers.dev for
 // the readings of exactly these, whatever accounts a user holds.
-func EntryProviders() []string { return append([]string(nil), entryProviders...) }
+func EntryProviders() []string { return slices.Clone(entryProviders) }
 
 // shapingListings maps a login type to the providers.dev provider whose readings fill the gaps of the catalog and
 // of a learned model in what the gateway registers to shape the requests it sends (model-lists.md 13.5).
@@ -49,26 +62,13 @@ func LoginTypesOf(provider string) []string {
 			out = append(out, loginType)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
+
+var listingProviders = withOwners(entryProviders, shapingListings)
 
 // ListingProviders returns the providers.dev providers Provimux fetches readings for, sorted and unique: every
 // provider the request-to-provider map can name (EntryProviders) plus every shaping provider (shapingListings).
 // The list is a constant of Provimux: it says nothing about which accounts a user holds.
-func ListingProviders() []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, provider := range EntryProviders() {
-		seen[provider] = true
-		out = append(out, provider)
-	}
-	for _, provider := range shapingListings {
-		if !seen[provider] {
-			seen[provider] = true
-			out = append(out, provider)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
+func ListingProviders() []string { return slices.Clone(listingProviders) }

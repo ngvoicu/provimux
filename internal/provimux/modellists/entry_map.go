@@ -26,22 +26,6 @@ const (
 	SignerBoth          = "both"          // both
 )
 
-// entryHostProviders: a key's request to exactly one of these hosts is that providers.dev provider, whatever the
-// gateway's own provider of the key (an OpenAI-compatible entry's name is the operator's choice). The ids are
-// providers.dev's (its providers' base_url, site data of 2026-11-26).
-var entryHostProviders = map[string]string{
-	"openrouter.ai":    "openrouter",
-	"api.deepseek.com": "deepseek",
-	"api.moonshot.ai":  "moonshotai",
-	"api.mistral.ai":   "mistral",
-	"api.groq.com":     "groq",
-	"api.cerebras.ai":  "cerebras",
-	"api.fireworks.ai": "fireworks-ai",
-	"api.together.ai":  "togetherai",
-	// Together's API host as providers.dev itself states it.
-	"api.together.xyz": "togetherai",
-}
-
 // Keep the model-list API backed by the same selection as the readings client.
 func EntryProviders() []string                { return providers.EntryProviders() }
 func ListingProviders() []string              { return providers.ListingProviders() }
@@ -67,8 +51,8 @@ func EntryProvider(provider, kind, host, signer string) string {
 	if host == "" || (kind != "oauth" && kind != "apikey") {
 		return ""
 	}
-	if kind == "apikey" {
-		if entry, ok := entryHostProviders[host]; ok {
+	if kind == "apikey" && signer != SignerBoth {
+		if entry, ok := providers.EntryProviderForAPIKeyHost(host); ok {
 			return entry
 		}
 	}
