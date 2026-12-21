@@ -266,24 +266,6 @@ func provimuxLoginOf(auth *coreauth.Auth) provimuxLogin {
 	}
 }
 
-// provimuxLimitsOf reduces the fields providers declare limits in, as the registry does
-// (model_registry_limits.go): the smallest positive window and output. published honours the
-// registry's "routes disagree" marks.
-func provimuxLimitsOf(info *registry.ModelInfo, published bool) provimuxLimits {
-	if info == nil {
-		return provimuxLimits{}
-	}
-	window := provimuxMinPositive(info.ContextLength, info.MaxContextLength, info.InputTokenLimit)
-	output := provimuxMinPositive(info.MaxCompletionTokens, info.OutputTokenLimit)
-	if published && info.ContextLengthUnknown {
-		window = 0
-	}
-	if published && info.MaxCompletionTokensUnknown {
-		output = 0
-	}
-	return provimuxLimits{Context: provimuxPositive(window), Output: provimuxPositive(output)}
-}
-
 // provimuxRecordedCooldownOf carries a recorded cooldown's codes and times; never a provider's text.
 func provimuxRecordedCooldownOf(view coreauth.CooldownView) *provimuxRecordedCooldown {
 	cooldown := &provimuxRecordedCooldown{
@@ -315,23 +297,6 @@ func provimuxBaseURLHost(auth *coreauth.Auth) string {
 		return ""
 	}
 	return strings.ToLower(parsed.Hostname())
-}
-
-func provimuxMinPositive(values ...int) int {
-	least := 0
-	for _, value := range values {
-		if value > 0 && (least == 0 || value < least) {
-			least = value
-		}
-	}
-	return least
-}
-
-func provimuxPositive(value int) *int {
-	if value <= 0 {
-		return nil
-	}
-	return &value
 }
 
 // provimuxString returns nil for an empty (or blank) string.
