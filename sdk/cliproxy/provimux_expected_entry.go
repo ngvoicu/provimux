@@ -10,6 +10,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/googleultra"
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/hostname"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -130,10 +131,11 @@ func provimuxExpectedHost(auth *coreauth.Auth, kind, authKind string) (string, b
 		base = fallback
 	}
 	parsed, err := url.Parse(base)
-	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Port() != "" || parsed.Hostname() == "" {
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Port() != "" {
 		return "", false
 	}
-	return strings.ToLower(parsed.Hostname()), true
+	host := hostname.LowerASCII(parsed.Hostname())
+	return host, host != ""
 }
 
 var (
