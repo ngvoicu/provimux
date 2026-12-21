@@ -142,7 +142,7 @@ func (m *Manager) ExecuteKeeper(ctx context.Context, turn *KeeperTurn, providers
 		return out, keeperpin.ErrRefused
 	}
 	protocol := keeperProtocols[turn.key.Protocol]
-	row := m.keeperAnswers.liveRow(turn, m.runtimeConfigSnapshot(), func(row *keeperRow) bool {
+	row := m.keeperAnswers.liveRow(turn, m.runtimeConfigSnapshot, func(row *keeperRow) bool {
 		return keeperQuoteMatches(protocol, row, quote, row.terms)
 	})
 	if row == nil {
@@ -187,9 +187,6 @@ func (m *Manager) ExecuteKeeper(ctx context.Context, turn *KeeperTurn, providers
 	req.Model = model
 	req = attachResolvedExecutionModelInfo(routing, req, prepared, routeModel, model, false)
 	opts.Metadata = ensureCanonicalSessionMetadata(opts.Metadata, opts.Headers, opts.OriginalRequest)
-	if opts.Metadata == nil {
-		opts.Metadata = make(map[string]any)
-	}
 	opts.Metadata[executor.PinnedAuthMetadataKey] = prepared.ID
 	publishSelectedAuthMetadata(opts.Metadata, prepared)
 	resultModel := m.stateModelForExecution(prepared, routeModel, model, false)
@@ -227,7 +224,7 @@ func (m *Manager) ExecuteKeeper(ctx context.Context, turn *KeeperTurn, providers
 			return false
 		}
 		return session.ProvimuxWithClaudeThreadOwner(turn.key.Caller, previous, prepared.ID, func() bool {
-			return m.keeperAnswers.admitRow(turn, row, m.runtimeConfigSnapshot(), execCtx, func() {
+			return m.keeperAnswers.admitRow(turn, row, m.runtimeConfigSnapshot, execCtx, func() {
 				admitted = true
 				sequence = m.nextExecutionSeq()
 			})
