@@ -203,3 +203,21 @@ func TestGoogleVertexHostIsTheExecutorsRule(t *testing.T) {
 		}
 	}
 }
+
+func TestGenericAPIKeyExclusions(t *testing.T) {
+	for _, host := range []string{
+		"api.z.ai", "generativelanguage.googleapis.com", "api.openai.com", "api.anthropic.com",
+		"api.together.ai.invalid", "api.together.ai.", "us.api.together.ai", "notapi.together.ai",
+		"api.tоgether.ai", "a@api.together.ai", "api.together.ai:8443", "http://api.together.ai",
+	} {
+		if got := EntryProvider("my-route", "apikey", host, SignerAuthorization); got != "" {
+			t.Errorf("unexpected generic attribution for %q: %q", host, got)
+		}
+	}
+	for _, host := range []string{"api.together.ai", "api.together.xyz"} {
+		if EntryProvider("my-route", "oauth", host, SignerAuthorization) != "" ||
+			EntryProvider("my-route", "apikey", host, SignerBoth) != "" {
+			t.Errorf("ambiguous signer or login matched %s", host)
+		}
+	}
+}
