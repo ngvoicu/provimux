@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/hostname"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/providers"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
@@ -46,7 +47,7 @@ var antigravityHosts = map[string]bool{
 func EntryProvider(provider, kind, host, signer string) string {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	kind = strings.ToLower(strings.TrimSpace(kind))
-	host = strings.ToLower(strings.TrimSpace(host))
+	host = strings.TrimSpace(hostname.LowerASCII(host))
 	signer = strings.ToLower(strings.TrimSpace(signer))
 	if host == "" || (kind != "oauth" && kind != "apikey") {
 		return ""
@@ -116,7 +117,7 @@ func EntryProvider(provider, kind, host, signer string) string {
 // (helps.IsGoogleVertexHost), given the host alone, so its fallback for a base URL that does not parse never applies
 // here. An empty host is none.
 func GoogleVertexHost(host string) bool {
-	host = strings.ToLower(strings.TrimSpace(host))
+	host = strings.TrimSpace(hostname.LowerASCII(host))
 	if host == "" || strings.ContainsAny(host, "/:@?#") {
 		return false
 	}

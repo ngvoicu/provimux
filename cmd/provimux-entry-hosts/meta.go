@@ -166,8 +166,9 @@ func eligibleHost(host string) bool {
 		return false // includes IPv4 literals
 	}
 	for _, domain := range []string{
-		"localhost", "local", "internal", "lan", "home", "corp", "private", "localdomain", "onion", "arpa",
-		"invalid", "test", "example", "example.com", "example.org", "example.net",
+		"alt", "arpa", "corp", "example", "home", "internal", "intranet", "invalid", "lan",
+		"local", "localdomain", "localhost", "onion", "private", "test",
+		"example.com", "example.edu", "example.net", "example.org",
 		"anthropic.com", "claude.ai", "openai.com", "chatgpt.com", "githubcopilot.com", "googleapis.com",
 		"codeium.com", "devin.ai", "meta.ai", "x.ai", "grok.com",
 		"api.cloudflare.com", "api.llmgateway.io", "api.minimax.cn", "api.minimax.io", "opencode.ai",

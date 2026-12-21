@@ -584,3 +584,26 @@ func TestProvimuxSentObservation(t *testing.T) {
 		}
 	}
 }
+
+func TestProvimuxObserveASCIIHost(t *testing.T) {
+	for _, tc := range []struct {
+		host, override, want string
+		untrusted            bool
+	}{
+		{"API.TOGETHER.AI", "", "api.together.ai", false},
+		{"Api.DeepSeeK.com", "API.DEEPSEEK.COM:443", "api.deepseek.com", false},
+		{"apİ.together.ai", "", "", true},
+		{"api.deepseeK.com", "", "", true},
+		{"api.deepseek.com", "api.deepseeK.com", "api.deepseek.com", true},
+	} {
+		req, err := http.NewRequest(http.MethodPost, "https://"+tc.host, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = tc.override
+		got := provimuxObserveRequest(req)
+		if got.Host != tc.want || got.untrusted != tc.untrusted {
+			t.Errorf("URL %q Host %q: got %q untrusted=%t, want %q untrusted=%t", tc.host, tc.override, got.Host, got.untrusted, tc.want, tc.untrusted)
+		}
+	}
+}
