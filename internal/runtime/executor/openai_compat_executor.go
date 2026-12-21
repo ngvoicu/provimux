@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
@@ -102,7 +103,35 @@ func (e *OpenAICompatExecutor) HttpRequest(ctx context.Context, auth *cliproxyau
 	return httpClient.Do(httpReq)
 }
 
+// The Responses translator drops unsupported cache fields. Check the input
+// first, including the original request, before any alternate branch can send.
+func moonshotKeeperContext(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (context.Context, error) {
+	if ctx == nil || keeperpin.CurrentAttempt(ctx) == nil {
+		return ctx, nil
+	}
+	if cliproxyauth.KeeperMoonshotAPIKey(auth) && opts.SourceFormat == sdktranslator.FormatOpenAIResponse &&
+		opts.Alt == "" && !helps.HasResponsesCompactionTriggerRequest(req, opts) &&
+		!helps.HasResponsesCompactionItem(req.Payload) && !helps.HasResponsesCompactionItem(opts.OriginalRequest) {
+		_, valid := keeperpin.MoonshotPayload(req.Payload)
+		if valid && len(opts.OriginalRequest) > 0 && !bytes.Equal(req.Payload, opts.OriginalRequest) {
+			_, valid = keeperpin.MoonshotPayload(opts.OriginalRequest)
+		}
+		if valid {
+			return ctx, nil
+		}
+	}
+	if keeperpin.Guarded(ctx) {
+		return ctx, keeperpin.ErrRefused
+	}
+	// Ordinary traffic keeps its normal behavior, without establishing a pin.
+	return keeperpin.WithAttempt(ctx, nil), nil
+}
+
 func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
+	ctx, err = moonshotKeeperContext(ctx, auth, req, opts)
+	if err != nil {
+		return resp, err
+	}
 	if opts.SourceFormat == sdktranslator.FormatOpenAIDecisions {
 		return resp, statusErr{code: http.StatusNotFound, msg: "OpenAI-compatible providers do not support Decisions"}
 	}
@@ -225,7 +254,9 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	httpResp, err := httpClient.Do(httpReq)
+	httpResp, err := (helps.KeeperMoonshotRequest{
+		Auth: auth, Config: e.cfg, Body: translated, Track: reporter.TrackHTTPClient,
+	}).Do(httpClient, httpReq)
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return resp, err
@@ -251,6 +282,9 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return resp, err
+	}
+	if attempt := keeperpin.CurrentAttempt(ctx); attempt != nil && attempt.Wire != nil {
+		attempt.Wire.ValidTerminal.Store(keeperpin.ChatCompletionObject(body))
 	}
 	reporter.ObserveResponseModel(body)
 	// Ensure we at least record the request even if upstream doesn't return usage
@@ -367,6 +401,10 @@ func (e *OpenAICompatExecutor) executeImages(ctx context.Context, auth *cliproxy
 }
 
 func (e *OpenAICompatExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
+	ctx, err = moonshotKeeperContext(ctx, auth, req, opts)
+	if err != nil {
+		return nil, err
+	}
 	if opts.SourceFormat == sdktranslator.FormatOpenAIDecisions {
 		return nil, statusErr{code: http.StatusBadRequest, msg: "Decisions does not support streaming"}
 	}
@@ -482,7 +520,9 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
 	// Early role/empty frames are only first-packet fallbacks, not effective tokens.
 	httpClient = reporter.TrackHTTPClientRoundTripOnly(httpClient)
-	httpResp, err := httpClient.Do(httpReq)
+	httpResp, err := (helps.KeeperMoonshotRequest{
+		Auth: auth, Config: e.cfg, Body: translated, Track: reporter.TrackHTTPClientRoundTripOnly,
+	}).Do(httpClient, httpReq)
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return nil, err
@@ -509,6 +549,10 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 				log.Errorf("openai compat executor: close response body error: %v", errClose)
 			}
 		}()
+		var proof *keeperpin.ChatCompletionStream
+		if attempt := keeperpin.CurrentAttempt(ctx); attempt != nil && attempt.Wire != nil {
+			proof = &keeperpin.ChatCompletionStream{Wire: attempt.Wire}
+		}
 		scanner := bufio.NewScanner(httpResp.Body)
 		scanner.Buffer(nil, 52_428_800) // 50MB
 		claudeInputTokens := helps.NewClaudeInputTokenState(from, to, responseFormat, originalPayload)
@@ -640,6 +684,7 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 	scanLoop:
 		for scanner.Scan() {
 			line := scanner.Bytes()
+			proof.Observe(line)
 			helps.AppendAPIResponseChunk(ctx, e.cfg, line)
 			streamUsage.ObserveOpenAIStream(line)
 			trimmedLine := bytes.TrimSpace(line)
@@ -665,6 +710,7 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 				break
 			}
 		}
+		proof.Finish(scanner)
 		errScan := scanner.Err()
 		if errScan == nil && !seenDone && !streamFailed && !streamAborted && len(frameData) > 0 {
 			_ = processFrame()
