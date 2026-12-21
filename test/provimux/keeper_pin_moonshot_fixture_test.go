@@ -1,15 +1,21 @@
 package provimux
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	native "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 const (
@@ -109,11 +115,109 @@ func TestKeeperPinMoonshotModelList(t *testing.T) {
 			a.Metadata = map[string]any{coreauth.ProvimuxPluginCredentialMark: true}
 		}
 	}, "ma", "cn", "relay", "router", "headers", "proxy", "plugin")
+	requireMoonshotPins(f, 1, 6)
+}
+
+func requireMoonshotPins(f *responsesKeeperFixture, eligible, refused int) {
+	f.t.Helper()
 	out := httptest.NewRecorder()
 	f.handler.ServeHTTP(out, f.request(http.MethodGet, "/v1/models", keeperClient, "", responsesKeeperHeaders()))
-	rows := keeperPinRows(t, out.Body.Bytes())
-	if out.Code != 200 || rows[moonshotKey+`["responses"]`] != 1 || rows[moonshotKey+"[]"] != 6 {
-		t.Fatalf("account pins %v", rows)
+	rows := keeperPinRows(f.t, out.Body.Bytes())
+	if out.Code != 200 || rows[moonshotKey+`["responses"]`] != eligible || rows[moonshotKey+"[]"] != refused {
+		f.t.Fatalf("account pins %v, want %d eligible and %d refused", rows, eligible, refused)
+	}
+}
+
+func TestKeeperPinMoonshotDeclaredKind(t *testing.T) {
+	for name, kind := range map[string]string{"missing": "", "blank": "  ", "canonical": "apikey", "alias": " API_KEY "} {
+		t.Run(name, func(t *testing.T) {
+			f := newMoonshotFixture(t, func(a *coreauth.Auth) {
+				if kind == "" {
+					delete(a.Attributes, coreauth.AttributeAuthKind)
+				} else {
+					a.Attributes[coreauth.AttributeAuthKind] = kind
+				}
+			})
+			requireMoonshotPins(f, 1, 0)
+			body := moonshotBody("")
+			quote := moonshotQuote(f, body)
+			out := f.guarded(responsesKeeperHeaders(), quote, body)
+			if out.Code != 200 || !responsesReceipt(out).Exists() || len(f.peer.calls()) != 2 {
+				t.Fatalf("guarded answer %d: %s", out.Code, out.Body)
+			}
+		})
+	}
+	for name, edit := range map[string]func(*coreauth.Auth){
+		"unknown attribute": func(a *coreauth.Auth) { a.Attributes[coreauth.AttributeAuthKind] = "setup_token" },
+		"unknown metadata": func(a *coreauth.Auth) {
+			delete(a.Attributes, coreauth.AttributeAuthKind)
+			a.Metadata = map[string]any{coreauth.AttributeAuthKind: "device_code"}
+		},
+		"malformed metadata":       func(a *coreauth.Auth) { a.Metadata = map[string]any{coreauth.AttributeAuthKind: 1} },
+		"conflicting declarations": func(a *coreauth.Auth) { a.Metadata = map[string]any{coreauth.AttributeAuthKind: "setup_token"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMoonshotFixture(t, nil)
+			body := moonshotBody("")
+			quote := moonshotQuote(f, body)
+			a, _ := f.manager.GetByID("keeper-ma")
+			edit(a)
+			if _, err := f.manager.Update(coreauth.WithSkipPersist(t.Context()), a); err != nil {
+				t.Fatal(err)
+			}
+			requireMoonshotPins(f, 0, 1)
+			f.refuse(responsesKeeperHeaders(), quote, body)
+		})
+	}
+}
+
+// net/http caches environment proxy settings at first use. Check the listing
+// and actual executor admission in a new process with a known HTTPS proxy.
+func TestKeeperPinMoonshotProxyPrecedence(t *testing.T) {
+	const child = "PROVIMUX_TEST_MOONSHOT_PROXY"
+	const proxy = "http://127.0.0.1:9"
+	if os.Getenv(child) != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestKeeperPinMoonshotProxyPrecedence$")
+		cmd.Env = append(os.Environ(), child+"=1", "https_proxy=", "HTTPS_PROXY="+proxy, "NO_PROXY=", "no_proxy=")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("proxy subprocess: %v\n%s", err, out)
+		}
+		return
+	}
+	for _, tc := range []struct {
+		name, global, account, request string
+		listed, admitted               bool
+	}{
+		{"inherit environment", "", "", "", false, false},
+		{"global direct", "direct", "", "", true, true},
+		{"global none", "none", "", "", true, true},
+		{"account proxy", "direct", proxy, "", false, false},
+		{"account direct", proxy, "direct", "", true, true},
+		{"request proxy", "direct", "", proxy, true, false},
+		{"request direct", "", proxy, "direct", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMoonshotFixture(t, func(a *coreauth.Auth) { a.ProxyURL = tc.account })
+			f.cfg.ProxyURL = tc.global
+			f.manager.SetConfig(f.cfg)
+			if tc.listed {
+				requireMoonshotPins(f, 1, 0)
+			} else {
+				requireMoonshotPins(f, 0, 1)
+			}
+			a, _ := f.manager.GetByID("keeper-ma")
+			ctx := coreexecutor.WithRequestProxyURL(t.Context(), tc.request)
+			admitted := false
+			ctx = keeperpin.WithAttempt(ctx, &keeperpin.Attempt{Admit: func(*keeperpin.Wire) bool {
+				admitted = true
+				return false // Stop before any network activity, including direct sends.
+			}})
+			executor := native.NewOpenAICompatExecutor(moonshotKey, f.cfg)
+			_, err := executor.Execute(ctx, a, coreexecutor.Request{Model: moonshotModel, Payload: []byte(moonshotBody(""))}, coreexecutor.Options{SourceFormat: translator.FormatOpenAIResponse})
+			if !errors.Is(err, keeperpin.ErrRefused) || admitted != tc.admitted {
+				t.Fatalf("reached admission=%v, want %v, err=%v", admitted, tc.admitted, err)
+			}
+		})
 	}
 }
 
