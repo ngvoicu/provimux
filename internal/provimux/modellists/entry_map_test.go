@@ -52,6 +52,8 @@ func TestEntryProviderEveryRowOfTheMap(t *testing.T) {
 		{"api.fireworks.ai", "provimux-test-mine", "apikey", "api.fireworks.ai", a, "fireworks-ai"},
 		{"api.together.ai", "provimux-test-mine", "apikey", "api.together.ai", a, "togetherai"},
 		{"api.together.xyz", "provimux-test-mine", "apikey", "api.together.xyz", a, "togetherai"},
+		{"ASCII upper case", "my-route", "apikey", "API.TOGETHER.AI", a, "togetherai"},
+		{"ASCII mixed case", "my-route", "apikey", "Api.DeepSeeK.com", a, "deepseek"},
 		{"case and spaces", " Claude ", "OAuth", " API.Anthropic.com ", " Authorization ", "claude-subscription"},
 
 		// The rows that answer none.
@@ -208,6 +210,7 @@ func TestGenericAPIKeyExclusions(t *testing.T) {
 	for _, host := range []string{
 		"api.z.ai", "generativelanguage.googleapis.com", "api.openai.com", "api.anthropic.com",
 		"api.together.ai.invalid", "api.together.ai.", "us.api.together.ai", "notapi.together.ai",
+		"apİ.together.ai", "api.deepseeK.com", "api.deepsee\xff.com",
 		"api.tоgether.ai", "a@api.together.ai", "api.together.ai:8443", "http://api.together.ai",
 	} {
 		if got := EntryProvider("my-route", "apikey", host, SignerAuthorization); got != "" {
