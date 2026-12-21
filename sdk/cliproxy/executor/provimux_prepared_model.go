@@ -3,7 +3,6 @@ package executor
 import (
 	"compress/gzip"
 	"encoding/binary"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"io"
 	"mime"
 	"net"
@@ -14,6 +13,8 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/klauspost/compress/zstd"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/hostname"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -29,7 +30,7 @@ type ProvimuxSentRequest struct {
 	// unread: the request has a body, or a model in its URL, in a form the reader does not know, a body it cannot read
 	// again (no GetBody, or larger than the reader reads), or two models that differ.
 	unread bool
-	// untrusted: the request is sent with a Host other than its URL's.
+	// untrusted: non-ASCII hostname, URL userinfo or a conflicting Host header.
 	untrusted bool
 	// detached: the request was made on another context than the attempt's own. It is not known to be the attempt's:
 	// it never names an entry, though it can still be the answering executor's housekeeping.
@@ -56,7 +57,7 @@ func provimuxObserveRequest(req *http.Request) ProvimuxSentRequest {
 		return observed
 	}
 	observed.Scheme = strings.ToLower(req.URL.Scheme)
-	observed.Host = strings.ToLower(req.URL.Hostname())
+	observed.Host = hostname.LowerASCII(req.URL.Hostname())
 	observed.Port = req.URL.Port()
 	if (observed.Scheme == "https" && observed.Port == "443") || (observed.Scheme == "http" && observed.Port == "80") {
 		observed.Port = ""
@@ -65,9 +66,8 @@ func provimuxObserveRequest(req *http.Request) ProvimuxSentRequest {
 	observed.method, observed.path = req.Method, req.URL.Path
 	observed.mediaType, _, _ = mime.ParseMediaType(req.Header.Get("Content-Type"))
 	observed.mediaType = strings.ToLower(observed.mediaType)
-	if host := strings.TrimSpace(req.Host); host != "" && !provimuxSameAuthority(host, observed) {
-		observed.untrusted = true
-	}
+	host := strings.Trim(req.Host, " \t\r\n")
+	observed.untrusted = observed.Host == "" || (host != "" && !provimuxSameAuthority(host, observed))
 	observed.empty = req.Body == nil || req.Body == http.NoBody
 	return observed
 }
@@ -81,7 +81,7 @@ func provimuxSameAuthority(host string, observed ProvimuxSentRequest) bool {
 	if (observed.Scheme == "https" && port == "443") || (observed.Scheme == "http" && port == "80") {
 		port = ""
 	}
-	return strings.EqualFold(strings.TrimSuffix(name, "."), observed.Host) && port == observed.Port
+	return hostname.LowerASCII(strings.TrimSuffix(name, ".")) == observed.Host && port == observed.Port
 }
 
 // provimuxSigner names the credential headers of a request: x-api-key, Authorization, both or neither. The names are

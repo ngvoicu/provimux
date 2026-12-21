@@ -130,7 +130,8 @@ func TestInvalidMetadata(t *testing.T) {
 func TestExcludedHosts(t *testing.T) {
 	for _, host := range []string{
 		"", ".", "localhost", "a.localhost", "a.lan", "a.home.arpa", "a.internal", "a.local", "a.corp",
-		"a.invalid", "a.test", "a.example", "a.example.com", "example.net", "foo.onion",
+		"api.alt", "api.intranet", "a.home", "a.private", "a.localdomain", "foo.onion",
+		"a.invalid", "a.test", "a.example", "a.example.com", "example.net", "a.example.org", "api.example.edu",
 		" api.a.com", "api.a.com ", "api\na.com", "Api.a.com", "api.a.com.", ".a.com", "a..com", "a.-x.com",
 		"api-.x.ai", "a.3com", "a.b_c", "a.1", "api.1.2.3", "0.0.0.0", "127.0.0.1", "10.0.0.1", "8.8.8.8",
 		"::1", "[::1]", "https://api.a.com", "api.a.com/path", "a.ai?x", "a.ai#x", "user@a.ai",

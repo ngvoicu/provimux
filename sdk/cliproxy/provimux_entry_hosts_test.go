@@ -2,6 +2,7 @@ package cliproxy
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -21,6 +22,10 @@ func TestEntryHostsOnWire(t *testing.T) {
 		{"https://api.together.ai", "togetherai"},
 		{"https://api.together.xyz", "togetherai"},
 		{"https://openrouter.ai", "openrouter"},
+		{"https://API.TOGETHER.AI", "togetherai"},
+		{"https://Api.DeepSeeK.com", "deepseek"},
+		{"https://apİ.together.ai", ""},
+		{"https://api.deepseeK.com", ""},
 		{"https://api.together.ai:443", "togetherai"},
 		{"http://api.together.ai", ""},
 		{"https://api.together.ai:8443", ""},
@@ -44,8 +49,12 @@ func TestEntryHostsOnWire(t *testing.T) {
 			if forecast != wantForecast {
 				t.Errorf("forecast %q, want %q", forecast, wantForecast)
 			}
+			expectedURL, err := url.Parse(tc.base)
+			if err != nil {
+				t.Fatal(err)
+			}
 			h.stand.observe = func(req *http.Request, _ []byte, _ int) {
-				if !strings.HasPrefix(req.URL.String(), tc.base+"/") {
+				if !strings.HasPrefix(req.URL.String(), expectedURL.String()+"/") {
 					t.Errorf("unexpected final URL %s", req.URL)
 				}
 			}
