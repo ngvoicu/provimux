@@ -317,6 +317,10 @@ func keeperWire(model, host, signer, workspace string, terms keeperpin.Terms) *k
 	}
 }
 
+func keeperTestOptions() executor.Options {
+	return executor.Options{Metadata: map[string]any{}}
+}
+
 // Account replacement before or mid-flight (epoch change, version bump,
 // generation change, or token swap) must refuse with zero upstream sends.
 func TestKeeperPinAccountReplacementRace(t *testing.T) {
@@ -376,7 +380,7 @@ func TestKeeperPinAccountReplacementRace(t *testing.T) {
 					return keeperWire(model, "api.anthropic.com", "signer-1", "", keeperpin.Terms{Retention: "5m"})
 				}
 
-				_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 				if !errors.Is(err, keeperpin.ErrRefused) {
 					t.Fatalf("ExecuteKeeper err = %v, want ErrRefused", err)
 				}
@@ -421,7 +425,7 @@ func TestKeeperPinAccountReplacementRace(t *testing.T) {
 				defer wg.Done()
 				<-start
 				for i := 0; i < 25; i++ {
-					res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+					res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 					if err == nil {
 						admittedCount.Add(1)
 						res.Finish()
@@ -482,7 +486,7 @@ func TestKeeperPinInFlightWinnerChangeRace(t *testing.T) {
 					}
 				})
 
-				_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 				if !errors.Is(err, keeperpin.ErrRefused) {
 					t.Fatalf("%s: ExecuteKeeper err = %v, want ErrRefused", mode, err)
 				}
@@ -552,7 +556,7 @@ func TestKeeperPinInFlightWinnerChangeRace(t *testing.T) {
 				<-start
 				for i := 0; i < 25; i++ {
 					turn1.touch(origRow)
-					res, err := f.manager.ExecuteKeeper(context.Background(), turn1, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote1, nil)
+					res, err := f.manager.ExecuteKeeper(context.Background(), turn1, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote1, nil)
 					if err == nil {
 						successes.Add(1)
 						res.Finish()
@@ -593,7 +597,7 @@ func TestKeeperPinMarkerCollisionRace(t *testing.T) {
 		turn, quote := f.recordRow("caller-col", model, keeperpin.Messages, "sess-col", acctA, wire, entry)
 
 		// Happy path dispatches strictly to acctA, never acctB.
-		res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+		res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 		if err != nil {
 			t.Fatalf("expected initial keeper send to acctA to succeed, got %v", err)
 		}
@@ -605,7 +609,7 @@ func TestKeeperPinMarkerCollisionRace(t *testing.T) {
 		// Removing acctA while colliding-marker acctB remains active must refuse with 0 sends.
 		f.manager.Remove(context.Background(), acctA.ID)
 		sendsBefore := exec.sends.Load()
-		_, err = f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+		_, err = f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 		if !errors.Is(err, keeperpin.ErrRefused) {
 			t.Fatalf("ExecuteKeeper after removing acctA err = %v, want ErrRefused", err)
 		}
@@ -635,7 +639,7 @@ func TestKeeperPinMarkerCollisionRace(t *testing.T) {
 		exec.wireFn = func(_ context.Context, _ *Auth, _ executor.Request, _ executor.Options) *keeperpin.Wire {
 			return keeperWire(model, "chatgpt.com", "signer-1", "ws-2", keeperpin.Terms{})
 		}
-		_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"codex"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+		_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"codex"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 		if !errors.Is(err, keeperpin.ErrRefused) || exec.sends.Load() != 0 {
 			t.Fatalf("workspace mismatch: err=%v sends=%d, want ErrRefused and 0 sends", err, exec.sends.Load())
 		}
@@ -658,7 +662,7 @@ func TestKeeperPinMarkerCollisionRace(t *testing.T) {
 		exec.wireFn = func(_ context.Context, _ *Auth, _ executor.Request, _ executor.Options) *keeperpin.Wire {
 			return keeperWire(model, "chatgpt.com", "signer-1", "ws-1", keeperpin.Terms{})
 		}
-		_, err = f.manager.ExecuteKeeper(context.Background(), turn, []string{"codex"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+		_, err = f.manager.ExecuteKeeper(context.Background(), turn, []string{"codex"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 		if !errors.Is(err, keeperpin.ErrRefused) || exec.sends.Load() != 0 {
 			t.Fatalf("s. marker version bump: err=%v sends=%d, want ErrRefused and 0 sends", err, exec.sends.Load())
 		}
@@ -696,7 +700,7 @@ func TestKeeperPinMarkerCollisionRace(t *testing.T) {
 				defer wg.Done()
 				<-start
 				for i := 0; i < 20; i++ {
-					res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+					res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 					if err == nil {
 						if res.Winner == nil || res.Winner.AuthID != acctA.ID {
 							t.Errorf("keeper routed to wrong auth: %+v", res.Winner)
@@ -770,7 +774,7 @@ func TestKeeperPinExpiredAuthorityRace(t *testing.T) {
 					tc.expire(f.manager)
 				}
 
-				_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 				if !errors.Is(err, keeperpin.ErrRefused) {
 					t.Fatalf("%s: err = %v, want ErrRefused", tc.name, err)
 				}
@@ -819,7 +823,7 @@ func TestKeeperPinExpiredAuthorityRace(t *testing.T) {
 					stale := f.manager.ProvimuxKeeperTurn("caller-auth-race", model, keeperpin.Messages, session.KeeperIdentity{Family: "pi", Role: "root", Session: "sess-auth-race"}, true)
 					stale.Pending()
 					stale.Finish(false)
-					res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+					res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 					if err == nil {
 						successes.Add(1)
 						res.Finish()
@@ -862,7 +866,7 @@ func TestKeeperPinNoRetriesAndRetrySafetyRace(t *testing.T) {
 			return executor.Response{}, upstreamErr
 		}
 
-		_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+		_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 		if !errors.Is(err, upstreamErr) {
 			t.Fatalf("err = %v, want %v", err, upstreamErr)
 		}
@@ -891,7 +895,7 @@ func TestKeeperPinNoRetriesAndRetrySafetyRace(t *testing.T) {
 			return executor.Response{Payload: []byte(`{"id":"msg_ok"}`)}, nil
 		}
 
-		res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+		res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 		if err != nil {
 			t.Fatalf("ExecuteKeeper err = %v, want nil", err)
 		}
@@ -919,7 +923,7 @@ func TestKeeperPinNoRetriesAndRetrySafetyRace(t *testing.T) {
 			return executor.Response{}, keeperpin.ErrRefused
 		}
 
-		_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+		_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 		if err == nil || errors.Is(err, keeperpin.ErrRefused) {
 			t.Fatalf("err = %v, want non-ErrRefused upstream error after admission", err)
 		}
@@ -941,7 +945,7 @@ func TestKeeperPinNoRetriesAndRetrySafetyRace(t *testing.T) {
 
 		// Sequential repeated keeper refreshes on the same live row all succeed.
 		for i := 0; i < 3; i++ {
-			res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+			res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 			if err != nil {
 				t.Fatalf("sequential refresh %d failed: %v", i, err)
 			}
@@ -962,7 +966,7 @@ func TestKeeperPinNoRetriesAndRetrySafetyRace(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				for i := 0; i < 15; i++ {
-					res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+					res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 					if err == nil {
 						successes.Add(1)
 						res.Finish()
@@ -1153,7 +1157,7 @@ func TestKeeperPinRevokedCapabilityRace(t *testing.T) {
 					tc.revoke(t, f, saved)
 				}
 
-				_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{tc.provider}, executor.Request{Model: tc.model}, executor.Options{}, quote, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{tc.provider}, executor.Request{Model: tc.model}, keeperTestOptions(), quote, nil)
 				if !errors.Is(err, keeperpin.ErrRefused) {
 					t.Fatalf("%s: err = %v, want ErrRefused", tc.name, err)
 				}
@@ -1164,6 +1168,59 @@ func TestKeeperPinRevokedCapabilityRace(t *testing.T) {
 					t.Fatalf("%s: AuthSupportsKeeperPin = %v, want %v", tc.name, !tc.wantSupp, tc.wantSupp)
 				}
 			})
+		}
+	})
+
+	t.Run("foreign_executor_permanently_blocks_post_restore_fresh_row", func(t *testing.T) {
+		const model = "claude-sonnet-4-6"
+		const entry = "anthropic/claude-sonnet-4-6"
+		terms := keeperpin.Terms{Retention: "5m"}
+
+		// Control: native-only manager with identical setup succeeds.
+		ctrl := newKeeperRaceFixture(t)
+		ctrl.entryName.Store(entry)
+		ctrlExec := &keeperTestExecutor{provider: "claude", host: "api.anthropic.com"}
+		ctrl.manager.RegisterExecutor(ctrlExec)
+		ctrlAuth := ctrl.registerAuth(claudeAPIKeyAuth("cap-foreign-ctrl", "sk-ant-cap-foreign"), model)
+		ctrlTurn, ctrlQuote := ctrl.recordRow("caller-foreign", model, keeperpin.Messages, "sess-foreign", ctrlAuth, keeperWire(model, "api.anthropic.com", "signer-1", "", terms), entry)
+		ctrlRes, err := ctrl.manager.ExecuteKeeper(context.Background(), ctrlTurn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), ctrlQuote, nil)
+		if err != nil {
+			t.Fatalf("control ExecuteKeeper failed: %v", err)
+		}
+		ctrlRes.Finish()
+		if ctrlExec.sends.Load() != 1 {
+			t.Fatalf("control sends = %d, want 1", ctrlExec.sends.Load())
+		}
+
+		// Register native -> foreign -> restore native, then record a FRESH row
+		// under the post-restore authority so keeperCandidate's authority check
+		// passes and provimuxForeignTookPart is what blocks admission.
+		f := newKeeperRaceFixture(t)
+		f.entryName.Store(entry)
+		f.manager.RegisterExecutor(&keeperTestExecutor{provider: "claude", host: "api.anthropic.com"})
+		f.manager.RegisterExecutor(&keeperTestExecutor{provider: "claude", foreign: true, host: "api.anthropic.com"})
+		restored := &keeperTestExecutor{provider: "claude", foreign: false, host: "api.anthropic.com"}
+		f.manager.RegisterExecutor(restored)
+
+		saved := f.registerAuth(claudeAPIKeyAuth("cap-foreign-post-restore", "sk-ant-cap-foreign"), model)
+		freshTurn, freshQuote := f.recordRow("caller-foreign", model, keeperpin.Messages, "sess-foreign", saved, keeperWire(model, "api.anthropic.com", "signer-1", "", terms), entry)
+
+		f.manager.mu.RLock()
+		currentAuthority := f.manager.keeperAuthorityLocked()
+		f.manager.mu.RUnlock()
+		if currentAuthority != freshTurn.authority {
+			t.Fatalf("freshTurn authority %+v != current authority %+v", freshTurn.authority, currentAuthority)
+		}
+		if !f.manager.provimuxForeignTookPart(saved, restored) {
+			t.Fatal("expected provimuxForeignTookPart=true after foreign executor registration")
+		}
+
+		_, err = f.manager.ExecuteKeeper(context.Background(), freshTurn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), freshQuote, nil)
+		if !errors.Is(err, keeperpin.ErrRefused) {
+			t.Fatalf("post-restore fresh row err = %v, want ErrRefused", err)
+		}
+		if restored.execCalls.Load() != 0 || restored.sends.Load() != 0 {
+			t.Fatalf("restored executor called despite foreign mark: execCalls=%d sends=%d, want 0/0", restored.execCalls.Load(), restored.sends.Load())
 		}
 	})
 
@@ -1202,7 +1259,7 @@ func TestKeeperPinRevokedCapabilityRace(t *testing.T) {
 				<-start
 				for i := 0; i < 20; i++ {
 					_ = f.manager.AuthSupportsKeeperPin(saved, keeperpin.Messages)
-					res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, quote, nil)
+					res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), quote, nil)
 					if err == nil {
 						successes.Add(1)
 						res.Finish()
@@ -1239,7 +1296,7 @@ func TestKeeperPinExactSameModelAttributionRace(t *testing.T) {
 		turnA, quoteA := f.recordRow("caller-exact", modelA, keeperpin.Messages, "sess-exact", acct, wA, entry)
 
 		// Exact match attributes Statement + Winner to modelA.
-		res, err := f.manager.ExecuteKeeper(context.Background(), turnA, []string{"claude"}, executor.Request{Model: modelA}, executor.Options{}, quoteA, nil)
+		res, err := f.manager.ExecuteKeeper(context.Background(), turnA, []string{"claude"}, executor.Request{Model: modelA}, keeperTestOptions(), quoteA, nil)
 		if err != nil {
 			t.Fatalf("exact same-model ExecuteKeeper err = %v", err)
 		}
@@ -1254,7 +1311,7 @@ func TestKeeperPinExactSameModelAttributionRace(t *testing.T) {
 		// A turn for modelB on the same session cannot reuse modelA's row.
 		turnB := f.manager.ProvimuxKeeperTurn("caller-exact", modelB, keeperpin.Messages, session.KeeperIdentity{Family: "pi", Role: "root", Session: "sess-exact"}, true)
 		sendsBefore := exec.sends.Load()
-		_, err = f.manager.ExecuteKeeper(context.Background(), turnB, []string{"claude"}, executor.Request{Model: modelB}, executor.Options{}, quoteA, nil)
+		_, err = f.manager.ExecuteKeeper(context.Background(), turnB, []string{"claude"}, executor.Request{Model: modelB}, keeperTestOptions(), quoteA, nil)
 		if !errors.Is(err, keeperpin.ErrRefused) || exec.sends.Load() != sendsBefore {
 			t.Fatalf("cross-model turn: err=%v sends=%d->%d, want ErrRefused and no send", err, sendsBefore, exec.sends.Load())
 		}
@@ -1263,7 +1320,7 @@ func TestKeeperPinExactSameModelAttributionRace(t *testing.T) {
 		exec.wireFn = func(_ context.Context, _ *Auth, _ executor.Request, _ executor.Options) *keeperpin.Wire {
 			return keeperWire(modelB, "api.anthropic.com", "signer-1", "", keeperpin.Terms{Retention: "5m"})
 		}
-		_, err = f.manager.ExecuteKeeper(context.Background(), turnA, []string{"claude"}, executor.Request{Model: modelA}, executor.Options{}, quoteA, nil)
+		_, err = f.manager.ExecuteKeeper(context.Background(), turnA, []string{"claude"}, executor.Request{Model: modelA}, keeperTestOptions(), quoteA, nil)
 		if !errors.Is(err, keeperpin.ErrRefused) || exec.sends.Load() != sendsBefore {
 			t.Fatalf("wire model mismatch: err=%v sends=%d->%d, want ErrRefused and no send", err, sendsBefore, exec.sends.Load())
 		}
@@ -1272,7 +1329,7 @@ func TestKeeperPinExactSameModelAttributionRace(t *testing.T) {
 		// keeperWinner must return nil (never falsely attribute).
 		exec.wireFn = nil
 		exec.sentModel = func(_ executor.Request, _ *keeperpin.Wire) string { return modelB }
-		res, err = f.manager.ExecuteKeeper(context.Background(), turnA, []string{"claude"}, executor.Request{Model: modelA}, executor.Options{}, quoteA, nil)
+		res, err = f.manager.ExecuteKeeper(context.Background(), turnA, []string{"claude"}, executor.Request{Model: modelA}, keeperTestOptions(), quoteA, nil)
 		if err != nil {
 			t.Fatalf("ExecuteKeeper with mismatched observed body err = %v", err)
 		}
@@ -1335,7 +1392,7 @@ func TestKeeperPinExactSameModelAttributionRace(t *testing.T) {
 				go func(m string, tr *KeeperTurn, q keeperpin.Quote) {
 					defer wg.Done()
 					for i := 0; i < 15; i++ {
-						res, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: m}, executor.Options{}, q, nil)
+						res, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: m}, keeperTestOptions(), q, nil)
 						if errors.Is(err, keeperpin.ErrRefused) {
 							continue
 						}
@@ -1387,7 +1444,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 			makeAuth: func(id string) *Auth { return claudeAPIKeyAuth(id, "sk-ant-fp-1") },
 			terms:    keeperpin.Terms{Retention: "5m"},
 			run: func(_ *testing.T, f *keeperRaceFixture, _ *keeperTestExecutor, _ *Auth, _ *KeeperTurn, q keeperpin.Quote) error {
-				_, err := f.manager.ExecuteKeeper(context.Background(), nil, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), nil, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1400,7 +1457,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 			terms:    keeperpin.Terms{Retention: "5m"},
 			run: func(_ *testing.T, f *keeperRaceFixture, _ *keeperTestExecutor, _ *Auth, _ *KeeperTurn, q keeperpin.Quote) error {
 				empty := f.manager.ProvimuxKeeperTurn("caller-fp", model, keeperpin.Messages, session.KeeperIdentity{}, false)
-				_, err := f.manager.ExecuteKeeper(context.Background(), empty, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), empty, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1422,7 +1479,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 					Marker: a.ProvimuxAccountMarker(), Model: model, Entry: entry, Wire: w, Authority: tr.authority,
 				})
 				tr.Finish(true)
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1435,7 +1492,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 			terms:    keeperpin.Terms{Retention: "5m"},
 			run: func(_ *testing.T, f *keeperRaceFixture, _ *keeperTestExecutor, _ *Auth, tr *KeeperTurn, q keeperpin.Quote) error {
 				q.Marker = "a.aaaaaaaaaaaaaaaaaaaa"
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1450,7 +1507,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 				exec.beforeAdmit = func(_ context.Context, _ *Auth, _ *keeperpin.Attempt) {
 					f.entryName.Store("anthropic/other-entry")
 				}
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1465,7 +1522,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 				exec.wireFn = func(_ context.Context, _ *Auth, _ executor.Request, _ executor.Options) *keeperpin.Wire {
 					return keeperWire(model, "api.anthropic.com", "signer-1", "", keeperpin.Terms{Retention: "5m", Explicit: true})
 				}
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1480,7 +1537,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 				exec.wireFn = func(_ context.Context, _ *Auth, _ executor.Request, _ executor.Options) *keeperpin.Wire {
 					return keeperWire(model, "api.anthropic.com", "signer-1", "", keeperpin.Terms{Retention: "5m", Tier: "priority", Scope: "org", Key: "k1"})
 				}
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1492,7 +1549,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 			makeAuth: func(id string) *Auth { return claudeAPIKeyAuth(id, "sk-ant-fp-8") },
 			terms:    keeperpin.Terms{Retention: "5m"},
 			run: func(_ *testing.T, f *keeperRaceFixture, _ *keeperTestExecutor, _ *Auth, tr *KeeperTurn, q keeperpin.Quote) error {
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"codex"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"codex"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1503,9 +1560,12 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 			host:     "generativelanguage.googleapis.com",
 			makeAuth: func(id string) *Auth { return geminiAPIKeyAuth(id, "AIza-fp-prev") },
 			terms:    keeperpin.Terms{},
-			run: func(_ *testing.T, f *keeperRaceFixture, _ *keeperTestExecutor, _ *Auth, tr *KeeperTurn, q keeperpin.Quote) error {
+			run: func(t *testing.T, f *keeperRaceFixture, exec *keeperTestExecutor, _ *Auth, tr *KeeperTurn, q keeperpin.Quote) error {
 				req := executor.Request{Model: model, Payload: []byte(`{"previous_response_id":"resp_123"}`)}
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"gemini"}, req, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"gemini"}, req, keeperTestOptions(), q, nil)
+				if exec.execCalls.Load() != 0 {
+					t.Fatalf("previous_response_id reached executor: execCalls=%d, want 0", exec.execCalls.Load())
+				}
 				return err
 			},
 		},
@@ -1533,7 +1593,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 				exec.wireFn = func(_ context.Context, _ *Auth, _ executor.Request, _ executor.Options) *keeperpin.Wire {
 					return keeperWire(model, "api.anthropic.com", "signer-different", "", keeperpin.Terms{Retention: "5m"})
 				}
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1550,7 +1610,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 					w.Previous = "msg_unexpected"
 					return w
 				}
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1566,7 +1626,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 				exec.beforeAdmit = func(_ context.Context, _ *Auth, _ *keeperpin.Attempt) {
 					cancel()
 				}
-				_, err := f.manager.ExecuteKeeper(ctx, tr, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(ctx, tr, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1583,7 +1643,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 					f.manager.keeperAnswers.overflow = 1
 					f.manager.keeperAnswers.mu.Unlock()
 				}
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1598,7 +1658,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 				exec.prepareFn = func(_ context.Context, _ *Auth) (*Auth, error) {
 					return nil, errors.New("prepare failed")
 				}
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1613,7 +1673,7 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 				exec.beforeAdmit = func(_ context.Context, _ *Auth, attempt *keeperpin.Attempt) {
 					attempt.Admit = nil
 				}
-				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, executor.Options{}, q, nil)
+				_, err := f.manager.ExecuteKeeper(context.Background(), tr, []string{"claude"}, executor.Request{Model: model}, keeperTestOptions(), q, nil)
 				return err
 			},
 		},
@@ -1629,6 +1689,9 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 			acct := f.registerAuth(tc.makeAuth("fp-"+tc.name), model)
 			wire := keeperWire(model, tc.host, "signer-1", "", tc.terms)
 			turn, quote := f.recordRow("caller-fp", model, tc.protocol, "sess-fp", acct, wire, entry)
+			exec.wireFn = func(_ context.Context, _ *Auth, _ executor.Request, _ executor.Options) *keeperpin.Wire {
+				return keeperWire(model, tc.host, "signer-1", "", tc.terms)
+			}
 
 			err := tc.run(t, f, exec, acct, turn, quote)
 			if !errors.Is(err, keeperpin.ErrRefused) {
@@ -1639,4 +1702,45 @@ func TestKeeperPinFailedProofsSendNothing(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("responses_gemini_previous_response_id_control", func(t *testing.T) {
+		const geminiModel = "gemini-2.5-pro"
+		const geminiEntry = "google/gemini-2.5-pro"
+		terms := keeperpin.Terms{}
+
+		f := newKeeperRaceFixture(t)
+		f.entryName.Store(geminiEntry)
+		exec := &keeperTestExecutor{provider: "gemini", host: "generativelanguage.googleapis.com"}
+		exec.wireFn = func(_ context.Context, _ *Auth, _ executor.Request, _ executor.Options) *keeperpin.Wire {
+			return keeperWire(geminiModel, "generativelanguage.googleapis.com", "signer-1", "", terms)
+		}
+		f.manager.RegisterExecutor(exec)
+
+		acct := f.registerAuth(geminiAPIKeyAuth("fp-gemini-prev-ctrl", "AIza-fp-prev-ctrl"), geminiModel)
+		wire := keeperWire(geminiModel, "generativelanguage.googleapis.com", "signer-1", "", terms)
+		turn, quote := f.recordRow("caller-fp-ctrl", geminiModel, keeperpin.Responses, "sess-fp-ctrl", acct, wire, geminiEntry)
+
+		// Control without previous_response_id succeeds and sends once.
+		res, err := f.manager.ExecuteKeeper(context.Background(), turn, []string{"gemini"}, executor.Request{Model: geminiModel, Payload: []byte(`{"input":"hello"}`)}, keeperTestOptions(), quote, nil)
+		if err != nil {
+			t.Fatalf("Gemini Responses control without previous_response_id failed: %v", err)
+		}
+		if res.Winner == nil || res.Winner.AuthID != acct.ID || res.Winner.Model != geminiModel {
+			t.Fatalf("unexpected Gemini control winner: %+v", res.Winner)
+		}
+		res.Finish()
+		if exec.execCalls.Load() != 1 || exec.sends.Load() != 1 {
+			t.Fatalf("control execCalls=%d sends=%d, want 1/1", exec.execCalls.Load(), exec.sends.Load())
+		}
+
+		// Same turn, quote, and matching terms with previous_response_id refuses
+		// at protocol.previous with zero additional executor calls or sends.
+		_, err = f.manager.ExecuteKeeper(context.Background(), turn, []string{"gemini"}, executor.Request{Model: geminiModel, Payload: []byte(`{"previous_response_id":"resp_123"}`)}, keeperTestOptions(), quote, nil)
+		if !errors.Is(err, keeperpin.ErrRefused) {
+			t.Fatalf("Gemini Responses with previous_response_id err = %v, want ErrRefused", err)
+		}
+		if exec.execCalls.Load() != 1 || exec.sends.Load() != 1 {
+			t.Fatalf("previous_response_id invoked executor: execCalls=%d sends=%d, want unchanged 1/1", exec.execCalls.Load(), exec.sends.Load())
+		}
+	})
 }
