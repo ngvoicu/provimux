@@ -5,6 +5,46 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.33-pmx.1 (2026-12-21)
+
+- **CLIProxyAPI v8.1.33.** The rebase keeps configured models' inherited context and output
+  limits alongside upstream's suffix-stripped lookup and inheritance of modalities and
+  generation methods. The limit rules now live in `provimux_configured_limits.go`.
+- **Google AI Ultra.** Provimux reads the held `google-ai-ultra` V3 plan using the same
+  21-provider selection as the readings client. It discovers `gemini-helium` and future
+  eligible Ultra models automatically, without editing upstream's `models.json`.
+- **Ultra alias change.** V3 discovery replaces the rolling name `gemini-flash-lite-latest`
+  with the canonical `gemini-3.5-flash-lite`. Update clients to use the canonical name or
+  add the following alias to `config.yaml`. The alias stays pinned to Flash-Lite 3.5 even
+  when the vendor changes its latest model. Setting `fork: true` keeps both names available.
+
+  ```yaml
+  oauth:
+    model-alias:
+      google-ultra:
+        - name: gemini-3.5-flash-lite
+          alias: gemini-flash-lite-latest
+          fork: true
+  ```
+
+  For a legacy flat configuration, use this equivalent `oauth-model-alias` entry instead.
+
+  ```yaml
+  oauth-model-alias:
+    google-ultra:
+      - name: gemini-3.5-flash-lite
+        alias: gemini-flash-lite-latest
+        fork: true
+  ```
+
+- **Live-first discovery.** Native Gemini `generateContent` API keys without configured
+  model rows and Claude OAuth logins skip static catalog list calls when they hold a valid,
+  complete live list. They load the catalog on demand at cold start, when offline without
+  a usable list, or to filter a sparse list.
+- **Dispatch checks.** Before the initial send, a `401` retry or stream bootstrap, Provimux
+  rechecks the credential, registration epoch, model availability, account identity and
+  route. A withdrawn model or replaced account stops the attempt.
+
 ## v8.1.25-pmx.4 (2026-12-20)
 
 - **Keeper pins for Responses.** `POST /v1/provimux/keeper/responses` can pin a request to the OpenAI
