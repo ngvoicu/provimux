@@ -5,6 +5,18 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.33-pmx.2 (2026-12-21)
+
+- **API key attribution.** Provimux now generates its host table offline from the
+  reviewed providers.dev dataset `ab4293f04233061e`. The same nine hosts map to
+  eight providers, including both `api.together.ai` and `api.together.xyz`.
+- **Hostname checks.** Forecasts and answer attribution reject non-ASCII hostnames
+  before converting letters to lowercase. Unicode lookalikes can no longer match
+  a provider's ASCII hostname.
+- **Keeper pins.** The authentication code now separates protocol handling, pin
+  storage and request execution. New tests exercise concurrent access and lock
+  timing under Go's race detector (`-race`).
+
 ## v8.1.33-pmx.1 (2026-12-21)
 
 - **CLIProxyAPI v8.1.33.** The rebase keeps configured models' inherited context and output
