@@ -61,6 +61,52 @@ func (info KeeperCodexRequest) Do(client *http.Client, req *http.Request, attemp
 	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove, fresh: fresh}.do(client, req, attempt)
 }
 
+// KeeperMoonshotRequest proves the compat executor's final Chat Completions
+// request, after all configured payload rules and header overrides.
+type KeeperMoonshotRequest struct {
+	Auth   *coreauth.Auth
+	Config *config.Config
+	Body   []byte
+	Track  func(*http.Client) *http.Client
+}
+
+func (info KeeperMoonshotRequest) Do(client *http.Client, req *http.Request) (*http.Response, error) {
+	attempt := keeperpin.CurrentAttempt(req.Context())
+	if attempt == nil {
+		return client.Do(req)
+	}
+	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove,
+		allowProxy: keeperpin.MoonshotDirect,
+		fresh: func(proxyutil.Setting) http.RoundTripper {
+			return newKeeperOpenAITransport(proxyutil.Setting{Mode: proxyutil.ModeDirect})
+		},
+	}.do(client, req, attempt)
+}
+
+func (info KeeperMoonshotRequest) prove(req *http.Request) *keeperpin.Wire {
+	if !coreauth.KeeperMoonshotAPIKey(info.Auth) || req.Method != http.MethodPost || req.URL == nil ||
+		req.Host != req.URL.Host || len(keeperpin.Values(req.Header, "Host")) != 0 {
+		return nil
+	}
+	base := strings.TrimSuffix(strings.TrimSpace(info.Auth.Attributes["base_url"]), "/")
+	if req.URL.User != nil || req.URL.Opaque != "" || req.URL.String() != base+"/chat/completions" ||
+		!keeperBearer(req.Header, strings.TrimSpace(info.Auth.Attributes[coreauth.AttributeAPIKey])) ||
+		len(keeperpin.Values(req.Header, "Chatgpt-Account-Id")) != 0 {
+		return nil
+	}
+	body, valid := keeperpin.MoonshotPayload(info.Body)
+	model, modelRead := coreexecutor.ProvimuxPreparedModel(req)
+	if !valid || !modelRead || body.Get("model").Type != ojson.String || body.Get("model").String() != model {
+		return nil
+	}
+	key := body.Get("prompt_cache_key")
+	if key.Exists() && key.Type != ojson.String {
+		return nil
+	}
+	return &keeperpin.Wire{Model: model, Host: keeperpin.MoonshotHost, Signer: "authorization",
+		Terms: keeperpin.Terms{Key: strings.Clone(key.String())}}
+}
+
 // KeeperGeminiRequest is the Gemini executor's keeper boundary: a Gemini API
 // key's generateContent POST to Google's Gemini API, streamed or not.
 type KeeperGeminiRequest struct {
@@ -84,6 +130,8 @@ type keeperWire struct {
 	cfg   *config.Config
 	track func(*http.Client) *http.Client
 	prove func(*http.Request) *keeperpin.Wire
+	// A provider may also disallow an inherited environment proxy.
+	allowProxy func(proxyutil.Setting) bool
 	// fresh builds the single-use transport of a guarded send.
 	fresh func(proxyutil.Setting) http.RoundTripper
 }
@@ -95,7 +143,7 @@ func (w keeperWire) do(client *http.Client, req *http.Request, attempt *keeperpi
 	proxy, proxyErr := proxyutil.Parse(effectiveProxyURL(ctx, w.cfg, w.auth))
 	trusted := proxyErr == nil && proxy.Mode != proxyutil.ModeProxy && (injected == nil || proxy.Mode == proxyutil.ModeDirect || testing.Testing())
 	var wire *keeperpin.Wire
-	if trusted {
+	if trusted && (w.allowProxy == nil || w.allowProxy(proxy)) {
 		wire = w.prove(req)
 	}
 	if attempt.Admit == nil {
@@ -231,6 +279,16 @@ func keeperPlainJSON(headers http.Header) bool {
 	return err == nil && media == "application/json"
 }
 
+func keeperBearer(header http.Header, secret string) bool {
+	for _, name := range []string{"Proxy-Authorization", "Cookie", "X-Api-Key", "Api-Key", "OpenAI-Organization", "OpenAI-Project", keeperpin.Header} {
+		if len(keeperpin.Values(header, name)) != 0 {
+			return false
+		}
+	}
+	bearers := keeperpin.Values(header, "Authorization")
+	return len(bearers) == 1 && subtle.ConstantTimeCompare([]byte(bearers[0]), []byte("Bearer "+secret)) == 1 && keeperPlainJSON(header)
+}
+
 // prove accepts one Responses POST to the credential's own endpoint, signed by
 // exactly its token and with no organization, project or session override: an
 // API key's to OpenAI's API with no ChatGPT account, a login's to the ChatGPT
@@ -248,10 +306,8 @@ func (info KeeperCodexRequest) prove(req *http.Request) *keeperpin.Wire {
 	if hosts := keeperpin.Values(req.Header, "Host"); len(hosts) > 1 || (len(hosts) == 1 && !keeperHost(hosts[0], host)) {
 		return nil
 	}
-	for _, name := range []string{"Proxy-Authorization", "Cookie", "X-Api-Key", "Api-Key", "OpenAI-Organization", "OpenAI-Project", keeperpin.Header} {
-		if len(keeperpin.Values(req.Header, name)) != 0 {
-			return nil
-		}
+	if !keeperBearer(req.Header, info.Secret) {
+		return nil
 	}
 	// A login's token works in each of its workspaces, which can bill apart:
 	// the wire names the one this send went to.
@@ -263,10 +319,6 @@ func (info KeeperCodexRequest) prove(req *http.Request) *keeperpin.Wire {
 		}
 		workspace = info.AccountID
 	} else if len(accounts) != 0 {
-		return nil
-	}
-	bearers := keeperpin.Values(req.Header, "Authorization")
-	if len(bearers) != 1 || subtle.ConstantTimeCompare([]byte(bearers[0]), []byte("Bearer "+info.Secret)) != 1 || !keeperPlainJSON(req.Header) {
 		return nil
 	}
 	body, valid := keeperpin.Object(info.Body)
