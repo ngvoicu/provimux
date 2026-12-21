@@ -284,19 +284,6 @@ func provimuxLimitsOf(info *registry.ModelInfo, published bool) provimuxLimits {
 	return provimuxLimits{Context: provimuxPositive(window), Output: provimuxPositive(output)}
 }
 
-func provimuxReasoningOf(support *registry.ThinkingSupport) *provimuxReasoning {
-	if support == nil {
-		return nil
-	}
-	reasoning := &provimuxReasoning{Levels: append([]string{}, support.Levels...)}
-	if support.Min != 0 || support.Max != 0 || support.ZeroAllowed || support.DynamicAllowed {
-		reasoning.Budget = &provimuxReasoningBudget{
-			Min: support.Min, Max: support.Max, ZeroAllowed: support.ZeroAllowed, DynamicAllowed: support.DynamicAllowed,
-		}
-	}
-	return reasoning
-}
-
 // provimuxRecordedCooldownOf carries a recorded cooldown's codes and times; never a provider's text.
 func provimuxRecordedCooldownOf(view coreauth.CooldownView) *provimuxRecordedCooldown {
 	cooldown := &provimuxRecordedCooldown{
