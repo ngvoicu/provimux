@@ -63,7 +63,7 @@ func (m *Manager) keeperCandidate(ctx context.Context, protocol keeperProtocol, 
 	a := m.auths[id]
 	exec, found := m.executorLocked(provider)
 	hooks := provimuxAnswerEntry.Load()
-	if !found || hooks == nil || hooks.kind(exec) != provider || !keeperPinnable(hooks, protocol, provider, a) ||
+	if !found || hooks == nil || hooks.kind(exec) != keeperKind(provider) || !keeperPinnable(hooks, protocol, provider, a) ||
 		m.provimuxForeignTookPart(a, exec) || isAuthDisabled(a) ||
 		!authSelectionEligibilityForRequest(ctx, opts).allows(a, model) || authWeight(a) <= 0 ||
 		slices.Contains(homeExcludedAuthIDsFromMetadata(opts.Metadata), id) ||
@@ -171,6 +171,12 @@ func (m *Manager) ExecuteKeeper(ctx context.Context, turn *KeeperTurn, providers
 	}
 	m.mu.RUnlock()
 	if !ok || !keeperCredentialMatches(current, row) {
+		return out, keeperpin.ErrRefused
+	}
+	// A compat quote must also match the one unambiguous entry the model
+	// list could have named before the answer, with known cache additions.
+	if keeperKind(provider) == "openai-compatibility" && (quote.Entry != "moonshotai/"+row.winner.Model ||
+		m.ProvimuxExpectedEntry(current, routeModel) != quote.Entry || m.ProvimuxAdds(current, routeModel) == nil) {
 		return out, keeperpin.ErrRefused
 	}
 	execCtx := m.WithAuthTransport(ctx, current)

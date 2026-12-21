@@ -6,12 +6,14 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 )
 
 // keeperProtocol is what differs between the protocols a keeper pins
 // (keeper-pin.md, "Responses").
 type keeperProtocol struct {
-	// providers maps each executor and scheduling provider whose credentials
+	// providers maps each built-in executor kind whose credentials
 	// the protocol pins to its vouch, which refuses, before anything is
 	// prepared, a credential whose sends could take another path than the one
 	// its wire proof covers.
@@ -40,8 +42,9 @@ var keeperProtocols = map[string]keeperProtocol{
 	// Gemini API has no continuation, so a pin cannot prove the one it asks for.
 	keeperpin.Responses: {
 		providers: map[string]func(*Auth) bool{
-			"codex":  keeperCodexHTTP,
-			"gemini": keeperGeminiAPIKey,
+			"codex":                keeperCodexHTTP,
+			"gemini":               keeperGeminiAPIKey,
+			"openai-compatibility": KeeperMoonshotAPIKey,
 		},
 		previous: func(payload []byte) (string, bool) {
 			return "", !ojson.GetBytesNoCopy(payload, "previous_response_id").Exists()
@@ -87,6 +90,15 @@ func keeperGeminiAPIKey(a *Auth) bool {
 		(baseURL == "" || baseURL == "https://generativelanguage.googleapis.com")
 }
 
+// The executor type is shared across compat providers. Lookup, scheduling
+// and the row's provider still use the full, user-specific executor key.
+func keeperKind(provider string) string {
+	if provider == util.OpenAICompatibleProviderKey(provider) {
+		return "openai-compatibility"
+	}
+	return provider
+}
+
 // keeperProvider is the executor and scheduling provider of a's sends.
 func keeperProvider(a *Auth) string {
 	return canonicalSchedulingProvider(executorKeyFromAuth(a))
@@ -97,7 +109,7 @@ func keeperProvider(a *Auth) string {
 // plugin made or changed and that the protocol vouches for. It reads only the
 // credential, so a model list states it per account.
 func keeperPinnable(hooks *provimuxEntryHooks, protocol keeperProtocol, provider string, a *Auth) bool {
-	vouch, pinned := protocol.providers[provider]
+	vouch, pinned := protocol.providers[keeperKind(provider)]
 	return pinned && hooks != nil && a != nil && keeperProvider(a) == provider && hooks.vouch(a) && vouch(a)
 }
 
@@ -105,6 +117,23 @@ func keeperPinnable(hooks *provimuxEntryHooks, protocol keeperProtocol, provider
 // protocol-3 model list advertises it on a's account row.
 func (m *Manager) AuthSupportsKeeperPin(a *Auth, protocol string) bool {
 	spec, known := keeperProtocols[protocol]
-	return m != nil && known && a != nil && logging.ProvimuxAnsweredBy() &&
-		keeperPinnable(provimuxAnswerEntry.Load(), spec, keeperProvider(a), a)
+	hooks := provimuxAnswerEntry.Load()
+	if m == nil || !known || a == nil || !logging.ProvimuxAnsweredBy() || !keeperPinnable(hooks, spec, keeperProvider(a), a) {
+		return false
+	}
+	if keeperKind(keeperProvider(a)) != "openai-compatibility" {
+		return true
+	}
+	exec := m.ProvimuxServingExecutor(a)
+	if exec == nil || hooks.kind(exec) != "openai-compatibility" || m.HomeEnabled() || m.ProvimuxAdds(a, "") == nil {
+		return false
+	}
+	// Listing has no request override. The executor checks the effective
+	// request, account or global setting again at the actual send.
+	proxyURL := strings.TrimSpace(a.ProxyURL)
+	if cfg := m.runtimeConfigSnapshot(); proxyURL == "" && cfg != nil {
+		proxyURL = cfg.ProxyURL
+	}
+	proxy, err := proxyutil.Parse(proxyURL)
+	return err == nil && keeperpin.MoonshotDirect(proxy)
 }
