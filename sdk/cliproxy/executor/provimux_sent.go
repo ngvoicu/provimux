@@ -126,6 +126,10 @@ type provimuxSentObserver struct {
 func (o *provimuxSentObserver) RoundTrip(req *http.Request) (*http.Response, error) {
 	own := provimuxSentLogOf(req.Context())
 	observed := provimuxObserveRequest(req)
+	if req.URL != nil && req.URL.User != nil {
+		// Hostname alone would discard userinfo from the sent authority.
+		observed.untrusted = true
+	}
 	if own != o.log {
 		// A request on another context than the attempt's (a detached one): it is not known to be the attempt's
 		// own, and no entry is named for it.
