@@ -108,12 +108,13 @@ func (t *keeperAnswerTable) syncAuthority(authority keeperAuthority) {
 }
 
 // liveRow returns the current row for turn if the table's authority still
-// matches, the row is live at now, and match accepts it.
-func (t *keeperAnswerTable) liveRow(turn *KeeperTurn, cfg *internalconfig.Config, match func(*keeperRow) bool) *keeperRow {
+// matches, the row is live at now, and match accepts it. configSnapshot is
+// sampled under t.mu so a TTL reduction cannot race past a stale snapshot.
+func (t *keeperAnswerTable) liveRow(turn *KeeperTurn, configSnapshot func() *internalconfig.Config, match func(*keeperRow) bool) *keeperRow {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	row := t.rows[turn.key]
-	if t.authority != turn.authority || !keeperLive(row, cfg, time.Now()) || !match(row) {
+	if t.authority != turn.authority || !keeperLive(row, configSnapshot(), time.Now()) || !match(row) {
 		return nil
 	}
 	return row
@@ -122,10 +123,10 @@ func (t *keeperAnswerTable) liveRow(turn *KeeperTurn, cfg *internalconfig.Config
 // admitRow performs the final table-side admission check under t.mu after the
 // caller has already validated credential, model, billing, and thread-owner
 // state. onAdmit runs while t.mu is held only when admission succeeds.
-func (t *keeperAnswerTable) admitRow(turn *KeeperTurn, row *keeperRow, cfg *internalconfig.Config, ctx context.Context, onAdmit func()) bool {
+func (t *keeperAnswerTable) admitRow(turn *KeeperTurn, row *keeperRow, configSnapshot func() *internalconfig.Config, ctx context.Context, onAdmit func()) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.authority != turn.authority || t.overflow != 0 || t.rows[turn.key] != row || !keeperLive(row, cfg, time.Now()) || ctx.Err() != nil {
+	if t.authority != turn.authority || t.overflow != 0 || t.rows[turn.key] != row || !keeperLive(row, configSnapshot(), time.Now()) || ctx.Err() != nil {
 		return false
 	}
 	for pending := range t.pending {
@@ -197,7 +198,7 @@ func (t *KeeperTurn) Finish(success bool) {
 		return
 	}
 	winner := t.winner.Load()
-	if t.key.Identity.Session == "" || winner == nil || winner.Authority != t.authority || winner.Wire == nil || !winner.Wire.ValidTerminal.Load() {
+	if t.key.Identity.Session == "" || winner == nil || winner.Authority != t.authority || !winner.Wire.ValidTerminal.Load() {
 		for key := range book.rows {
 			if t.key.conflicts(key) {
 				delete(book.rows, key)
