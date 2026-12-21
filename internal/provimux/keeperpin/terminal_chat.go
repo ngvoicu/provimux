@@ -25,7 +25,7 @@ type ChatCompletionStream struct {
 
 func (s *ChatCompletionStream) accept(raw []byte) bool {
 	value, ok := Object(raw)
-	if !ok || hasField(value, "error", receipt) {
+	if !ok || hasField(value, "error", receipt, billingReceipt, answeredReceipt) {
 		return false
 	}
 	choices := value.Get("choices")
