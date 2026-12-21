@@ -24,7 +24,7 @@ func TestChatCompletionObject(t *testing.T) {
 		strings.Replace(good, `"usage"`, `"other"`, 1),
 		strings.Replace(good, `"prompt_tokens":12`, `"prompt_tokens":"12"`, 1),
 		strings.Replace(good, `"index":0`, `"index":0,"error":null`, 1),
-		strings.Replace(good, `"index":0`, `"index":0,"message":{"provimux_account":{}}`, 1),
+		strings.Replace(good, `"index":0`, `"index":0,"message":{"provimux_answered_attempt":{}}`, 1),
 		strings.Replace(good, `"index":0`, `"index":0},{"index":0`, 1),
 	} {
 		if ChatCompletionObject([]byte(bad)) {

@@ -718,7 +718,7 @@ func TestKeeperPinMarkerCollisionRace(t *testing.T) {
 }
 
 // Config turnover, any pinned provider's executor revision change (Claude,
-// Codex, Gemini), or TTL expiration (pre-check or mid-flight) must invalidate
+// Codex, Gemini, compat), or TTL expiration (pre-check or mid-flight) must invalidate
 // authority and refuse with zero upstream sends.
 func TestKeeperPinExpiredAuthorityRace(t *testing.T) {
 	const model = "claude-sonnet-4-6"
@@ -751,6 +751,18 @@ func TestKeeperPinExpiredAuthorityRace(t *testing.T) {
 				name: "other_pinned_provider_gemini_executor_turnover",
 				expire: func(m *Manager) {
 					m.RegisterExecutor(&keeperTestExecutor{provider: "gemini", host: "generativelanguage.googleapis.com"})
+				},
+			},
+			{
+				name: "compat_executor_turnover",
+				expire: func(m *Manager) {
+					m.RegisterExecutor(&keeperTestExecutor{provider: "openai-compatible-my-kimi"})
+				},
+			},
+			{
+				name: "compat_executor_removal",
+				expire: func(m *Manager) {
+					m.UnregisterExecutor("openai-compatible-my-kimi")
 				},
 			},
 			{

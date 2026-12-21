@@ -16,7 +16,7 @@ import (
 // keeperAuthority is one authority for every protocol's rows: a change to the
 // configuration or to any pinned provider's executor clears the whole table.
 type keeperAuthority struct {
-	Config, Claude, Codex, Gemini uint64
+	Config, Claude, Codex, Gemini, Compat uint64
 }
 
 type keeperKey struct {
@@ -57,6 +57,7 @@ const keeperCapacity = 4096
 //     Manager.configCooldownMu -> Manager.mu -> session thread-owner lock -> mu.
 type keeperAnswerTable struct {
 	configGeneration uint64 // guarded by Manager.mu
+	compatRevision   uint64 // all dynamic compat keys, guarded by Manager.mu
 	mu               sync.Mutex
 	authority        keeperAuthority
 	rows             map[keeperKey]*keeperRow
@@ -95,6 +96,7 @@ func (m *Manager) keeperAuthorityLocked() keeperAuthority {
 		Claude: m.executorRevisions["claude"],
 		Codex:  m.executorRevisions["codex"],
 		Gemini: m.executorRevisions["gemini"],
+		Compat: m.keeperAnswers.compatRevision,
 	}
 }
 
