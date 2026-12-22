@@ -467,8 +467,8 @@ func decodeCodexUpstreamResponse(resp *http.Response) error {
 
 // codexKeeperRequest is the keeper boundary of a main Responses send. A login's
 // proof checks the workspace its Chatgpt-Account-Id header names.
-func codexKeeperRequest(auth *cliproxyauth.Auth, cfg *config.Config, secret string, body []byte, track func(*http.Client) *http.Client) helps.KeeperCodexRequest {
-	keeper := helps.KeeperCodexRequest{Auth: auth, Config: cfg, Secret: secret, Body: body, Track: track, Login: !codexAuthUsesAPIKey(auth)}
+func codexKeeperRequest(auth *cliproxyauth.Auth, cfg *config.Config, secret string, doc *ojson.Doc, track func(*http.Client) *http.Client) helps.KeeperCodexRequest {
+	keeper := helps.KeeperCodexRequest{Auth: auth, Config: cfg, Secret: secret, Doc: doc, Track: track, Login: !codexAuthUsesAPIKey(auth)}
 	if keeper.Login && auth != nil {
 		keeper.AccountID, _ = auth.Metadata["account_id"].(string)
 	}

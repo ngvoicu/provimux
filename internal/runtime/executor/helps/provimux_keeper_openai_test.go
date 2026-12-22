@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 )
 
@@ -22,7 +23,7 @@ func keeperOpenAIRequest(t *testing.T, target, body string) *http.Request {
 }
 
 func TestKeeperCodexRequestProve(t *testing.T) {
-	info := KeeperCodexRequest{Secret: "sk-fixture", Body: []byte(keeperOpenAIBody)}
+	info := KeeperCodexRequest{Secret: "sk-fixture", Doc: ojson.NewDoc([]byte(keeperOpenAIBody))}
 	wire := info.prove(keeperOpenAIRequest(t, "https://api.openai.com/v1/responses", keeperOpenAIBody))
 	if wire == nil || wire.Model != "gpt-5.5" || wire.Signer != "authorization" ||
 		wire.Terms != (keeperpin.Terms{Retention: "24h", Explicit: true, Key: "session-1", Tier: "priority"}) {
@@ -53,7 +54,7 @@ func TestKeeperCodexRequestProve(t *testing.T) {
 			t.Errorf("%s: proved %+v", name, wire)
 		}
 	}
-	if wire := (KeeperCodexRequest{Body: []byte(keeperOpenAIBody)}).prove(keeperOpenAIRequest(t, "https://api.openai.com/v1/responses", keeperOpenAIBody)); wire != nil {
+	if wire := (KeeperCodexRequest{Doc: ojson.NewDoc([]byte(keeperOpenAIBody))}).prove(keeperOpenAIRequest(t, "https://api.openai.com/v1/responses", keeperOpenAIBody)); wire != nil {
 		t.Errorf("a credential without a key proved %+v", wire)
 	}
 }
@@ -72,13 +73,13 @@ func TestKeeperCodexRequestTerms(t *testing.T) {
 		"a numeric cache key":       {`{"model":"gpt-5.5","prompt_cache_key":1}`, false},
 		"a numeric tier":            {`{"model":"gpt-5.5","service_tier":1}`, false},
 	} {
-		info := KeeperCodexRequest{Secret: "sk-fixture", Body: []byte(tc.body)}
+		info := KeeperCodexRequest{Secret: "sk-fixture", Doc: ojson.NewDoc([]byte(tc.body))}
 		wire := info.prove(keeperOpenAIRequest(t, "https://api.openai.com/v1/responses", tc.body))
 		if (wire != nil) != tc.ok {
 			t.Errorf("%s: proved=%v, want %v", name, wire != nil, tc.ok)
 		}
 	}
-	if wire := (KeeperCodexRequest{Secret: "sk-fixture", Body: []byte(`{"model":"gpt-5.5"}`)}).prove(
+	if wire := (KeeperCodexRequest{Secret: "sk-fixture", Doc: ojson.NewDoc([]byte(`{"model":"gpt-5.5"}`))}).prove(
 		keeperOpenAIRequest(t, "https://API.OPENAI.COM:443/v1/responses", `{"model":"gpt-5.5"}`)); wire == nil || wire.Terms != (keeperpin.Terms{}) {
 		t.Fatalf("default port and no terms: %+v", wire)
 	}
@@ -99,7 +100,7 @@ func keeperLoginRequest(t *testing.T, target string) *http.Request {
 
 func TestKeeperCodexRequestProveLogin(t *testing.T) {
 	const backend = "https://chatgpt.com/backend-api/codex/responses"
-	info := KeeperCodexRequest{Secret: "token-login", Login: true, AccountID: "workspace-1", Body: []byte(keeperLoginBody)}
+	info := KeeperCodexRequest{Secret: "token-login", Login: true, AccountID: "workspace-1", Doc: ojson.NewDoc([]byte(keeperLoginBody))}
 	wire := info.prove(keeperLoginRequest(t, backend))
 	if wire == nil || wire.Model != "gpt-5.5" || wire.Host != "chatgpt.com" || wire.Signer != "authorization" ||
 		wire.Workspace != "workspace-1" || wire.Terms != (keeperpin.Terms{Key: "session-1"}) {
@@ -146,22 +147,22 @@ func TestKeeperCodexRequestProveLogin(t *testing.T) {
 		"a previous response": `{"model":"gpt-5.5","previous_response_id":"resp_1"}`,
 	} {
 		login := info
-		login.Body = []byte(body)
+		login.Doc = ojson.NewDoc([]byte(body))
 		if wire := login.prove(keeperLoginRequest(t, backend)); wire != nil {
 			t.Errorf("%s: proved %+v", name, wire)
 		}
 	}
 	for name, other := range map[string]KeeperCodexRequest{
-		"a login without a workspace": {Secret: "token-login", Login: true, Body: []byte(keeperLoginBody)},
-		"a login without a token":     {Login: true, AccountID: "workspace-1", Body: []byte(keeperLoginBody)},
-		"an API key":                  {Secret: "token-login", Body: []byte(keeperLoginBody)},
+		"a login without a workspace": {Secret: "token-login", Login: true, Doc: ojson.NewDoc([]byte(keeperLoginBody))},
+		"a login without a token":     {Login: true, AccountID: "workspace-1", Doc: ojson.NewDoc([]byte(keeperLoginBody))},
+		"an API key":                  {Secret: "token-login", Doc: ojson.NewDoc([]byte(keeperLoginBody))},
 	} {
 		if wire := other.prove(keeperLoginRequest(t, backend)); wire != nil {
 			t.Errorf("%s: proved %+v", name, wire)
 		}
 	}
 	// An API key's own request still proves, and names OpenAI's host.
-	if wire := (KeeperCodexRequest{Secret: "sk-fixture", Body: []byte(keeperOpenAIBody)}).prove(
+	if wire := (KeeperCodexRequest{Secret: "sk-fixture", Doc: ojson.NewDoc([]byte(keeperOpenAIBody))}).prove(
 		keeperOpenAIRequest(t, "https://api.openai.com/v1/responses", keeperOpenAIBody)); wire == nil || wire.Host != "api.openai.com" || wire.Workspace != "" {
 		t.Fatalf("API key wire host: %+v", wire)
 	}

@@ -242,7 +242,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		}
 	}
 	httpResp, err := doCodexRequestWithDoc(helps.StreamRequestClient{Client: httpClient}, httpReq, doc, prepareHeaders, responseReady,
-		codexKeeperRequest(auth, e.cfg, apiKey, docBytes(doc), reporter.TrackHTTPClientRoundTripOnly))
+		codexKeeperRequest(auth, e.cfg, apiKey, doc, reporter.TrackHTTPClientRoundTripOnly))
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return nil, err
