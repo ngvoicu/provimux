@@ -1160,8 +1160,8 @@ preparePayload:
 		return nil, err
 	}
 	helps.FinalizePayloadDoc(ctx, doc)
-	effort.Seal(doc)
 	body := doc.Bytes()
+	effort.Seal(ojson.NewDoc(body)) // not doc: reading its edited input would build the body twice
 	if errMarker := helps.ValidateCodexSessionInstructionMarker(body, from); errMarker != nil {
 		return nil, errMarker
 	}
