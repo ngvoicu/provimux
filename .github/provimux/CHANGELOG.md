@@ -5,6 +5,23 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.36-pmx.1 (2026-12-23)
+
+- **CLIProxyAPI v8.1.36.** The base moves from v8.1.33. It adds Claude Opus 5.6 and Sonnet 5.6,
+  holds less memory during streamed Responses, moves a WebSocket conversation to another account
+  after a quota error, and checks a configuration without starting the gateway (`-check-config`).
+- **Keeper pins for Moonshot.** `POST /v1/provimux/keeper/responses` can pin a request to the Moonshot
+  API key that answered the conversation. The key belongs to an OpenAI-compatible entry whose base URL
+  is `https://api.moonshot.ai/v1`. An entry with extra headers or behind a proxy gets no pin.
+- **Keeper pins for Codex.** The gateway now reads the request body for its proof once, just before the
+  send, because the new base lets go of a streamed body afterwards. After the answer it checks the
+  address, credential, workspace and encoding again. A redirect or a failed answer still sets no pin.
+- **`models.only-virtual-models` and plugins.** The model catalog that CLIProxyAPI now offers to plugins
+  leaves out the models this setting hides, like every other model list.
+- **Less memory.** A Codex turn sent over a WebSocket no longer builds its request body twice, which
+  matters most for turns with images. After a Claude answer, the record a Keeper pin uses no longer
+  keeps the whole request in memory.
+
 ## v8.1.33-pmx.3 (2026-12-22)
 
 - **Guarded Responses streams.** Provimux now ends each server-sent event
