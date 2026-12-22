@@ -77,6 +77,8 @@ var namesRegistryReaders = map[string]string{
 	"sdk/api/handlers/openai/codex_client_models.go codexClientModelsResponse GetModelProviders":                                                                        "list", // a method value: metadata of the ids of the gated list
 	"internal/client/musecode/relay.go metaCandidateModels GetModelsForClient":                                                                                          "no client name",
 	"internal/pluginhost/adapters_executors.go modelHasNativeExecutor GetModelProviders":                                                                                "after the door",
+	"internal/pluginhost/model_catalog_callbacks.go handleHostModelCatalog GetAvailableModelCatalog":                                                                    "list", // 8.1.34: host.model.catalog
+	"internal/pluginhost/model_catalog_callbacks.go handleHostModelCatalog GetAvailableModelCatalogByProvider":                                                          "list", // 8.1.34: the same, one provider
 	"internal/pluginhost/auth_callbacks.go buildHostAuthModels GetModelsForClient":                                                                                      "no client name",
 	"internal/registry/model_definitions.go AntigravityWebSearchModelFor GetAvailableModelsByProvider":                                                                  "no client name",
 	"internal/runtime/executor/claude_executor_cloaking.go ensureModelMaxTokensDoc GetModelInfo":                                                                        "after the door",
@@ -134,7 +136,7 @@ var namesRegistryReaders = map[string]string{
 // namesRegistryMethods are the exported methods of ModelRegistry the test knows. A new one fails K3 until it
 // is classified: a read of names is gated or listed above.
 var namesRegistryMethods = map[string]string{
-	"GetAvailableModels": "read: gated (G1)", "GetAvailableModelInfos": "read: gated (G1)", "GetFirstAvailableModel": "read: of the gated list",
+	"GetAvailableModels": "read: gated (G1)", "GetAvailableModelInfos": "read: gated (G1)", "GetAvailableModelCatalog": "read: gated (G1)", "GetAvailableModelCatalogByProvider": "read: gated (G1)", "GetFirstAvailableModel": "read: of the gated list",
 	"GetAvailableModelsByProvider": "read: not gated, callers above", "GetModelCandidatesByProvider": "read: not gated, callers above",
 	"GetModelCount": "read: callers above", "GetModelProviders": "read: callers above",
 	"GetModelInfo": "read: callers above", "GetModelsAndEpochForClient": "read: callers above", "GetModelsForClient": "read: callers above",
@@ -152,7 +154,7 @@ var namesRegistryMethods = map[string]string{
 // every exported method of ModelRegistry.
 func TestProvimuxOnlyVirtualModelsRegistryReaders(t *testing.T) {
 	root := namesRepoRoot(t)
-	readMethods := map[string]bool{"GetAvailableModels": true, "GetAvailableModelInfos": true, "GetAvailableModelsByProvider": true, "GetModelCandidatesByProvider": true, "GetModelCount": true,
+	readMethods := map[string]bool{"GetAvailableModelCatalog": true, "GetAvailableModelCatalogByProvider": true, "GetAvailableModels": true, "GetAvailableModelInfos": true, "GetAvailableModelsByProvider": true, "GetModelCandidatesByProvider": true, "GetModelCount": true,
 		"GetModelProviders": true, "GetModelInfo": true, "GetFirstAvailableModel": true, "GetModelsAndEpochForClient": true, "GetModelsForClient": true,
 		"ClientSupportsModel": true, "LookupClientModelRoute": true, "LookupClientModelInfo": true}
 	found := map[string]bool{}

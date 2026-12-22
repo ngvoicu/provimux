@@ -48,7 +48,7 @@ const (
 	walkExecutorPkg = "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	walkHelpsPkg    = walkExecutorPkg + "/helps"
 	walkAuthPkg     = "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
-	walkRuleCore    = "applyPayloadConfigWithTrackedPathsForExecutorAndAuthDoc"
+	walkRuleCore    = "applyPayloadConfigWithTrackedPathsForExecutorAndAuthDocWithHooksAndTools"
 )
 
 // walkListed is one package as go list tells it.
@@ -734,8 +734,12 @@ var walkReviewedValues = map[string]string{
 	"CodexWebsocketsExecutor.streamCodexDuplex ready":  "the parameter of the local waitFor(ready func() bool); both calls pass a function literal that reads the pending state",
 	"CodexWebsocketsExecutor.streamCodexDuplex unlock": "a parameter func(); its one caller (codex_websockets_stream.go) passes unlockStreamSession, a local literal that releases the session",
 	"CodexExecutor.executeTurn prepareHeaders":         "a local literal that sets Codex headers, routing hints, model headers and content encoding",
-	"doCodexRequest prepareHeaders":                    "a parameter func(*http.Request); every caller passes a local literal prepareHeaders that sets the request's headers",
-	"doCodexRequest responseReady":                     "a parameter func(*http.Response); its callers pass nil or a local literal responseReady (codex_executor_stream.go) that reads the response",
+	"doCodexRequestWithRetryBuilder prepareHeaders":    "a parameter func(*http.Request); every caller passes a local literal prepareHeaders that sets the request's headers",
+	"doCodexRequestWithRetryBuilder buildPlain":        "8.1.36: a parameter; its two callers (doCodexRequest, doCodexRequestWithDoc) each pass a literal that builds the uncompressed retry from the final body",
+	"CodexExecutor.executeTurn modelOnlyNonStream":     "8.1.36: a response translator of the registry; it is given no request",
+	"CodexExecutor.executeCompact modelOnlyCompact":    "8.1.36: the same",
+	"CodexExecutor.ExecuteStream modelOnly":            "8.1.36: the same, for one streamed line",
+	"doCodexRequestWithRetryBuilder responseReady":     "a parameter func(*http.Response); its callers pass nil or a local literal responseReady (codex_executor_stream.go) that reads the response",
 	"sendTerminalWebsocketRead invalidate":             "a parameter func(); every caller passes a local literal invalidate that drops the WebSocket connection",
 	// Fields and values from outside the package.
 	"ClaudeExecutor.upstreamModel upstreamModelNormalizer":                   "a field func(string) string: maps a model name, holds no request",
