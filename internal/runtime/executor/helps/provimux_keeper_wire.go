@@ -13,6 +13,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpfetch"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -49,16 +50,18 @@ type KeeperCodexRequest struct {
 	// Chatgpt-Account-Id header names; a login without one proves nothing.
 	Login     bool
 	AccountID string
-	Body      []byte
-	Track     func(*http.Client) *http.Client
+	// Doc is the final body. It is read once, before the send: nothing may read
+	// it while it is uploaded, and a streamed upload is let go once sent.
+	Doc   *ojson.Doc
+	Track func(*http.Client) *http.Client
 }
 
-func (info KeeperCodexRequest) Do(client *http.Client, req *http.Request, attempt *keeperpin.Attempt) (*http.Response, error) {
+func (info KeeperCodexRequest) Do(client httpfetch.Doer, req *http.Request, attempt *keeperpin.Attempt) (*http.Response, error) {
 	fresh := newKeeperOpenAITransport
 	if info.Login {
 		fresh = newKeeperChatGPTTransport
 	}
-	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove, fresh: fresh}.do(client, req, attempt)
+	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove, sent: info.sent, fresh: fresh}.do(client, req, attempt)
 }
 
 // KeeperMoonshotRequest proves the compat executor's final Chat Completions
@@ -132,11 +135,14 @@ type keeperWire struct {
 	prove func(*http.Request) *keeperpin.Wire
 	// A provider may also disallow an inherited environment proxy.
 	allowProxy func(proxyutil.Setting) bool
+	// sent checks the request an answer reports against the proof. nil proves it
+	// again, which needs a body that can still be read after the send.
+	sent func(*http.Request) bool
 	// fresh builds the single-use transport of a guarded send.
 	fresh func(proxyutil.Setting) http.RoundTripper
 }
 
-func (w keeperWire) do(client *http.Client, req *http.Request, attempt *keeperpin.Attempt) (*http.Response, error) {
+func (w keeperWire) do(client httpfetch.Doer, req *http.Request, attempt *keeperpin.Attempt) (*http.Response, error) {
 	ctx := req.Context()
 	injected, _ := ctx.Value("cliproxy.roundtripper").(http.RoundTripper)
 	// Fixture transports use the existing observation seam inside Go test binaries.
@@ -148,25 +154,18 @@ func (w keeperWire) do(client *http.Client, req *http.Request, attempt *keeperpi
 	}
 	if attempt.Admit == nil {
 		attempt.Wire = nil
-		if wire == nil {
+		redirected := false
+		passive := keeperWatchRedirects(client, func() { redirected = true })
+		if wire == nil || passive == nil {
 			return client.Do(req)
 		}
-		// Record redirect participation without changing the existing policy.
-		passive := *client
-		redirected := false
-		passive.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-			redirected = true
-			if client.CheckRedirect != nil {
-				return client.CheckRedirect(next, via)
-			}
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			return nil
+		sent := w.sent
+		if sent == nil {
+			sent = func(req *http.Request) bool { return w.prove(req) != nil }
 		}
 		resp, err := passive.Do(req)
 		if err == nil && !redirected && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
-			(resp.Request == nil || w.prove(resp.Request) != nil) {
+			(resp.Request == nil || sent(resp.Request)) {
 			attempt.Wire = wire
 		}
 		return resp, err
@@ -195,6 +194,33 @@ func (w keeperWire) do(client *http.Client, req *http.Request, attempt *keeperpi
 		}
 	}
 	return observed.Do(req)
+}
+
+// keeperWatchRedirects returns client with every redirect it is offered reported
+// to seen and its policy unchanged, or nil for a client of another kind. A
+// streaming client stays one, so it still lets go of a consumed upload.
+func keeperWatchRedirects(client httpfetch.Doer, seen func()) httpfetch.Doer {
+	watch := func(client *http.Client) *http.Client {
+		passive := *client
+		passive.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			seen()
+			if client.CheckRedirect != nil {
+				return client.CheckRedirect(next, via)
+			}
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return nil
+		}
+		return &passive
+	}
+	switch client := client.(type) {
+	case *http.Client:
+		return watch(client)
+	case StreamRequestClient:
+		return StreamRequestClient{Client: watch(client.Client)}
+	}
+	return nil
 }
 
 type keeperSingleTransport struct {
@@ -294,34 +320,11 @@ func keeperBearer(header http.Header, secret string) bool {
 // API key's to OpenAI's API with no ChatGPT account, a login's to the ChatGPT
 // Codex backend naming exactly its own workspace.
 func (info KeeperCodexRequest) prove(req *http.Request) *keeperpin.Wire {
-	host, path := "api.openai.com", "/v1/responses"
-	if info.Login {
-		host, path = "chatgpt.com", "/backend-api/codex/responses"
-	}
-	if req.Method != http.MethodPost || req.URL == nil || req.URL.Scheme != "https" || !keeperHost(req.URL.Host, host) ||
-		req.URL.User != nil || req.URL.EscapedPath() != path || req.URL.RawQuery != "" ||
-		(req.Host != "" && !keeperHost(req.Host, host)) || info.Secret == "" || (info.Login && info.AccountID == "") {
+	host, workspace, ok := info.head(req)
+	if !ok || info.Doc == nil {
 		return nil
 	}
-	if hosts := keeperpin.Values(req.Header, "Host"); len(hosts) > 1 || (len(hosts) == 1 && !keeperHost(hosts[0], host)) {
-		return nil
-	}
-	if !keeperBearer(req.Header, info.Secret) {
-		return nil
-	}
-	// A login's token works in each of its workspaces, which can bill apart:
-	// the wire names the one this send went to.
-	workspace := ""
-	accounts := keeperpin.Values(req.Header, "Chatgpt-Account-Id")
-	if info.Login {
-		if len(accounts) != 1 || subtle.ConstantTimeCompare([]byte(accounts[0]), []byte(info.AccountID)) != 1 {
-			return nil
-		}
-		workspace = info.AccountID
-	} else if len(accounts) != 0 {
-		return nil
-	}
-	body, valid := keeperpin.Object(info.Body)
+	body, valid := keeperpin.Object(info.Doc.Bytes())
 	model, modelRead := coreexecutor.ProvimuxPreparedModel(req)
 	if !valid || !modelRead {
 		return nil
@@ -331,6 +334,45 @@ func (info KeeperCodexRequest) prove(req *http.Request) *keeperpin.Wire {
 		return nil
 	}
 	return &keeperpin.Wire{Model: model, Host: host, Signer: "authorization", Workspace: workspace, Terms: terms}
+}
+
+// sent reports whether the request an answer names still has the address,
+// credential and plain encoding of the proof. The body was proved before the
+// send and cannot be read again: a streaming client has let go of it.
+func (info KeeperCodexRequest) sent(req *http.Request) bool {
+	_, _, ok := info.head(req)
+	return ok
+}
+
+// head checks everything of the request but its body.
+func (info KeeperCodexRequest) head(req *http.Request) (host, workspace string, ok bool) {
+	host, path := "api.openai.com", "/v1/responses"
+	if info.Login {
+		host, path = "chatgpt.com", "/backend-api/codex/responses"
+	}
+	if req.Method != http.MethodPost || req.URL == nil || req.URL.Scheme != "https" || !keeperHost(req.URL.Host, host) ||
+		req.URL.User != nil || req.URL.EscapedPath() != path || req.URL.RawQuery != "" ||
+		(req.Host != "" && !keeperHost(req.Host, host)) || info.Secret == "" || (info.Login && info.AccountID == "") {
+		return "", "", false
+	}
+	if hosts := keeperpin.Values(req.Header, "Host"); len(hosts) > 1 || (len(hosts) == 1 && !keeperHost(hosts[0], host)) {
+		return "", "", false
+	}
+	if !keeperBearer(req.Header, info.Secret) {
+		return "", "", false
+	}
+	// A login's token works in each of its workspaces, which can bill apart:
+	// the wire names the one this send went to.
+	accounts := keeperpin.Values(req.Header, "Chatgpt-Account-Id")
+	if info.Login {
+		if len(accounts) != 1 || subtle.ConstantTimeCompare([]byte(accounts[0]), []byte(info.AccountID)) != 1 {
+			return "", "", false
+		}
+		workspace = info.AccountID
+	} else if len(accounts) != 0 {
+		return "", "", false
+	}
+	return host, workspace, true
 }
 
 // keeperGeminiHost is the one host a Gemini API key's keeper wire goes to.
@@ -485,7 +527,7 @@ func keeperCacheTerms(body ojson.Result, headers http.Header, fast bool) (terms 
 		ttl := marker.Get("ttl")
 		retention := "5m"
 		if ttl.Exists() {
-			retention = ttl.String()
+			retention = strings.Clone(ttl.String()) // a row keeps it: never a slice of the whole body
 			if ttl.Type != ojson.String || (retention != "5m" && retention != "1h") {
 				ok = false
 				return
