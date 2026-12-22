@@ -182,18 +182,20 @@ func TestGoogleUltraMonthlyAllowance429_ManagerCoolsAllSiblingModelsUntilReset(t
 	authExhausted := &cliproxyauth.Auth{
 		ID:         uuid.NewString() + "-gu-exhausted",
 		Provider:   constant.GoogleUltra,
+		Status:     cliproxyauth.StatusActive,
 		Attributes: map[string]string{"base_url": exhaustedSrv.URL},
 		Metadata:   map[string]any{"access_token": "tok-exhausted"},
 	}
 	authHealthy := &cliproxyauth.Auth{
 		ID:         uuid.NewString() + "-gu-healthy",
 		Provider:   constant.GoogleUltra,
+		Status:     cliproxyauth.StatusActive,
 		Attributes: map[string]string{"base_url": healthySrv.URL},
 		Metadata:   map[string]any{"access_token": "tok-healthy"},
 	}
 
 	reg := registry.GetGlobalRegistry()
-	models := []*registry.ModelInfo{{ID: "gemini-4-neon"}, {ID: "gemini-4-hydrogen"}}
+	models := []*registry.ModelInfo{{ID: "gemini-4-neon", Type: constant.GoogleUltra}, {ID: "gemini-4-hydrogen", Type: constant.GoogleUltra}}
 	reg.RegisterClient(authExhausted.ID, constant.GoogleUltra, models)
 	t.Cleanup(func() { reg.UnregisterClient(authExhausted.ID) })
 	if _, errReg := manager.Register(context.Background(), authExhausted); errReg != nil {
