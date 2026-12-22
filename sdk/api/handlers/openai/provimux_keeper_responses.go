@@ -155,8 +155,10 @@ func (h *OpenAIResponsesAPIHandler) forwardKeeperResponses(c *gin.Context, ctx c
 		}
 		commit()
 		handlers.ConfirmAnswer(c)
-		_, writeErr = c.Writer.Write(frame)
-		c.Writer.Flush()
+		writeErr = writeResponsesSSEChunk(c.Writer, frame)
+		if writeErr == nil {
+			writeErr = flushResponsesSSE(c.Writer)
+		}
 		reset()
 	}
 	// drain forwards the framed bytes, or nothing when a frame holds a receipt field.
