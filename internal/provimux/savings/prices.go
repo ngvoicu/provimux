@@ -7,7 +7,7 @@ import (
 
 // publishedPrice is an entry's base rates in US dollars per million tokens for legacy v1 day pricing.
 type publishedPrice struct {
-	Input, Output                                                          *float64
+	Input, Output                                                                   *float64
 	CacheRead, CacheWrite, CacheWrite1h, CacheWrite30m, CacheWrite12h, CacheWrite5m *float64
 }
 
