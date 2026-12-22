@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/virtualmodels"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/savings"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/virtualmodels"
 )
 
 // registerProvimuxRoutes adds Provimux's own management endpoints to the authenticated v8 group,
