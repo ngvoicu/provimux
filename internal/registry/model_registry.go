@@ -1888,6 +1888,9 @@ func (r *ModelRegistry) GetAvailableModelCatalog() []AvailableModelCatalogEntry 
 		if !available || registration == nil || registration.Info == nil {
 			continue
 		}
+		if r.provimuxHeld(registration.Info, "") { // Provimux: only-virtual-models
+			continue
+		}
 		result = append(result, AvailableModelCatalogEntry{
 			Info:      CloneModelInfo(registration.Info),
 			Providers: r.availableProvidersForRegistrationLocked(registration, now),
@@ -1924,6 +1927,9 @@ func (r *ModelRegistry) GetAvailableModelCatalogByProvider(provider string) []Av
 	for _, registration := range r.models {
 		available, _ := modelRegistrationAvailability(registration, now)
 		if !available || registration == nil || registration.Info == nil {
+			continue
+		}
+		if r.provimuxHeld(registration.Info, "") { // Provimux: only-virtual-models
 			continue
 		}
 		providers := r.availableProvidersForRegistrationLocked(registration, now)
