@@ -5,6 +5,13 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.33-pmx.3 (2026-12-22)
+
+- **Guarded Responses streams.** Provimux now ends each server-sent event
+  with a blank line so clients can process the final event on completed
+  and capped streams. A write or flush error prevents the gateway from
+  marking the answer as settled.
+
 ## v8.1.33-pmx.2 (2026-12-21)
 
 - **API key attribution.** Provimux now generates its host table offline from the
