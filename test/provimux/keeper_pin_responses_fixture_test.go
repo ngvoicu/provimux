@@ -201,6 +201,18 @@ func responsesReceipt(out *httptest.ResponseRecorder) ojson.Result {
 	return ojson.ParseBytes(rest[:bytes.IndexByte(rest, '\n')])
 }
 
+func requireKeeperResponsesTerminal(t *testing.T, text, event string) {
+	t.Helper()
+	receipt := "event: " + handlers.ProvimuxAnsweredAttemptEvent + "\ndata: "
+	terminal := "event: " + event + "\ndata: "
+	frames := strings.Split(text, "\n\n")
+	n := len(frames)
+	if n < 3 || frames[n-1] != "" || !strings.HasPrefix(frames[n-2], terminal) || !strings.HasPrefix(frames[n-3], receipt) ||
+		strings.Count(text, receipt) != 1 || strings.Count(text, terminal) != 1 {
+		t.Fatalf("want one receipt followed by a blank-line-terminated %s frame, got %q", event, text)
+	}
+}
+
 func TestKeeperPinResponsesHappyPath(t *testing.T) {
 	f := newResponsesKeeperFixture(t, nil, nil)
 	headers := responsesKeeperHeaders()
@@ -218,11 +230,7 @@ func TestKeeperPinResponsesHappyPath(t *testing.T) {
 			t.Fatalf("guarded wire %s %s %s %v", sent.Method, sent.URL, sent.Proto, sent.Header)
 		}
 		if stream != "" {
-			text := out.Body.String()
-			receiptAt, terminalAt := strings.Index(text, handlers.ProvimuxAnsweredAttemptEvent), strings.Index(text, "event: response.completed")
-			if receiptAt < 0 || terminalAt < receiptAt || strings.Count(text, "event: response.completed") != 1 {
-				t.Fatalf("receipt must precede the one terminal:\n%s", text)
-			}
+			requireKeeperResponsesTerminal(t, out.Body.String(), "response.completed")
 		}
 	}
 }
@@ -252,10 +260,7 @@ func TestKeeperPinResponsesCappedRefresh(t *testing.T) {
 				return
 			}
 			f.accept(out, before, "token-ra", responsesReceipt(ordinary).Get("account").String())
-			receiptAt, terminalAt := strings.Index(text, "event: "+handlers.ProvimuxAnsweredAttemptEvent), strings.Index(text, "event: response.incomplete")
-			if receiptAt < 0 || terminalAt < receiptAt || strings.Count(text, "event: response.incomplete") != 1 {
-				t.Fatalf("capped stream: the receipt must precede the one terminal:\n%s", text)
-			}
+			requireKeeperResponsesTerminal(t, text, "response.incomplete")
 		})
 	}
 }
