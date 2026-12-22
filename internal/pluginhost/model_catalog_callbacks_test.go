@@ -318,7 +318,7 @@ func TestHostModelCatalogFilterByModelAndProvider(t *testing.T) {
 		if errDecodeStable != nil {
 			t.Fatalf("iteration %d: decode stable provider response: %v", i, errDecodeStable)
 		}
-		if len(respStable.Models) != 1 || respStable.Models[0].DisplayName != "Second Cred" || respStable.Models[0].ContextLength != 200000 {
+		if len(respStable.Models) != 1 || respStable.Models[0].DisplayName != "Second Cred" || respStable.Models[0].ContextLength != 100000 { // Provimux: the smallest limit holds for both
 			t.Fatalf("iteration %d: unstable provider metadata = %+v", i, respStable.Models)
 		}
 	}

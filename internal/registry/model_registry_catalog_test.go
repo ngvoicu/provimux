@@ -161,7 +161,7 @@ func TestModelRegistryGetAvailableModelCatalog(t *testing.T) {
 		provEntries := r.GetAvailableModelCatalogByProvider("custom-prov")
 		if len(provEntries) != 1 ||
 			provEntries[0].Info.DisplayName != "Second Credential Metadata" ||
-			provEntries[0].Info.ContextLength != 200000 ||
+			provEntries[0].Info.ContextLength != 100000 || // Provimux: the smallest, it holds for both credentials
 			provEntries[0].Info.Thinking == nil ||
 			!reflect.DeepEqual(provEntries[0].Info.Thinking.Modes, []string{"ultra", "persistent"}) ||
 			!reflect.DeepEqual(provEntries[0].Providers, []string{"custom-prov"}) {
