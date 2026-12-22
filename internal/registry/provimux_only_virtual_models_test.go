@@ -96,6 +96,35 @@ func TestProvimuxOnlyVirtualModelsOffListsAll(t *testing.T) {
 	}
 }
 
+// The catalog a plugin asks for (host.model.catalog) leaves out what the lists leave out, asked with a provider or
+// without one.
+func TestProvimuxOnlyVirtualModelsPluginCatalog(t *testing.T) {
+	virtualModelsReset(t)
+	virtualModelsRegister(t, "cat-acct", virtualModelsInfos("cat-mine", "cat-held"))
+	check := func(state string, want ...string) {
+		t.Helper()
+		for asked, entries := range map[string][]AvailableModelCatalogEntry{
+			"every provider": GetGlobalRegistry().GetAvailableModelCatalog(),
+			"one provider":   GetGlobalRegistry().GetAvailableModelCatalogByProvider("test"),
+		} {
+			var got []string
+			for _, entry := range entries {
+				if strings.HasPrefix(entry.Info.ID, "cat-") {
+					got = append(got, entry.Info.ID)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s, %s: %v, want %v", state, asked, got, want)
+			}
+		}
+	}
+	check("no rule", "cat-held", "cat-mine")
+	SetProvimuxVirtualModelsRule(virtualModelsRule(true, []string{"cat-mine"}))
+	check("on", "cat-mine")
+	SetProvimuxVirtualModelsRule(virtualModelsRule(false, []string{"cat-mine"}))
+	check("off", "cat-held", "cat-mine")
+}
+
 // The list gate is the rule's predicate: exact names, suffixed spellings through their base, copies under a
 // prefix the config declares; the registry's alias flag decides nothing.
 func TestProvimuxOnlyVirtualModelsListGate(t *testing.T) {
