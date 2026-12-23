@@ -19,7 +19,11 @@ const (
 // ApplyOpenRouterCacheControlDoc adds Anthropic-style cache_control breakpoints to chat-completions requests sent to
 // OpenRouter. OpenRouter caches Claude (and other explicit-cache models) only when the request marks what to cache,
 // and the Claude-to-OpenAI translation drops the client's markers, so without this no such request through an
-// OpenRouter entry is ever cached. OpenRouter ignores the markers for models that cache automatically.
+// OpenRouter entry is ever cached.
+//
+// Google's models get no markers: OpenRouter writes a marked Gemini prompt to its cache anew on every turn and bills
+// it twice, as a cache read and as a cache write, which costs more than no cache at all. Unmarked, it can still be
+// read from Google's automatic cache. Markers the client sent itself stay.
 //
 // Placement follows CPA's own Claude breakpoints: the last system message and the last conversation message (user,
 // tool, or an assistant prefill ending the request) that has content to mark, which covers the whole conversation
@@ -29,7 +33,7 @@ const (
 // An OpenAI-format client asking for a cache lifetime (prompt_cache_options.ttl, e.g. "12h") keeps it too: see
 // applyOpenRouterPromptCacheOptionsDoc.
 func ApplyOpenRouterCacheControlDoc(doc *ojson.Doc, baseURL string, claudeSource bool, sourcePayloads ...[]byte) {
-	if doc == nil || !util.IsOpenRouterURL(baseURL) {
+	if doc == nil || !util.IsOpenRouterURL(baseURL) || openRouterModelOf(doc, "google") {
 		return
 	}
 	messages := doc.Get("messages")
@@ -62,6 +66,13 @@ func ApplyOpenRouterCacheControlDoc(doc *ojson.Doc, baseURL string, claudeSource
 	}
 }
 
+// openRouterModelOf reports whether the request's model is one of vendor's: "<vendor>/<model>", or "~<vendor>/<model>"
+// for OpenRouter's aliases of a vendor's latest model.
+func openRouterModelOf(doc *ojson.Doc, vendor string) bool {
+	model := strings.ToLower(strings.TrimSpace(doc.Get("model").String()))
+	return strings.HasPrefix(strings.TrimPrefix(model, "~"), vendor+"/")
+}
+
 // applyOpenRouterPromptCacheOptionsDoc carries the client's OpenAI cache lifetime to OpenRouter. OpenRouter applies
 // prompt_cache_options only to OpenAI models (GPT-5.6 and newer) and only in explicit mode, where the cache_control
 // breakpoints decide what is cached; without mode "explicit" the ttl is silently ignored (billed as the 30-minute
@@ -69,8 +80,7 @@ func ApplyOpenRouterCacheControlDoc(doc *ojson.Doc, baseURL string, claudeSource
 // request first and then from the client's original payloads, together with the client's mode. Nothing is added
 // without a breakpoint to cache.
 func applyOpenRouterPromptCacheOptionsDoc(doc *ojson.Doc, sourcePayloads ...[]byte) {
-	model := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(doc.Get("model").String())), "~")
-	if !strings.HasPrefix(model, "openai/") {
+	if !openRouterModelOf(doc, "openai") {
 		return
 	}
 	if !openAIRequestHasCacheControl(doc) {
