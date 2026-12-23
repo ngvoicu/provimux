@@ -3,6 +3,7 @@ package cliproxy
 import (
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/hostname"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/modellists"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/readings"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -48,7 +50,7 @@ import (
 var provimuxExpectedConfig atomic.Pointer[config.Config]
 
 func init() {
-	coreauth.SetProvimuxExpected(provimuxExpectedEntry, provimuxAddsOf)
+	coreauth.SetProvimuxExpected(provimuxExpectedEntry, provimuxAddsOf, provimuxReroutesOf)
 }
 
 // provimuxExpectedEntry is the entry the gateway expects for model on auth, or "". Conservative: "" wherever anything
@@ -272,39 +274,53 @@ func provimuxExpectedSigner(auth *coreauth.Auth, kind, authKind string) string {
 // a rule's path (a gjson path, wildcards `*` and `?` included, a query, a modifier or the root). Such a rule can make one
 // name send two models, so no entry is expected anywhere while it is configured, whatever models it is limited to.
 func provimuxPayloadMayTouchModel(cfg *config.Config) bool {
+	return len(provimuxRulesReaching(cfg, provimuxPathMayReachModel)) > 0
+}
+
+// provimuxRulesReaching returns the model entries of each payload rule of cfg that has a path reaches accepts. A
+// replace rule by role edits message text only, so only its paths are read.
+func provimuxRulesReaching(cfg *config.Config, reaches func(rulePath string) bool) (reaching [][]config.PayloadModelRule) {
 	if cfg == nil {
-		return false
+		return nil
 	}
 	for _, rules := range [][]config.PayloadRule{cfg.Payload.Default, cfg.Payload.DefaultRaw, cfg.Payload.Override, cfg.Payload.OverrideRaw} {
 		for _, rule := range rules {
 			for path := range rule.Params {
-				if provimuxPathMayReachModel(path) {
-					return true
+				if reaches(path) {
+					reaching = append(reaching, rule.Models)
+					break
 				}
 			}
 		}
 	}
 	for _, rule := range cfg.Payload.Filter {
-		for _, path := range rule.Params {
-			if provimuxPathMayReachModel(path) {
-				return true
-			}
+		if slices.ContainsFunc(rule.Params, reaches) {
+			reaching = append(reaching, rule.Models)
 		}
 	}
 	for _, rule := range cfg.Payload.Replace {
-		for _, path := range rule.Target.Paths {
-			if provimuxPathMayReachModel(path) {
-				return true
-			}
+		if slices.ContainsFunc(rule.Target.Paths, reaches) {
+			reaching = append(reaching, rule.Models)
 		}
 	}
-	return false
+	return reaching
 }
 
-// provimuxPathMayReachModel reports whether a rule's path can select the top-level `model`: its first step matches
-// "model" as a gjson key pattern, or the path is empty, the root, a modifier, a query or escaped (read as "can").
+// provimuxPathMayReachModel reports whether a rule's path can select the top-level `model`.
 func provimuxPathMayReachModel(rulePath string) bool {
-	rulePath = strings.TrimSpace(rulePath)
+	return provimuxPathMayReachKey(rulePath, "model")
+}
+
+// provimuxPathMayReachRouting reports whether a rule's path can select one of OpenRouter's top-level routing fields.
+func provimuxPathMayReachRouting(rulePath string) bool {
+	return slices.ContainsFunc(keeperpin.OpenRouterRouting, func(key string) bool { return provimuxPathMayReachKey(rulePath, key) })
+}
+
+// provimuxPathMayReachKey reports whether a rule's path can select the top-level key (lower case): after any leading
+// colons (ojson's key escape), its first step matches key as a gjson key pattern, or the path is empty, the root, a
+// modifier, a query or escaped (read as "can").
+func provimuxPathMayReachKey(rulePath, key string) bool {
+	rulePath = strings.TrimLeft(strings.TrimSpace(rulePath), ":")
 	if rulePath == "" || strings.HasPrefix(rulePath, "@") || strings.HasPrefix(rulePath, "..") || strings.HasPrefix(rulePath, "#") {
 		return true
 	}
@@ -312,7 +328,7 @@ func provimuxPathMayReachModel(rulePath string) bool {
 	if strings.ContainsAny(first, `\|#@()!=<>`) {
 		return true
 	}
-	matched, err := path.Match(strings.ToLower(first), "model")
+	matched, err := path.Match(strings.ToLower(first), key)
 	return err != nil || matched
 }
 

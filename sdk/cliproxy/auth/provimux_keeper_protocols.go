@@ -44,7 +44,7 @@ var keeperProtocols = map[string]keeperProtocol{
 		providers: map[string]func(*Auth) bool{
 			"codex":                keeperCodexHTTP,
 			"gemini":               keeperGeminiAPIKey,
-			"openai-compatibility": KeeperMoonshotAPIKey,
+			"openai-compatibility": keeperCompatPinned,
 		},
 		previous: func(payload []byte) (string, bool) {
 			return "", !ojson.GetBytesNoCopy(payload, "previous_response_id").Exists()
@@ -90,6 +90,17 @@ func keeperGeminiAPIKey(a *Auth) bool {
 		(baseURL == "" || baseURL == "https://generativelanguage.googleapis.com")
 }
 
+// keeperCompatPinned accepts an API key to one of the compat upstreams whose
+// keeper wire is proved.
+func keeperCompatPinned(a *Auth) bool { return KeeperMoonshotAPIKey(a) || KeeperOpenRouterAPIKey(a) }
+
+// keeperCompatRules reports whether the payload rules leave a compat account's
+// requests as its entry measures them: no rule can reach a cache field or, on
+// OpenRouter, choose the route.
+func (m *Manager) keeperCompatRules(a *Auth, model string) bool {
+	return m.ProvimuxAdds(a, model) != nil && !(KeeperOpenRouterAPIKey(a) && m.provimuxReroutes(a))
+}
+
 // The executor type is shared across compat providers. Lookup, scheduling
 // and the row's provider still use the full, user-specific executor key.
 func keeperKind(provider string) string {
@@ -125,7 +136,7 @@ func (m *Manager) AuthSupportsKeeperPin(a *Auth, protocol string) bool {
 		return true
 	}
 	exec := m.ProvimuxServingExecutor(a)
-	if exec == nil || hooks.kind(exec) != "openai-compatibility" || m.HomeEnabled() || m.ProvimuxAdds(a, "") == nil {
+	if exec == nil || hooks.kind(exec) != "openai-compatibility" || m.HomeEnabled() || !m.keeperCompatRules(a, "") {
 		return false
 	}
 	// Listing has no request override. The executor checks the effective
@@ -135,5 +146,5 @@ func (m *Manager) AuthSupportsKeeperPin(a *Auth, protocol string) bool {
 		proxyURL = cfg.ProxyURL
 	}
 	proxy, err := proxyutil.Parse(proxyURL)
-	return err == nil && keeperpin.MoonshotDirect(proxy)
+	return err == nil && KeeperCompatDirect(a, proxy)
 }

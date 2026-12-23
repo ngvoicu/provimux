@@ -666,12 +666,12 @@ func TestProvimuxExpectedEntryReviewCases(t *testing.T) {
 		check(t, h, key, "grok-tts", "/v1/audio/speech", `{"model":"grok-tts","input":"fixture"}`)
 	})
 	t.Run("a path that cannot reach the model leaves the entry expected", func(t *testing.T) {
-		for _, rulePath := range []string{"model", "mod*", "m?del", "@this", "", "#(x)"} {
+		for _, rulePath := range []string{"model", ":model", "mod*", ":mod*", "m?del", "@this", "", "#(x)"} {
 			if !provimuxPathMayReachModel(rulePath) {
 				t.Fatalf("%q can reach the model", rulePath)
 			}
 		}
-		for _, rulePath := range []string{"max_tokens", "metadata.model", "messages.0.content", "temperature"} {
+		for _, rulePath := range []string{"max_tokens", ":max_tokens", "metadata.model", "messages.0.content", "temperature"} {
 			if provimuxPathMayReachModel(rulePath) {
 				t.Fatalf("%q cannot reach the model", rulePath)
 			}

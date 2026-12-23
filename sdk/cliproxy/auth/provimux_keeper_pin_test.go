@@ -305,3 +305,27 @@ func TestKeeperPinnableNamesOneProvider(t *testing.T) {
 		}
 	}
 }
+
+// Each term the wire states is compared: an OpenRouter session or a cache key
+// that changed since the ordinary answer names another cache.
+func TestKeeperQuoteMatchesEveryTerm(t *testing.T) {
+	quote := keeperpin.Quote{Marker: "a.fixture", Entry: "openrouter/vendor/model"}
+	terms := keeperpin.Terms{Key: "key", SessionID: "session"}
+	row := &keeperRow{winner: KeeperWinner{Marker: quote.Marker, Entry: quote.Entry}, terms: terms}
+	protocol := keeperProtocols[keeperpin.Responses]
+	if !keeperQuoteMatches(protocol, row, quote, terms) {
+		t.Fatal("refused the ordinary answer's own terms")
+	}
+	for name, changed := range map[string]keeperpin.Terms{
+		"session":    {Key: "key", SessionID: "other"},
+		"no session": {Key: "key"},
+		"key":        {Key: "other", SessionID: "session"},
+		"tier":       {Key: "key", SessionID: "session", Tier: "flex"},
+		"scope":      {Key: "key", SessionID: "session", Scope: "global"},
+		"retention":  {Key: "key", SessionID: "session", Retention: "12h"},
+	} {
+		if keeperQuoteMatches(protocol, row, quote, changed) {
+			t.Errorf("accepted a changed %s", name)
+		}
+	}
+}
