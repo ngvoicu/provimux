@@ -6,6 +6,8 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 const testOpenRouterBaseURL = "https://openrouter.ai/api/v1"
@@ -169,6 +171,177 @@ func TestApplyOpenRouterSessionHeader(t *testing.T) {
 	}
 	if got := header(testOpenRouterBaseURL, nil, ""); got != "" {
 		t.Fatalf("no session known: got %q, want none", got)
+	}
+}
+
+func TestApplyOpenRouterSessionHeaderStickyAcrossWSReconnectAndHTTP(t *testing.T) {
+	sessionFor := func(clientHeaders http.Header, preset string, metadata ...map[string]any) string {
+		r, _ := http.NewRequest(http.MethodPost, testOpenRouterBaseURL+"/chat/completions", nil)
+		if preset != "" {
+			r.Header.Set("X-Session-Id", preset)
+		}
+		ApplyOpenRouterSessionHeader(r, testOpenRouterBaseURL, "openai-compatibility", clientHeaders, metadata...)
+		return r.Header.Get("X-Session-Id")
+	}
+
+	// Explicit client/conversation sessions must outrank per-socket execution sessions so
+	// WebSocket reconnects and HTTP Keeper turns of one conversation emit the identical X-Session-Id.
+	for _, canonical := range []string{
+		"codex:pi-session-42",
+		"clientreq:pi-session-42",
+		"header:pi-session-42",
+		"claude:sess-9",
+		"pck:cache-key-1",
+	} {
+		wsTurn1 := sessionFor(nil, "", map[string]any{
+			cliproxyexecutor.ExecutionSessionMetadataKey:   "ws-socket-1",
+			cliproxyexecutor.CanonicalSessionIDMetadataKey: canonical,
+		})
+		wsReconnect := sessionFor(nil, "", map[string]any{
+			cliproxyexecutor.ExecutionSessionMetadataKey:   "ws-socket-2",
+			cliproxyexecutor.CanonicalSessionIDMetadataKey: canonical,
+		})
+		httpKeeper := sessionFor(nil, "", map[string]any{
+			cliproxyexecutor.CanonicalSessionIDMetadataKey: canonical,
+		})
+		splitMetadata := sessionFor(nil, "",
+			map[string]any{cliproxyexecutor.ExecutionSessionMetadataKey: "ws-socket-3"},
+			map[string]any{cliproxyexecutor.CanonicalSessionIDMetadataKey: canonical},
+		)
+		if wsTurn1 == "" {
+			t.Fatalf("%s: expected non-empty X-Session-Id", canonical)
+		}
+		if wsReconnect != wsTurn1 {
+			t.Fatalf("%s: WS reconnect drifted: turn1=%q reconnect=%q", canonical, wsTurn1, wsReconnect)
+		}
+		if httpKeeper != wsTurn1 {
+			t.Fatalf("%s: WS vs HTTP Keeper drifted: ws=%q http=%q", canonical, wsTurn1, httpKeeper)
+		}
+		if splitMetadata != wsTurn1 {
+			t.Fatalf("%s: canonical in req.Metadata did not beat execution in opts.Metadata: got=%q want=%q", canonical, splitMetadata, wsTurn1)
+		}
+		execOnly := ProviderSessionUUID("openai-compatibility", map[string]any{
+			cliproxyexecutor.ExecutionSessionMetadataKey: "ws-socket-1",
+		})
+		if wsTurn1 == execOnly {
+			t.Fatalf("%s: X-Session-Id fell back to per-socket execution UUID %q", canonical, execOnly)
+		}
+	}
+
+	// Distinct conversations sharing the same socket still get distinct X-Session-Id values.
+	convA := sessionFor(nil, "", map[string]any{
+		cliproxyexecutor.ExecutionSessionMetadataKey:   "ws-socket-1",
+		cliproxyexecutor.CanonicalSessionIDMetadataKey: "codex:conv-a",
+	})
+	convB := sessionFor(nil, "", map[string]any{
+		cliproxyexecutor.ExecutionSessionMetadataKey:   "ws-socket-1",
+		cliproxyexecutor.CanonicalSessionIDMetadataKey: "codex:conv-b",
+	})
+	if convA == convB {
+		t.Fatalf("distinct explicit conversations collided on %q", convA)
+	}
+
+	// Explicit caller X-Session-Id headers still win when both execution and canonical sessions exist.
+	both := map[string]any{
+		cliproxyexecutor.ExecutionSessionMetadataKey:   "ws-socket-1",
+		cliproxyexecutor.CanonicalSessionIDMetadataKey: "codex:pi-session-42",
+	}
+	if got := sessionFor(http.Header{"X-Session-Id": []string{"caller-chosen"}}, "", both); got != "caller-chosen" {
+		t.Fatalf("client X-Session-Id = %q, want caller-chosen", got)
+	}
+	if got := sessionFor(http.Header{"X-Session-Id": []string{"caller-chosen"}}, "preset-id", both); got != "preset-id" {
+		t.Fatalf("preset X-Session-Id = %q, want preset-id", got)
+	}
+
+	// End-to-end check through cliproxysession.Enrich simulating Pi WS turn 1, WS reconnect, and HTTP Keeper.
+	explicitPayload := []byte(`{"model":"anthropic/claude-haiku-5.5","input":"hi","prompt_cache_key":"pi-session-99"}`)
+	piHeaders := http.Header{"X-Client-Request-Id": []string{"pi-session-99"}}
+	enrichAndApply := func(headers http.Header, body []byte, execID string) string {
+		var meta map[string]any
+		if execID != "" {
+			meta = map[string]any{cliproxyexecutor.ExecutionSessionMetadataKey: execID}
+		}
+		req, opts := cliproxysession.Enrich(
+			cliproxyexecutor.Request{Model: "anthropic/claude-haiku-5.5", Payload: body, Metadata: meta},
+			cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, Headers: headers, OriginalRequest: body, Metadata: meta},
+		)
+		return sessionFor(opts.Headers, "", opts.Metadata, req.Metadata)
+	}
+	ws1 := enrichAndApply(piHeaders, explicitPayload, "ws-conn-1")
+	ws2 := enrichAndApply(piHeaders, explicitPayload, "ws-conn-2")
+	httpTurn := enrichAndApply(piHeaders, explicitPayload, "")
+	if ws1 == "" || ws1 != ws2 || ws1 != httpTurn {
+		t.Fatalf("Enrich parity failed: ws1=%q ws2=%q http=%q", ws1, ws2, httpTurn)
+	}
+
+	// Without an explicit client session, WS Enrich produces "execution:<id>" and falls back to ProviderSessionUUID.
+	plainPayload := []byte(`{"model":"anthropic/claude-haiku-5.5","input":"hi"}`)
+	wsNoExplicit := enrichAndApply(nil, plainPayload, "ws-conn-1")
+	wantWSNoExplicit := ProviderSessionUUID("openai-compatibility", map[string]any{
+		cliproxyexecutor.ExecutionSessionMetadataKey: "ws-conn-1",
+	})
+	if wsNoExplicit != wantWSNoExplicit {
+		t.Fatalf("WS without explicit session = %q, want execution ProviderSessionUUID %q", wsNoExplicit, wantWSNoExplicit)
+	}
+
+	// HTTP without an explicit client session uses the context-derived session from Enrich.
+	httpNoExplicit := enrichAndApply(nil, plainPayload, "")
+	if httpNoExplicit == "" || httpNoExplicit != enrichAndApply(nil, plainPayload, "") || httpNoExplicit == wsNoExplicit {
+		t.Fatalf("HTTP without explicit session = %q, want stable derived session distinct from WS execution", httpNoExplicit)
+	}
+}
+
+func TestApplyOpenRouterSessionHeaderNonExplicitCanonicalFallsBackToProviderSession(t *testing.T) {
+	sessionFor := func(metadata ...map[string]any) string {
+		r, _ := http.NewRequest(http.MethodPost, testOpenRouterBaseURL+"/chat/completions", nil)
+		ApplyOpenRouterSessionHeader(r, testOpenRouterBaseURL, "openai-compatibility", nil, metadata...)
+		return r.Header.Get("X-Session-Id")
+	}
+
+	execMeta := map[string]any{cliproxyexecutor.ExecutionSessionMetadataKey: "ws-socket-1"}
+	wantExec := ProviderSessionUUID("openai-compatibility", execMeta)
+	derivedMeta := map[string]any{cliproxyexecutor.DerivedSessionIDMetadataKey: "ctx:v1:root-hash"}
+	wantDerived := ProviderSessionUUID("openai-compatibility", derivedMeta)
+
+	nonExplicit := []string{
+		"execution:ws-socket-1",
+		"lcp:v1:0123456789abcdef",
+		"lcp:legacy-route",
+		"derived:ctx:v1:root-hash",
+		"ctx:v1:root-hash",
+		"ctx:legacy-root",
+		"msg:0123456789abcdef",
+	}
+	for _, canonical := range nonExplicit {
+		gotExec := sessionFor(map[string]any{
+			cliproxyexecutor.ExecutionSessionMetadataKey:   "ws-socket-1",
+			cliproxyexecutor.CanonicalSessionIDMetadataKey: canonical,
+		})
+		if gotExec != wantExec {
+			t.Fatalf("%s with execution session: got %q, want ProviderSessionUUID %q", canonical, gotExec, wantExec)
+		}
+
+		gotDerived := sessionFor(map[string]any{
+			cliproxyexecutor.DerivedSessionIDMetadataKey:   "ctx:v1:root-hash",
+			cliproxyexecutor.CanonicalSessionIDMetadataKey: canonical,
+		})
+		if gotDerived != wantDerived {
+			t.Fatalf("%s with derived session: got %q, want ProviderSessionUUID %q", canonical, gotDerived, wantDerived)
+		}
+
+		if gotAlone := sessionFor(map[string]any{
+			cliproxyexecutor.CanonicalSessionIDMetadataKey: canonical,
+		}); gotAlone != "" {
+			t.Fatalf("%s without execution or derived session: got %q, want empty", canonical, gotAlone)
+		}
+	}
+
+	// Missing canonical session still falls back to ProviderSessionUUID (execution or derived).
+	if got := sessionFor(execMeta); got != wantExec {
+		t.Fatalf("missing canonical with execution: got %q, want %q", got, wantExec)
+	}
+	if got := sessionFor(derivedMeta); got != wantDerived {
+		t.Fatalf("missing canonical with derived: got %q, want %q", got, wantDerived)
 	}
 }
 

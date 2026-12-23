@@ -211,8 +211,9 @@ func ClaudeRequestAsksOneHourCache(payloads ...[]byte) bool {
 
 // ApplyOpenRouterSessionHeader sends OpenRouter's session id (X-Session-Id) so the requests of one conversation stay
 // on the same upstream provider and keep hitting its cache. A header already on the request or sent by the client
-// wins; otherwise the id is CPA's provider session (execution or derived) or, for clients that name their own
-// session, a stable id from the canonical session.
+// wins; otherwise an explicit client/conversation canonical session wins so WebSocket reconnects and HTTP turns of
+// the same conversation emit the same id, falling back to CPA's provider session (execution or derived) when no
+// explicit canonical session is present.
 func ApplyOpenRouterSessionHeader(r *http.Request, baseURL, provider string, clientHeaders http.Header, metadataSets ...map[string]any) {
 	if r == nil || !util.IsOpenRouterURL(baseURL) || strings.TrimSpace(r.Header.Get(openRouterSessionHeader)) != "" {
 		return
@@ -221,16 +222,31 @@ func ApplyOpenRouterSessionHeader(r *http.Request, baseURL, provider string, cli
 		r.Header.Set(openRouterSessionHeader, clientID)
 		return
 	}
-	sessionID := ProviderSessionUUID(provider, metadataSets...)
-	if sessionID == "" {
-		for _, metadata := range metadataSets {
-			if canonical := metadataString(metadata, cliproxyexecutor.CanonicalSessionIDMetadataKey); canonical != "" {
-				sessionID = stableProviderSessionUUID(provider, "canonical-session", canonical)
-				break
-			}
+	var sessionID string
+	for _, metadata := range metadataSets {
+		if canonical := metadataString(metadata, cliproxyexecutor.CanonicalSessionIDMetadataKey); isExplicitOpenRouterCanonicalSession(canonical) {
+			sessionID = stableProviderSessionUUID(provider, "canonical-session", canonical)
+			break
 		}
+	}
+	if sessionID == "" {
+		sessionID = ProviderSessionUUID(provider, metadataSets...)
 	}
 	if sessionID != "" {
 		r.Header.Set(openRouterSessionHeader, sessionID)
 	}
+}
+
+// isExplicitOpenRouterCanonicalSession reports whether canonical holds an explicit client/conversation session
+// rather than a synthetic per-socket, LCP, or content-derived identity from session enrichment or affinity routing.
+func isExplicitOpenRouterCanonicalSession(canonical string) bool {
+	if canonical == "" {
+		return false
+	}
+	for _, prefix := range []string{"execution:", "lcp:", "derived:", "ctx:", "msg:"} {
+		if strings.HasPrefix(canonical, prefix) {
+			return false
+		}
+	}
+	return true
 }
