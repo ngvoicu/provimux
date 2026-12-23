@@ -5,6 +5,30 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.36-pmx.2 (2026-12-23)
+
+- **Gemini on OpenRouter costs less.** Provimux no longer adds cache markers (`cache_control`) to requests
+  for `google/` and `~google/` models. OpenRouter billed every marked Gemini turn twice, as a cache read and
+  as a cache write: in our test on `google/gemini-3.1-flash-lite`, about 43% more than the same turn with no
+  cache at all. Markers your client puts in an OpenAI chat-format request stay. Every other model keeps
+  Provimux's markers; Claude and Qwen are cached only with them.
+- **Cache writes in Responses answers.** When a Responses request is answered through Chat Completions, as on
+  OpenRouter, the answer now states the tokens written to the cache in
+  `usage.input_tokens_details.cache_write_tokens`, streamed or not. A count of 0 adds no field. Update
+  `pi-provimux` to 105.3.2 or newer with this release: where a model has no published cache-write price, it
+  counts these tokens at the input price, while older versions count the answer as $0.
+- **A stable OpenRouter session.** The `X-Session-Id` Provimux derives now follows the conversation's own
+  session id when the client sends one, not the WebSocket connection. A conversation keeps its id, and so
+  its upstream, when the socket reconnects or a turn goes over HTTP.
+- **Keeper pins for OpenRouter.** `POST /v1/provimux/keeper/responses` can pin a request to the OpenRouter
+  API key and the `X-Session-Id` that answered the conversation. The key belongs to an OpenAI-compatible
+  entry whose base URL is `https://openrouter.ai/api/v1`. A request that chooses its own route (`provider`,
+  `models`, `plugins`, `preset`, `route`, a router model or a variant such as `:nitro`) or has a tool that is
+  not a function gets no pin. Nor does an account where a payload rule can write one of those five fields,
+  or a `google/` model, which has no markers to prove.
+
+No CLIProxyAPI base change (still built on v8.1.36).
+
 ## v8.1.36-pmx.1 (2026-12-23)
 
 - **CLIProxyAPI v8.1.36.** The base moves from v8.1.33. It adds Claude Opus 5.6 and Sonnet 5.6,
