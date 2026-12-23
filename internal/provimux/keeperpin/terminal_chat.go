@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"strconv"
+	"strings"
 
 	"github.com/MoeForge/moego/ojson"
 )
@@ -12,15 +13,16 @@ import (
 // translator can manufacture a completed answer.
 func ChatCompletionObject(raw []byte) bool {
 	var s ChatCompletionStream
-	return s.accept(raw) && s.finished && s.usage
+	return s.accept(raw) && s.finish != "" && s.usage
 }
 
 // ChatCompletionStream observes the compat executor's raw scanner lines.
 // A finish may be followed by one usage-only frame, then [DONE] and EOF.
 type ChatCompletionStream struct {
-	Wire                          *Wire
-	finished, usage, done, failed bool
-	data, event                   bool
+	Wire                *Wire
+	finish              string // the finish_reason as sent, "" until the answer finished
+	usage, done, failed bool
+	data, event         bool
 }
 
 func (s *ChatCompletionStream) accept(raw []byte) bool {
@@ -46,19 +48,34 @@ func (s *ChatCompletionStream) accept(raw []byte) bool {
 	}
 	choice := choices.Get("0")
 	if !choice.Exists() {
-		return s.finished && usage.IsObject()
+		return s.finish != "" && usage.IsObject()
 	}
-	if s.finished || choice.Get("index").Raw != "0" {
+	if choice.Get("index").Raw != "0" {
 		return false
 	}
-	switch reason := choice.Get("finish_reason"); reason.Raw {
+	reason := choice.Get("finish_reason").Raw
+	if s.finish != "" {
+		return usage.IsObject() && s.Wire != nil && s.Wire.Host == OpenRouterHost && reason == s.finish && emptyDelta(choice.Get("delta"))
+	}
+	switch reason {
 	case "", "null":
 		return !s.usage
 	case `"stop"`, `"length"`, `"tool_calls"`:
-		s.finished = true
+		s.finish = strings.Clone(reason)
 		return true
 	}
 	return false
+}
+
+// emptyDelta accepts the choice of OpenRouter's usage frame, which repeats the
+// finish with a delta of no content where OpenAI sends no choice.
+func emptyDelta(delta ojson.Result) bool {
+	empty := delta.IsObject()
+	delta.ForEach(func(key, value ojson.Result) bool {
+		empty = key.String() == "role" || value.Raw == `""` || value.Raw == "null" || value.Raw == "[]"
+		return empty
+	})
+	return empty
 }
 
 // Observe accepts one JSON object per SSE data line, including CRLF frames.
@@ -101,7 +118,7 @@ func (s *ChatCompletionStream) Observe(line []byte) {
 // Finish checks for trailing data and read errors. The executor normally
 // stops at [DONE], which by itself cannot establish a clean end of stream.
 func (s *ChatCompletionStream) Finish(scanner *bufio.Scanner) {
-	if s == nil || s.failed || !s.done || !s.finished || !s.usage {
+	if s == nil || s.failed || !s.done || s.finish == "" || !s.usage {
 		return
 	}
 	for scanner.Scan() {
