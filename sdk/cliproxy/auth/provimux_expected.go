@@ -44,20 +44,22 @@ func (m *Manager) ProvimuxSoleUpstream(auth *Auth, routeModel string) (model, ki
 }
 
 // provimuxExpectedHooks state, for a model on an account, the entry the gateway expects and what it adds to a request
-// that selects a published value. sdk/cliproxy sets them while the program initialises.
+// that selects a published value, and for an account whether a payload rule can choose OpenRouter's route.
+// sdk/cliproxy sets them while the program initialises.
 type provimuxExpectedHooks struct {
 	expected func(m *Manager, auth *Auth, model string) string
 	adds     func(m *Manager, auth *Auth, model string) map[string]string
+	reroutes func(m *Manager, auth *Auth) bool
 }
 
 var provimuxExpected atomic.Pointer[provimuxExpectedHooks]
 
-// SetProvimuxExpected sets the two functions. The first call holds.
-func SetProvimuxExpected(expected func(m *Manager, auth *Auth, model string) string, adds func(m *Manager, auth *Auth, model string) map[string]string) {
-	if expected == nil || adds == nil {
+// SetProvimuxExpected sets the three functions. The first call holds.
+func SetProvimuxExpected(expected func(m *Manager, auth *Auth, model string) string, adds func(m *Manager, auth *Auth, model string) map[string]string, reroutes func(m *Manager, auth *Auth) bool) {
+	if expected == nil || adds == nil || reroutes == nil {
 		return
 	}
-	provimuxExpected.CompareAndSwap(nil, &provimuxExpectedHooks{expected: expected, adds: adds})
+	provimuxExpected.CompareAndSwap(nil, &provimuxExpectedHooks{expected: expected, adds: adds, reroutes: reroutes})
 }
 
 // ProvimuxExpectedEntry is the entry the gateway expects for model on auth, or "" where its routing leaves any doubt.
@@ -79,6 +81,13 @@ func (m *Manager) ProvimuxAdds(auth *Auth, model string) map[string]string {
 		return map[string]string{}
 	}
 	return hooks.adds(m, auth, model)
+}
+
+// provimuxReroutes reports whether a payload rule of the configuration can write one of OpenRouter's routing fields
+// (keeperpin.OpenRouterRouting) on a request auth answers.
+func (m *Manager) provimuxReroutes(auth *Auth) bool {
+	hooks := provimuxExpected.Load()
+	return hooks != nil && hooks.reroutes(m, auth)
 }
 
 // ProvimuxServingExecutor returns the executor in place for auth, looked up as the conductor picks it; nil where none
