@@ -105,20 +105,16 @@ func (e *OpenAICompatExecutor) HttpRequest(ctx context.Context, auth *cliproxyau
 
 // The Responses translator drops unsupported cache fields. Check the input
 // first, including the original request, before any alternate branch can send.
-func moonshotKeeperContext(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (context.Context, error) {
+func compatKeeperContext(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (context.Context, error) {
 	if ctx == nil || keeperpin.CurrentAttempt(ctx) == nil {
 		return ctx, nil
 	}
-	if cliproxyauth.KeeperMoonshotAPIKey(auth) && opts.SourceFormat == sdktranslator.FormatOpenAIResponse &&
+	if opts.SourceFormat == sdktranslator.FormatOpenAIResponse &&
 		opts.Alt == "" && !helps.HasResponsesCompactionTriggerRequest(req, opts) &&
-		!helps.HasResponsesCompactionItem(req.Payload) && !helps.HasResponsesCompactionItem(opts.OriginalRequest) {
-		_, valid := keeperpin.MoonshotPayload(req.Payload)
-		if valid && len(opts.OriginalRequest) > 0 && !bytes.Equal(req.Payload, opts.OriginalRequest) {
-			_, valid = keeperpin.MoonshotPayload(opts.OriginalRequest)
-		}
-		if valid {
-			return ctx, nil
-		}
+		!helps.HasResponsesCompactionItem(req.Payload) && !helps.HasResponsesCompactionItem(opts.OriginalRequest) &&
+		compatKeeperPayload(auth, req.Payload) &&
+		(len(opts.OriginalRequest) == 0 || bytes.Equal(req.Payload, opts.OriginalRequest) || compatKeeperPayload(auth, opts.OriginalRequest)) {
+		return ctx, nil
 	}
 	if keeperpin.Guarded(ctx) {
 		return ctx, keeperpin.ErrRefused
@@ -127,8 +123,19 @@ func moonshotKeeperContext(ctx context.Context, auth *cliproxyauth.Auth, req cli
 	return keeperpin.WithAttempt(ctx, nil), nil
 }
 
+// compatKeeperPayload reports whether auth's upstream has a keeper pin and raw is a request it can prove.
+func compatKeeperPayload(auth *cliproxyauth.Auth, raw []byte) (valid bool) {
+	switch {
+	case cliproxyauth.KeeperMoonshotAPIKey(auth):
+		_, valid = keeperpin.MoonshotPayload(raw)
+	case cliproxyauth.KeeperOpenRouterAPIKey(auth):
+		_, valid = keeperpin.OpenRouterPayload(raw)
+	}
+	return valid
+}
+
 func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
-	ctx, err = moonshotKeeperContext(ctx, auth, req, opts)
+	ctx, err = compatKeeperContext(ctx, auth, req, opts)
 	if err != nil {
 		return resp, err
 	}
@@ -254,7 +261,7 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	httpResp, err := (helps.KeeperMoonshotRequest{
+	httpResp, err := (helps.KeeperCompatRequest{
 		Auth: auth, Config: e.cfg, Body: translated, Track: reporter.TrackHTTPClient,
 	}).Do(httpClient, httpReq)
 	if err != nil {
@@ -401,7 +408,7 @@ func (e *OpenAICompatExecutor) executeImages(ctx context.Context, auth *cliproxy
 }
 
 func (e *OpenAICompatExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
-	ctx, err = moonshotKeeperContext(ctx, auth, req, opts)
+	ctx, err = compatKeeperContext(ctx, auth, req, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -520,7 +527,7 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
 	// Early role/empty frames are only first-packet fallbacks, not effective tokens.
 	httpClient = reporter.TrackHTTPClientRoundTripOnly(httpClient)
-	httpResp, err := (helps.KeeperMoonshotRequest{
+	httpResp, err := (helps.KeeperCompatRequest{
 		Auth: auth, Config: e.cfg, Body: translated, Track: reporter.TrackHTTPClientRoundTripOnly,
 	}).Do(httpClient, httpReq)
 	if err != nil {

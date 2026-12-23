@@ -168,11 +168,14 @@ func unique(value ojson.Result) bool {
 // Terms describes the provider-recognized effective retention and service tier.
 // Explicit only distinguishes a quoted 5m from an assertion of the wire default.
 // Key is the Responses prompt_cache_key, which routes OpenAI's prompt cache.
+// SessionID is OpenRouter's X-Session-Id, which keeps a conversation on the
+// upstream provider that holds its cache.
 type Terms struct {
 	Retention string
 	Tier      string
 	Scope     string
 	Key       string
+	SessionID string
 	Explicit  bool
 }
 

@@ -10,10 +10,10 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-func TestKeeperMoonshotRequestProve(t *testing.T) {
+func TestKeeperCompatRequestProvesMoonshot(t *testing.T) {
 	const base = "https://api.moonshot.ai/v1"
 	const body = `{"model":"kimi-k3","n":1}`
-	info := KeeperMoonshotRequest{Auth: &coreauth.Auth{Provider: "openai-compatibility", Attributes: map[string]string{
+	info := KeeperCompatRequest{Auth: &coreauth.Auth{Provider: "openai-compatibility", Attributes: map[string]string{
 		"base_url": base, "api_key": "fixture", "auth_kind": "apikey",
 	}}, Body: []byte(body)}
 	request := func() *http.Request {
