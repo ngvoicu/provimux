@@ -80,6 +80,7 @@ type oaiToResponsesState struct {
 	// usage aggregation
 	PromptTokens     int64
 	CachedTokens     int64
+	CacheWriteTokens int64
 	CompletionTokens int64
 	TotalTokens      int64
 	ReasoningTokens  int64
@@ -448,6 +449,9 @@ func buildResponsesCompletedEvent(st *oaiToResponsesState, nextSeq func() int) [
 	if st.UsageSeen {
 		_ = completedDoc.Set("response.usage.input_tokens", st.PromptTokens)
 		_ = completedDoc.Set("response.usage.input_tokens_details.cached_tokens", st.CachedTokens)
+		if st.CacheWriteTokens > 0 {
+			_ = completedDoc.Set("response.usage.input_tokens_details.cache_write_tokens", st.CacheWriteTokens)
+		}
 		_ = completedDoc.Set("response.usage.output_tokens", st.CompletionTokens)
 		if st.ReasoningTokens > 0 {
 			_ = completedDoc.Set("response.usage.output_tokens_details.reasoning_tokens", st.ReasoningTokens)
@@ -552,6 +556,10 @@ func ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx context.Context, 
 		}
 		if v := usage.Get("prompt_tokens_details.cached_tokens"); v.Exists() {
 			st.CachedTokens = v.Int()
+			st.UsageSeen = true
+		}
+		if v := usage.Get("prompt_tokens_details.cache_write_tokens"); v.Exists() {
+			st.CacheWriteTokens = v.Int()
 			st.UsageSeen = true
 		}
 		if v := usage.Get("completion_tokens"); v.Exists() {
@@ -739,6 +747,7 @@ func ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx context.Context, 
 		st.CustomToolNames = st.ToolIndex.custom
 		st.PromptTokens = 0
 		st.CachedTokens = 0
+		st.CacheWriteTokens = 0
 		st.CompletionTokens = 0
 		st.TotalTokens = 0
 		st.ReasoningTokens = 0
@@ -1528,6 +1537,9 @@ func ConvertOpenAIChatCompletionsResponseToOpenAIResponsesNonStream(ctx context.
 			_ = respDoc.Set("usage.input_tokens", usage.Get("prompt_tokens").Int())
 			if d := usage.Get("prompt_tokens_details.cached_tokens"); d.Exists() {
 				_ = respDoc.Set("usage.input_tokens_details.cached_tokens", d.Int())
+			}
+			if written := usage.Get("prompt_tokens_details.cache_write_tokens").Int(); written > 0 {
+				_ = respDoc.Set("usage.input_tokens_details.cache_write_tokens", written)
 			}
 			_ = respDoc.Set("usage.output_tokens", usage.Get("completion_tokens").Int())
 			// Chat Completions upstreams report reasoning under completion_tokens_details;
