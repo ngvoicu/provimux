@@ -2,6 +2,7 @@ package helps
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
@@ -93,6 +94,49 @@ func TestOpenRouterCacheControlLeavesRequestsAlone(t *testing.T) {
 	responses := `{"input":[{"role":"user","content":"hi"}]}`
 	if out := openRouterCacheControlTestDoc(responses, testOpenRouterBaseURL, false, ""); string(out) != responses {
 		t.Fatalf("non chat-completions body changed: %s", out)
+	}
+}
+
+func TestOpenRouterCacheControlSkipsGoogleModels(t *testing.T) {
+	const (
+		plain       = `{"model":"MODEL","messages":[{"role":"system","content":"rules"},{"role":"user","content":"hi"}]}`
+		clientMarks = `{"model":"MODEL","messages":[{"role":"system","content":"rules"},{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}`
+		claudeAsks  = `{"system":[{"type":"text","text":"rules","cache_control":{"type":"ephemeral","ttl":"1h"}}],"messages":[{"role":"user","content":"hi"}]}`
+	)
+	body := func(template, model string) string { return strings.Replace(template, "MODEL", model, 1) }
+
+	for _, model := range []string{
+		"google/gemini-3.1-flash-lite",
+		"google/gemini-4-argon",
+		"~google/gemini-flash-latest",
+		"Google/Gemini-4-Argon",
+		"~GOOGLE/gemini-flash-latest",
+		"  google/gemini-3.1-flash-lite ",
+	} {
+		for name, template := range map[string]string{"no markers": plain, "client markers": clientMarks} {
+			want := body(template, model)
+			if out := openRouterCacheControlTestDoc(want, testOpenRouterBaseURL, false, ""); string(out) != want {
+				t.Errorf("%q with %s changed: %s", model, name, out)
+			}
+		}
+		want := body(plain, model)
+		if out := openRouterCacheControlTestDoc(want, testOpenRouterBaseURL, true, claudeAsks); string(out) != want {
+			t.Errorf("%q from a Claude client changed: %s", model, out)
+		}
+	}
+
+	for _, model := range []string{
+		"anthropic/claude-haiku-5.5",
+		"qwen/qwen3.8-flash",
+		"openai/gpt-6-luna",
+		"googleish/some-model",
+	} {
+		out := openRouterCacheControlTestDoc(body(plain, model), testOpenRouterBaseURL, false, "")
+		for _, path := range []string{"messages.0.content.0.cache_control", "messages.1.content.0.cache_control"} {
+			if got := ojson.GetBytes(out, path).Raw; got != openRouterCacheControl {
+				t.Errorf("%q: %s = %q, want %s: %s", model, path, got, openRouterCacheControl, out)
+			}
+		}
 	}
 }
 
