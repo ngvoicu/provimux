@@ -64,30 +64,43 @@ func (info KeeperCodexRequest) Do(client httpfetch.Doer, req *http.Request, atte
 	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove, sent: info.sent, fresh: fresh}.do(client, req, attempt)
 }
 
-// KeeperMoonshotRequest proves the compat executor's final Chat Completions
-// request, after all configured payload rules and header overrides.
-type KeeperMoonshotRequest struct {
+// KeeperCompatRequest proves the compat executor's final Chat Completions
+// request to Moonshot or OpenRouter, after all configured payload rules and
+// header overrides.
+type KeeperCompatRequest struct {
 	Auth   *coreauth.Auth
 	Config *config.Config
 	Body   []byte
 	Track  func(*http.Client) *http.Client
 }
 
-func (info KeeperMoonshotRequest) Do(client *http.Client, req *http.Request) (*http.Response, error) {
+func (info KeeperCompatRequest) Do(client *http.Client, req *http.Request) (*http.Response, error) {
 	attempt := keeperpin.CurrentAttempt(req.Context())
 	if attempt == nil {
 		return client.Do(req)
 	}
 	return keeperWire{auth: info.Auth, cfg: info.Config, track: info.Track, prove: info.prove,
-		allowProxy: keeperpin.MoonshotDirect,
+		allowProxy: func(proxy proxyutil.Setting) bool { return coreauth.KeeperCompatDirect(info.Auth, proxy) },
 		fresh: func(proxyutil.Setting) http.RoundTripper {
 			return newKeeperOpenAITransport(proxyutil.Setting{Mode: proxyutil.ModeDirect})
 		},
 	}.do(client, req, attempt)
 }
 
-func (info KeeperMoonshotRequest) prove(req *http.Request) *keeperpin.Wire {
-	if !coreauth.KeeperMoonshotAPIKey(info.Auth) || req.Method != http.MethodPost || req.URL == nil ||
+func (info KeeperCompatRequest) prove(req *http.Request) *keeperpin.Wire {
+	var host string
+	var body ojson.Result
+	var terms keeperpin.Terms
+	valid := false
+	switch {
+	case coreauth.KeeperMoonshotAPIKey(info.Auth):
+		host = keeperpin.MoonshotHost
+		body, valid = keeperpin.MoonshotPayload(info.Body)
+	case coreauth.KeeperOpenRouterAPIKey(info.Auth):
+		host = keeperpin.OpenRouterHost
+		body, terms, valid = keeperpin.OpenRouterWire(info.Body, keeperpin.Values(req.Header, openRouterSessionHeader))
+	}
+	if !valid || req.Method != http.MethodPost || req.URL == nil ||
 		req.Host != req.URL.Host || len(keeperpin.Values(req.Header, "Host")) != 0 {
 		return nil
 	}
@@ -97,17 +110,16 @@ func (info KeeperMoonshotRequest) prove(req *http.Request) *keeperpin.Wire {
 		len(keeperpin.Values(req.Header, "Chatgpt-Account-Id")) != 0 {
 		return nil
 	}
-	body, valid := keeperpin.MoonshotPayload(info.Body)
 	model, modelRead := coreexecutor.ProvimuxPreparedModel(req)
-	if !valid || !modelRead || body.Get("model").Type != ojson.String || body.Get("model").String() != model {
+	if !modelRead || body.Get("model").Type != ojson.String || body.Get("model").String() != model {
 		return nil
 	}
 	key := body.Get("prompt_cache_key")
 	if key.Exists() && key.Type != ojson.String {
 		return nil
 	}
-	return &keeperpin.Wire{Model: model, Host: keeperpin.MoonshotHost, Signer: "authorization",
-		Terms: keeperpin.Terms{Key: strings.Clone(key.String())}}
+	terms.Key = strings.Clone(key.String())
+	return &keeperpin.Wire{Model: model, Host: host, Signer: "authorization", Terms: terms}
 }
 
 // KeeperGeminiRequest is the Gemini executor's keeper boundary: a Gemini API

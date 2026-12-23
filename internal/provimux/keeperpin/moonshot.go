@@ -2,6 +2,7 @@ package keeperpin
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
@@ -17,14 +18,20 @@ func MoonshotBase(base string) bool {
 	return base == "https://"+MoonshotHost+"/v1" || base == "https://"+MoonshotHost+":443/v1"
 }
 
-// MoonshotDirect consults the environment only if the effective setting
-// inherits it. Explicit direct and none both bypass environment proxies.
+// MoonshotDirect reports whether a send under setting reaches Moonshot without
+// a proxy.
 func MoonshotDirect(setting proxyutil.Setting) bool {
+	return direct(setting, "https://"+MoonshotHost+"/v1/chat/completions")
+}
+
+// direct consults the environment only if the effective setting inherits it.
+// Explicit direct and none both bypass environment proxies.
+func direct(setting proxyutil.Setting, endpoint string) bool {
 	switch setting.Mode {
 	case proxyutil.ModeDirect:
 		return true
 	case proxyutil.ModeInherit:
-		req, err := http.NewRequest(http.MethodPost, "https://"+MoonshotHost+"/v1/chat/completions", nil)
+		req, err := http.NewRequest(http.MethodPost, endpoint, nil)
 		if err != nil {
 			return false
 		}
@@ -49,18 +56,19 @@ func MoonshotPayload(raw []byte) (ojson.Result, bool) {
 }
 
 func hasField(value ojson.Result, names ...string) bool {
-	found := false
+	return !eachField(value, func(name string, _ ojson.Result) bool { return !slices.Contains(names, name) })
+}
+
+// eachField visits the members of value at every depth until visit returns
+// false, and reports whether it visited them all.
+func eachField(value ojson.Result, visit func(name string, member ojson.Result) bool) bool {
+	more := true
 	value.ForEach(func(key, child ojson.Result) bool {
-		for _, name := range names {
-			if key.String() == name {
-				found = true
-				return false
-			}
+		more = !value.IsObject() || visit(key.String(), child)
+		if more && (child.IsArray() || child.IsObject()) {
+			more = eachField(child, visit)
 		}
-		if child.IsArray() || child.IsObject() {
-			found = hasField(child, names...)
-		}
-		return !found
+		return more
 	})
-	return found
+	return more
 }

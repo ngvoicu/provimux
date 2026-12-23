@@ -7,8 +7,14 @@ import (
 )
 
 // KeeperMoonshotAPIKey is shared by the model list and the compat wire.
-// Neither the config name nor a custom header can vouch for a destination.
 func KeeperMoonshotAPIKey(a *Auth) bool {
+	return keeperCompatAPIKey(a) && keeperpin.MoonshotBase(a.Attributes["base_url"])
+}
+
+// keeperCompatAPIKey accepts a configured compat API key whose base URL alone
+// says where its sends go. Neither the config name nor a custom header can
+// vouch for a destination.
+func keeperCompatAPIKey(a *Auth) bool {
 	if a == nil || !isConfiguredOpenAICompatAuth(a) || a.AuthKind() != AuthKindAPIKey ||
 		strings.TrimSpace(a.Attributes[AttributeAPIKey]) == "" {
 		return false
@@ -29,5 +35,5 @@ func KeeperMoonshotAPIKey(a *Auth) bool {
 			return false
 		}
 	}
-	return keeperpin.MoonshotBase(a.Attributes["base_url"])
+	return true
 }
