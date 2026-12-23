@@ -76,40 +76,26 @@ func provimuxAddsUnder(cfg *config.Config, auth *coreauth.Auth, kind string) map
 	return map[string]string{}
 }
 
+// provimuxReroutesOf reports whether a payload rule can write one of OpenRouter's routing fields on a request auth
+// answers. Such a request leaves the default route, the one providers.dev measures.
+func provimuxReroutesOf(m *coreauth.Manager, auth *coreauth.Auth) bool {
+	kind := ""
+	if exec := m.ProvimuxServingExecutor(auth); exec != nil {
+		kind = provimuxBuiltinKind(exec)
+	}
+	return provimuxPayloadMayReach(provimuxExpectedConfig.Load(), kind, provimuxPathMayReachRouting)
+}
+
 // provimuxPayloadMayReachCache reports whether a payload rule of cfg whose path may reach a cache field of the body
 // (provimuxPathMayReachCacheFields) can apply to a request of an account whose executor is of kind.
 func provimuxPayloadMayReachCache(cfg *config.Config, kind string) bool {
-	if cfg == nil {
-		return false
-	}
-	var reaching [][]config.PayloadModelRule
-	for _, rules := range [][]config.PayloadRule{cfg.Payload.Default, cfg.Payload.DefaultRaw, cfg.Payload.Override, cfg.Payload.OverrideRaw} {
-		for _, rule := range rules {
-			for path := range rule.Params {
-				if provimuxPathMayReachCacheFields(path) {
-					reaching = append(reaching, rule.Models)
-					break
-				}
-			}
-		}
-	}
-	for _, rule := range cfg.Payload.Filter {
-		for _, path := range rule.Params {
-			if provimuxPathMayReachCacheFields(path) {
-				reaching = append(reaching, rule.Models)
-				break
-			}
-		}
-	}
-	// A replace rule by role edits message text only and cannot; by path it can.
-	for _, rule := range cfg.Payload.Replace {
-		for _, path := range rule.Target.Paths {
-			if provimuxPathMayReachCacheFields(path) {
-				reaching = append(reaching, rule.Models)
-				break
-			}
-		}
-	}
+	return provimuxPayloadMayReach(cfg, kind, provimuxPathMayReachCacheFields)
+}
+
+// provimuxPayloadMayReach reports whether a payload rule of cfg with a path reaches accepts can apply to a request of
+// an account whose executor is of kind.
+func provimuxPayloadMayReach(cfg *config.Config, kind string, reaches func(rulePath string) bool) bool {
+	reaching := provimuxRulesReaching(cfg, reaches)
 	if len(reaching) == 0 {
 		return false
 	}

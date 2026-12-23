@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	native "github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
@@ -36,42 +37,61 @@ func moonshotBody(extra string) string {
 
 func newMoonshotFixture(t *testing.T, edit func(*coreauth.Auth), names ...string) *responsesKeeperFixture {
 	t.Helper()
-	f := newResponsesKeeperFixture(t, nil, nil, "ra")
-	f.manager.RegisterExecutor(native.NewOpenAICompatExecutor(moonshotKey, f.cfg))
 	if len(names) == 0 {
 		names = []string{"ma"}
 	}
+	return newCompatKeeperFixture(t, compatUpstream{moonshotKey, moonshotBase, moonshotModel, moonshotAnswer, moonshotSSE}, nil, edit, names...)
+}
+
+// compatUpstream is one OpenAI-compatible upstream: its provider key, base URL
+// and model, and the JSON and SSE answers it gives.
+type compatUpstream struct{ key, base, model, answer, sse string }
+
+// newCompatKeeperFixture registers one API key of the upstream per name; setup
+// adjusts the config and edit a key before either is in use.
+func newCompatKeeperFixture(t *testing.T, up compatUpstream, setup func(*config.Config), edit func(*coreauth.Auth), names ...string) *responsesKeeperFixture {
+	t.Helper()
+	f := newResponsesKeeperFixture(t, setup, nil, "ra")
+	f.manager.SetConfig(f.cfg)
+	f.manager.RegisterExecutor(native.NewOpenAICompatExecutor(up.key, f.cfg))
 	for _, name := range names {
-		a := &coreauth.Auth{ID: "keeper-" + name, Provider: moonshotKey, Status: coreauth.StatusActive, Attributes: map[string]string{
-			"auth_kind": "apikey", "api_key": "token-" + name, "compat_name": "my-kimi", "provider_key": moonshotKey, "base_url": moonshotBase}}
+		a := &coreauth.Auth{ID: "keeper-" + name, Provider: up.key, Status: coreauth.StatusActive, Attributes: map[string]string{
+			"auth_kind": "apikey", "api_key": "token-" + name, "compat_name": strings.TrimPrefix(up.key, "openai-compatible-"), "provider_key": up.key, "base_url": up.base}}
 		if edit != nil {
 			edit(a)
 		}
 		if _, err := f.manager.Register(coreauth.WithSkipPersist(t.Context()), a); err != nil {
 			t.Fatal(err)
 		}
-		registry.GetGlobalRegistry().RegisterClient(a.ID, a.Provider, []*registry.ModelInfo{{ID: moonshotModel, OwnedBy: "moonshotai"}})
+		registry.GetGlobalRegistry().RegisterClient(a.ID, a.Provider, []*registry.ModelInfo{{ID: up.model}})
 		t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(a.ID) })
 	}
 	f.peer.respond(func(req *http.Request, _ keeperArrival) *http.Response {
 		f.wire.record(req)
 		if req.Header.Get("Accept") == "text/event-stream" {
-			return keeperPeerReply(req, 200, "text/event-stream", &keeperSplitReader{data: moonshotSSE})
+			return keeperPeerReply(req, 200, "text/event-stream", &keeperSplitReader{data: up.sse})
 		}
-		return keeperPeerReply(req, 200, "application/json", strings.NewReader(moonshotAnswer))
+		return keeperPeerReply(req, 200, "application/json", strings.NewReader(up.answer))
 	})
 	return f
 }
 
 func moonshotQuote(f *responsesKeeperFixture, body string) string {
 	f.t.Helper()
-	out := f.post("/v1/responses", body, responsesKeeperHeaders())
+	return f.compatQuote(moonshotEntry, body, responsesKeeperHeaders())
+}
+
+// compatQuote answers one ordinary turn, whose receipt names entry, and returns
+// its quote.
+func (f *responsesKeeperFixture) compatQuote(entry, body string, headers http.Header) string {
+	f.t.Helper()
+	out := f.post("/v1/responses", body, headers)
 	receipt := responsesReceipt(out)
-	if out.Code != 200 || receipt.Get("account").String() == "" || receipt.Get("api").String() != "chat-completions" || receipt.Get("entry").String() != moonshotEntry {
+	if out.Code != 200 || receipt.Get("account").String() == "" || receipt.Get("api").String() != "chat-completions" || receipt.Get("entry").String() != entry {
 		f.t.Fatalf("ordinary answer %d: %s", out.Code, out.Body)
 	}
 	requireUnstatedBilling(f.t, out)
-	return fmt.Sprintf(`%s; entry="%s"`, receipt.Get("account").String(), moonshotEntry)
+	return fmt.Sprintf(`%s; entry="%s"`, receipt.Get("account").String(), entry)
 }
 
 func TestKeeperPinMoonshot(t *testing.T) {
@@ -105,8 +125,6 @@ func TestKeeperPinMoonshotModelList(t *testing.T) {
 			a.Attributes["base_url"] = "https://api.moonshot.cn/v1"
 		case "keeper-relay":
 			a.Attributes["base_url"] = "https://relay.example/v1"
-		case "keeper-router":
-			a.Attributes["base_url"] = "https://openrouter.ai/api/v1"
 		case "keeper-headers":
 			a.Attributes["header:X-Custom"] = "custom"
 		case "keeper-proxy":
@@ -114,16 +132,21 @@ func TestKeeperPinMoonshotModelList(t *testing.T) {
 		case "keeper-plugin":
 			a.Metadata = map[string]any{coreauth.ProvimuxPluginCredentialMark: true}
 		}
-	}, "ma", "cn", "relay", "router", "headers", "proxy", "plugin")
-	requireMoonshotPins(f, 1, 6)
+	}, "ma", "cn", "relay", "headers", "proxy", "plugin")
+	requireMoonshotPins(f, 1, 5)
 }
 
 func requireMoonshotPins(f *responsesKeeperFixture, eligible, refused int) {
 	f.t.Helper()
+	f.requireCompatPins(moonshotKey, eligible, refused)
+}
+
+func (f *responsesKeeperFixture) requireCompatPins(key string, eligible, refused int) {
+	f.t.Helper()
 	out := httptest.NewRecorder()
 	f.handler.ServeHTTP(out, f.request(http.MethodGet, "/v1/models", keeperClient, "", responsesKeeperHeaders()))
 	rows := keeperPinRows(f.t, out.Body.Bytes())
-	if out.Code != 200 || rows[moonshotKey+`["responses"]`] != eligible || rows[moonshotKey+"[]"] != refused {
+	if out.Code != 200 || rows[key+`["responses"]`] != eligible || rows[key+"[]"] != refused {
 		f.t.Fatalf("account pins %v, want %d eligible and %d refused", rows, eligible, refused)
 	}
 }
@@ -173,11 +196,11 @@ func TestKeeperPinMoonshotDeclaredKind(t *testing.T) {
 
 // net/http caches environment proxy settings at first use. Check the listing
 // and actual executor admission in a new process with a known HTTPS proxy.
-func TestKeeperPinMoonshotProxyPrecedence(t *testing.T) {
-	const child = "PROVIMUX_TEST_MOONSHOT_PROXY"
+func TestKeeperPinCompatProxyPrecedence(t *testing.T) {
+	const child = "PROVIMUX_TEST_COMPAT_PROXY"
 	const proxy = "http://127.0.0.1:9"
 	if os.Getenv(child) != "1" {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestKeeperPinMoonshotProxyPrecedence$")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestKeeperPinCompatProxyPrecedence$")
 		cmd.Env = append(os.Environ(), child+"=1", "https_proxy=", "HTTPS_PROXY="+proxy, "NO_PROXY=", "no_proxy=")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("proxy subprocess: %v\n%s", err, out)
@@ -196,28 +219,34 @@ func TestKeeperPinMoonshotProxyPrecedence(t *testing.T) {
 		{"request proxy", "direct", "", proxy, true, false},
 		{"request direct", "", proxy, "direct", false, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newMoonshotFixture(t, func(a *coreauth.Auth) { a.ProxyURL = tc.account })
-			f.cfg.ProxyURL = tc.global
-			f.manager.SetConfig(f.cfg)
-			if tc.listed {
-				requireMoonshotPins(f, 1, 0)
-			} else {
-				requireMoonshotPins(f, 0, 1)
-			}
-			a, _ := f.manager.GetByID("keeper-ma")
-			ctx := coreexecutor.WithRequestProxyURL(t.Context(), tc.request)
-			admitted := false
-			ctx = keeperpin.WithAttempt(ctx, &keeperpin.Attempt{Admit: func(*keeperpin.Wire) bool {
-				admitted = true
-				return false // Stop before any network activity, including direct sends.
-			}})
-			executor := native.NewOpenAICompatExecutor(moonshotKey, f.cfg)
-			_, err := executor.Execute(ctx, a, coreexecutor.Request{Model: moonshotModel, Payload: []byte(moonshotBody(""))}, coreexecutor.Options{SourceFormat: translator.FormatOpenAIResponse})
-			if !errors.Is(err, keeperpin.ErrRefused) || admitted != tc.admitted {
-				t.Fatalf("reached admission=%v, want %v, err=%v", admitted, tc.admitted, err)
-			}
-		})
+		for _, up := range []struct {
+			compatUpstream
+			body string
+		}{
+			{compatUpstream{key: moonshotKey, base: moonshotBase, model: moonshotModel}, moonshotBody("")},
+			{compatUpstream{key: openRouterProvider, base: openRouterBase, model: openRouterModel}, openRouterBody("")},
+		} {
+			t.Run(tc.name+" "+up.key, func(t *testing.T) {
+				f := newCompatKeeperFixture(t, up.compatUpstream, func(cfg *config.Config) { cfg.ProxyURL = tc.global }, func(a *coreauth.Auth) { a.ProxyURL = tc.account }, "ka")
+				if tc.listed {
+					f.requireCompatPins(up.key, 1, 0)
+				} else {
+					f.requireCompatPins(up.key, 0, 1)
+				}
+				a, _ := f.manager.GetByID("keeper-ka")
+				ctx := coreexecutor.WithRequestProxyURL(t.Context(), tc.request)
+				admitted := false
+				ctx = keeperpin.WithAttempt(ctx, &keeperpin.Attempt{Admit: func(*keeperpin.Wire) bool {
+					admitted = true
+					return false // Stop before any network activity, including direct sends.
+				}})
+				_, err := native.NewOpenAICompatExecutor(up.key, f.cfg).Execute(ctx, a, coreexecutor.Request{Model: up.model, Payload: []byte(up.body)},
+					coreexecutor.Options{SourceFormat: translator.FormatOpenAIResponse, Headers: http.Header{"X-Session-Id": {"session"}}})
+				if !errors.Is(err, keeperpin.ErrRefused) || admitted != tc.admitted {
+					t.Fatalf("reached admission=%v, want %v, err=%v", admitted, tc.admitted, err)
+				}
+			})
+		}
 	}
 }
 

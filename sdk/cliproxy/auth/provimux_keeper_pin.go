@@ -88,7 +88,8 @@ func keeperQuoteMatches(protocol keeperProtocol, row *keeperRow, quote keeperpin
 		return false
 	}
 	ordinary := row.terms
-	if ordinary.Retention != terms.Retention || ordinary.Tier != terms.Tier || ordinary.Scope != terms.Scope || ordinary.Key != terms.Key {
+	if ordinary.Retention != terms.Retention || ordinary.Tier != terms.Tier || ordinary.Scope != terms.Scope ||
+		ordinary.Key != terms.Key || ordinary.SessionID != terms.SessionID {
 		return false
 	}
 	if quote.Cache == "" && protocol.defaultRetention != "" {
@@ -173,10 +174,10 @@ func (m *Manager) ExecuteKeeper(ctx context.Context, turn *KeeperTurn, providers
 	if !ok || !keeperCredentialMatches(current, row) {
 		return out, keeperpin.ErrRefused
 	}
-	// A compat quote must also match the one unambiguous entry the model
-	// list could have named before the answer, with known cache additions.
-	if keeperKind(provider) == "openai-compatibility" && (quote.Entry != "moonshotai/"+row.winner.Model ||
-		m.ProvimuxExpectedEntry(current, routeModel) != quote.Entry || m.ProvimuxAdds(current, routeModel) == nil) {
+	// A compat quote, which names the answer's entry, must also match the one
+	// unambiguous entry the model list could have named before the answer.
+	if keeperKind(provider) == "openai-compatibility" &&
+		(m.ProvimuxExpectedEntry(current, routeModel) != quote.Entry || !m.keeperCompatRules(current, routeModel)) {
 		return out, keeperpin.ErrRefused
 	}
 	execCtx := m.WithAuthTransport(ctx, current)
