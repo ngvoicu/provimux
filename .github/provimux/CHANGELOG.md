@@ -5,6 +5,20 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.39-pmx.1 (2026-12-27)
+
+- **CLIProxyAPI v8.1.39.** The base moves from v8.1.36. It adds Gemini Helium to GitHub Copilot, stops
+  repeating login refreshes that cannot extend a token, numbers the events of a Responses stream without
+  gaps, and closes the upstream WebSocket when a conversation falls back to HTTP. The new setting
+  `min-native-version` is the oldest Claude Code version whose requests pass through as they are.
+- **Claude logins.** The prompt id Provimux adds to a request it sends as Claude Code (`cc_prompt_id`) now
+  belongs to one account and one conversation. A conversation that is already running gets a new id, so its
+  first turn after the upgrade can write its cache again. A Keeper refresh sends the same id, beta list and
+  body as the turn it repeats, for the 5-minute and the 1-hour cache.
+- **Devin output limits.** The built-in list now carries Devin's own limit for every model. Three models leave
+  the 64,000-token placeholder: `ergo-1-0` (131,072), `gpt-6-3-astra` (128,000) and `swe-2-1-priority`
+  (65,536). In a login's live list, a model whose variants differ still gets the smallest limit.
+
 ## v8.1.36-pmx.2 (2026-12-23)
 
 - **Gemini on OpenRouter costs less.** Provimux no longer adds cache markers (`cache_control`) to requests
