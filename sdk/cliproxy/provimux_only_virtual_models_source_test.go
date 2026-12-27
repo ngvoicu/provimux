@@ -77,8 +77,7 @@ var namesRegistryReaders = map[string]string{
 	"sdk/api/handlers/openai/codex_client_models.go codexClientModelsResponse GetModelProviders":                                                                        "list", // a method value: metadata of the ids of the gated list
 	"internal/client/musecode/relay.go metaCandidateModels GetModelsForClient":                                                                                          "no client name",
 	"internal/pluginhost/adapters_executors.go modelHasNativeExecutor GetModelProviders":                                                                                "after the door",
-	"internal/pluginhost/model_catalog_callbacks.go handleHostModelCatalog GetAvailableModelCatalog":                                                                    "list", // 8.1.34: host.model.catalog
-	"internal/pluginhost/model_catalog_callbacks.go handleHostModelCatalog GetAvailableModelCatalogByProvider":                                                          "list", // 8.1.34: the same, one provider
+	"internal/pluginhost/model_catalog_callbacks.go handleHostModelCatalog GetAvailableModelCatalogByProvider":                                                          "list", // 8.1.34: host.model.catalog; every provider from 8.1.39
 	"internal/pluginhost/auth_callbacks.go buildHostAuthModels GetModelsForClient":                                                                                      "no client name",
 	"internal/registry/model_definitions.go AntigravityWebSearchModelFor GetAvailableModelsByProvider":                                                                  "no client name",
 	"internal/runtime/executor/claude_executor_cloaking.go ensureModelMaxTokensDoc GetModelInfo":                                                                        "after the door",
