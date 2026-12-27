@@ -15,12 +15,11 @@ import (
 )
 
 // Provimux: Antigravity's live list. Upstream's runtime asks every Antigravity account for its
-// models (fetchAvailableModels) and filters the catalog by the ids it returns, so a model only the
-// account lists is dropped. Here the catalog is filtered the same way and every listed model the
-// catalog lacks is added from what the answer said about it (sdk/auth keeps displayName,
-// maxTokens and maxOutputTokens per id). The answer states no thinking levels and no modalities:
-// those stay unknown for such a model. Ids upstream's own catalog tool skips as internal or
-// experimental are not added.
+// models (fetchAvailableModels) and filters the catalog by the ids it returns. Here every listed
+// model the catalog lacks is added to it first, from what the answer said about it (sdk/auth keeps
+// displayName, maxTokens and maxOutputTokens per id). The answer states no thinking levels and no
+// modalities: those stay unknown for such a model. Ids upstream's own catalog tool skips as
+// internal or experimental are not added.
 //
 // Since 8.1.9 upstream adds such models itself (addAntigravityCatalogModelInfos, after this
 // function, skipping ids already present), from its own parse of the same answer. Here its rules

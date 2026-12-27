@@ -10,8 +10,8 @@ import (
 	"github.com/MoeForge/moego/json"
 )
 
-// devinOutputLimitPlaceholder is the max_completion_tokens upstream's
-// fetch_devin_models writes for every Devin model, whatever Devin says.
+// devinOutputLimitPlaceholder is the max_completion_tokens fetch_devin_models
+// writes for a Devin variant that reports no output limit.
 const devinOutputLimitPlaceholder = 64000
 
 // devinOutputLimitReally64000 lists the catalog models whose Devin model config
@@ -59,9 +59,8 @@ func devinModelsAtPlaceholder(t *testing.T, data []byte) []string {
 }
 
 // TestEmbeddedDevinCatalogHasNoOutputLimitPlaceholder names the Devin models in
-// the embedded catalog that carry upstream's placeholder output limit (or none)
-// instead of Devin's own: typically models upstream added after the list was
-// last regenerated. It reports them and skips, so that a new upstream Devin
+// the embedded catalog that carry the placeholder output limit (or none)
+// instead of Devin's own. It reports them and skips, so that a new upstream Devin
 // model does not stop the automatic sync; the sync check shows the skip's line
 // in the sync issue. With PMX_DEVIN_CATALOG_STRICT=1 it fails instead (for
 // whoever regenerates internal/registry/models/devin_models.json with
