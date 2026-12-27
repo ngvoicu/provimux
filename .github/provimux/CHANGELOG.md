@@ -17,7 +17,8 @@ To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux
   body as the turn it repeats, for the 5-minute and the 1-hour cache.
 - **Devin output limits.** The built-in list now carries Devin's own limit for every model. Three models leave
   the 64,000-token placeholder: `ergo-1-0` (131,072), `gpt-6-3-astra` (128,000) and `swe-2-1-priority`
-  (65,536). In a login's live list, a model whose variants differ still gets the smallest limit.
+  (65,536). A model that only a login's live list has gets the smallest limit of its variants; a model in the
+  built-in list keeps the built-in limit.
 
 ## v8.1.36-pmx.2 (2026-12-23)
 
