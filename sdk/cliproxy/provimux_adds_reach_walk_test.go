@@ -40,8 +40,8 @@ import (
 // other call of a function value is unresolved, whatever it is (a range variable, a map or slice element, a struct
 // field, a call's result, a parameter, a channel receive, a package variable, an interface method value), and an
 // unresolved call fails the walk unless its site is on walkReviewedValues, each read. Other packages' code is not
-// walked: no package the executors depend on applies payload rules but the helpers (the test checks it), so the
-// helpers' entry points are all there is to find. TestProvimuxDriftWalkCatchesEachPattern runs the same walk over
+// walked: no package the executors depend on applies payload rules but the helpers (the test reads every one that
+// imports them and checks it), so the helpers' entry points are all there is to find. TestProvimuxDriftWalkCatchesEachPattern runs the same walk over
 // testdata/walkcases, one function per pattern, and expects a failure at each.
 
 const (
@@ -58,7 +58,7 @@ type walkListed struct {
 	Imports                 []string
 }
 
-// walkSource is a package and the helpers, type-checked from their source.
+// walkSource is a package, the helpers and its dependencies that import the helpers, type-checked from their source.
 type walkSource struct {
 	target string // the walked package's import path
 	fset   *token.FileSet
@@ -69,7 +69,8 @@ type walkSource struct {
 }
 
 // walkTypeCheck lists the package named by listArg (an import path, or a directory from the module's root) and its
-// dependencies with their compiled export data, and type-checks the helpers and that package from their source.
+// dependencies with their compiled export data, and type-checks from their source the helpers and every listed package
+// that imports them, the named one included.
 func walkTypeCheck(t *testing.T, listArg string) *walkSource {
 	t.Helper()
 	cmd := exec.Command("go", "list", "-export", "-deps", "-json=ImportPath,Dir,Export,GoFiles,Imports", listArg)
@@ -100,7 +101,13 @@ func walkTypeCheck(t *testing.T, listArg string) *walkSource {
 		}
 		return os.Open(p.Export)
 	})
-	for _, path := range []string{walkHelpsPkg, src.target} {
+	paths := []string{walkHelpsPkg, src.target}
+	for path, p := range src.deps {
+		if path != src.target && slices.Contains(p.Imports, walkHelpsPkg) {
+			paths = append(paths, path)
+		}
+	}
+	for _, path := range paths {
 		p, ok := src.deps[path]
 		if !ok {
 			t.Fatalf("go list gave no %s", path)
@@ -606,13 +613,26 @@ func TestProvimuxListedKindsApplyPayloadRulesOnlyWithTheirProtocols(t *testing.T
 	if src.target != walkExecutorPkg {
 		t.Fatalf("fixture: go list named %s last", src.target)
 	}
-	// No package the executors depend on applies payload rules but the helpers: none of them imports the helpers.
-	for path, p := range src.deps {
-		if path != walkExecutorPkg && path != walkHelpsPkg && slices.Contains(p.Imports, walkHelpsPkg) {
-			t.Errorf("%s, a dependency of the executors, imports the payload helpers: the walk does not read it", path)
+	family := walkFamily(t, src)
+	// No package the executors depend on applies payload rules but the helpers: none of them uses an entry point.
+	for path, files := range src.files {
+		if path == walkExecutorPkg || path == walkHelpsPkg {
+			continue
+		}
+		for _, file := range files {
+			ast.Inspect(file, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					if fn, okFn := src.info.Uses[id].(*gotypes.Func); okFn && fn.Pkg() != nil && fn.Pkg().Path() == walkHelpsPkg {
+						if _, applies := family[walkKey(fn)]; applies {
+							t.Errorf("%s: %s, a dependency of the executors, uses helps.%s, which applies payload rules: the walk does not follow it",
+								src.fset.Position(id.Pos()), path, walkKey(fn))
+						}
+					}
+				}
+				return true
+			})
 		}
 	}
-	family := walkFamily(t, src)
 	for key, index := range family {
 		if index < 0 {
 			t.Errorf("helps.%s applies payload rules and takes no parameter named protocol", key)
