@@ -47,8 +47,8 @@ const keeperStop = "event: message_stop\r\ndata: {\"type\":\"message_stop\"}\r\n
 const keeperSSE = keeperStart + keeperDelta + keeperStop
 
 type keeperArrival struct {
-	token, model, path string
-	guarded            bool
+	token, model, path, body string
+	guarded                  bool
 }
 
 type keeperPeer struct {
@@ -67,7 +67,7 @@ func (p *keeperPeer) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	signer := slices.Concat(keeperpin.Values(req.Header, "X-Api-Key"), keeperpin.Values(req.Header, "Authorization"), keeperpin.Values(req.Header, "X-Goog-Api-Key"))
 	call := keeperArrival{token: strings.TrimPrefix(strings.Join(signer, ","), "Bearer "), model: ojson.GetBytes(body, "model").String(),
-		path: req.URL.Path, guarded: req.GetBody == nil}
+		path: req.URL.Path, body: string(body), guarded: req.GetBody == nil}
 	p.mu.Lock()
 	p.arrivals = append(p.arrivals, call)
 	reply := p.reply
