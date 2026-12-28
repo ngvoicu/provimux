@@ -47,7 +47,7 @@ var provimuxCacheReads = map[string][]string{
 	"now":                     {"selector.go:now"},
 	// The selector's readers, by caller.
 	"explicitAffinityBinding": {"selector.go:Pick", "selector.go:pickAntigravityKeepaliveReadOnly"},
-	"peekRequestBinding":      {"conductor_home.go:findAllAntigravityCreditsCandidateAuths", "conductor_selection.go:shouldRetryAfterErrorWithAttempted", "selector.go:peekBoundAuthForRequest"},
+	"peekRequestBinding":      {"conductor_home.go:findAllAntigravityCreditsCandidateAuths", "conductor_selection.go:reconcilePoolCooldownTerminalErrorAt", "conductor_selection.go:shouldRetryAfterErrorWithAttempted", "selector.go:peekBoundAuthForRequest"},
 	"peekBoundAuthForRequest": {"conductor_home.go:isSessionAffinityBoundToOtherAuth", "selector.go:boundAuthForRequest"},
 	"boundAuthForRequest":     {"conductor_execution.go:normalizeSessionAffinityNeverTerminalError"},
 }
