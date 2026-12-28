@@ -5,6 +5,17 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.40-pmx.1 (2026-12-28)
+
+- **CLIProxyAPI v8.1.40.** The base moves from v8.1.39. When every account for a model is cooling down, the
+  429 now states when the first of them recovers, in its `resets_at` and `resets_in_seconds` as well. A login
+  keeps the time of its last refresh across restarts, and an older Codex token in memory no longer overwrites
+  a newer one on disk. Requests to Google Vertex AI leave out thought signatures that came from AI Studio,
+  which Vertex refuses. Audio sent inline to OpenAI's own API takes the form that API accepts, and `<`, `>`
+  and `&` in an Antigravity system instruction are sent as they are.
+- **Keeper refreshes.** A Keeper refresh may use only the account that answered. If that account runs into its
+  limit during the refresh, the error does not carry the recovery time of another account.
+
 ## v8.1.39-pmx.1 (2026-12-27)
 
 - **CLIProxyAPI v8.1.39.** The base moves from v8.1.36. It adds Gemini Helium to GitHub Copilot, stops
