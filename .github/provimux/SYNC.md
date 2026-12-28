@@ -260,6 +260,8 @@ gh workflow run provimux-check -R ngvoicu/provimux -f tag=v<base>
 
 If upstream's version covers only part of the patch, keep the remaining commits and resolve their conflicts during the `rebase -i`. The check's range-diff compares against the `main` you pushed. Record what was dropped and why in the issue.
 
+**Both sides added a line at the same place.** Then nothing is covered: keep both lines. When a later commit of ours removes our line, the rebase stops there again: remove only ours. v8.1.40 did this in the four token stores (`internal/store/{git,object,postgres}store.go`, `sdk/auth/filestore.go`), where upstream's `RecordCodexOuterBaseline` sits beside a mark the layer adds and later drops. The issue names only the first stop, so expect more. After the rebase, `git range-diff v<old base>..<old main> v<base>..HEAD` must show a change only at the commits you resolved.
+
 **Every hand rebase onto a new base**, when it stops at the README commit (`Provimux-Readme: root`), resolves it to that commit's paths, exactly as the check does:
 
 ```sh
