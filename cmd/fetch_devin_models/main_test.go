@@ -274,3 +274,27 @@ func TestDevinSelectableModels(t *testing.T) {
 		t.Fatal("raw mode must keep all configurations")
 	}
 }
+
+func TestAggregateModels_KeepsSmallestOutputLimit(t *testing.T) {
+	raw := []rawDevinModel{
+		{UID: "grok-4-7-low", Label: "Grok 4.7 Low", ContextLength: 500000, MaxCompletionTokens: 128000, VendorID: 5},
+		{UID: "grok-4-7-high", Label: "Grok 4.7 High", ContextLength: 500000, MaxCompletionTokens: 100000, VendorID: 5},
+		{UID: "old-model", Label: "Old Model", ContextLength: 200000},
+		{UID: "mixed-model-low", Label: "Mixed Low", ContextLength: 200000, MaxCompletionTokens: 128000},
+		{UID: "mixed-model-high", Label: "Mixed High", ContextLength: 200000},
+	}
+	got := map[string]int{}
+	for _, m := range aggregateModels(raw) {
+		got[m.ID] = m.MaxCompletionTokens
+	}
+	if got["grok-4-7"] != 100000 {
+		t.Fatalf("grok-4-7 max_completion_tokens = %d, want the smallest variant's 100000", got["grok-4-7"])
+	}
+	if got["old-model"] != 64000 {
+		t.Fatalf("old-model max_completion_tokens = %d, want the 64000 fallback", got["old-model"])
+	}
+	// A variant without a reported limit counts as the fallback, so the aggregate never exceeds it.
+	if got["mixed-model"] != 64000 {
+		t.Fatalf("mixed-model max_completion_tokens = %d, want the 64000 fallback", got["mixed-model"])
+	}
+}
