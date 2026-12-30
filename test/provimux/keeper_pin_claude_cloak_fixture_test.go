@@ -13,6 +13,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -24,7 +25,8 @@ var (
 // A Claude login's requests go out cloaked as Claude Code: the system prompt opens with a billing line that carries
 // cc_prompt_id, and the request carries that id and a beta list as headers. A guarded keeper refresh re-sends a turn
 // with a one-token output limit, so it reads the turn's cache only when the gateway builds the same request again:
-// everything but the output limit and the request's own id is equal, for both cache lifetimes.
+// everything but the output limit and the request's own id is equal, for both cache lifetimes. That includes the ids
+// of the answer before the turn, which the gateway must not replace by those of the turn or of an earlier refresh.
 func TestKeeperPinGatewayCloakedLoginRepeatsTheTurn(t *testing.T) {
 	const extendedCache = "extended-cache-ttl-2025-04-11"
 	for _, tc := range []struct{ lifetime, marker string }{
@@ -33,6 +35,8 @@ func TestKeeperPinGatewayCloakedLoginRepeatsTheTurn(t *testing.T) {
 	} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s stream=%t", tc.lifetime, stream), func(t *testing.T) {
+				helps.ResetClaudeDiagnosticsForTest()
+				t.Cleanup(helps.ResetClaudeDiagnosticsForTest)
 				f := newKeeperFixture(t, func(cfg *config.Config) {
 					// A login caches for an hour unless the configuration says otherwise.
 					if tc.lifetime == "5m" {
@@ -47,7 +51,14 @@ func TestKeeperPinGatewayCloakedLoginRepeatsTheTurn(t *testing.T) {
 				var headers []http.Header
 				f.peer.respond(func(req *http.Request, _ keeperArrival) *http.Response {
 					headers = append(headers, req.Header.Clone())
-					return nil
+					media, answer := "application/json", keeperResponse
+					if stream {
+						media, answer = "text/event-stream", keeperSSE
+					}
+					id := fmt.Sprintf("fixture_%d", len(headers))
+					reply := keeperPeerReply(req, http.StatusOK, media, strings.NewReader(strings.Replace(answer, "msg_keeper_fixture", "msg_"+id, 1)))
+					reply.Header.Set("Request-Id", "req_"+id)
+					return reply
 				})
 				post := func(path string, header http.Header, maxTokens int, later string) *httptest.ResponseRecorder {
 					t.Helper()
@@ -76,11 +87,15 @@ func TestKeeperPinGatewayCloakedLoginRepeatsTheTurn(t *testing.T) {
 					if len(sent) != 3 || sent[0].guarded || !sent[1].guarded || !sent[2].guarded {
 						t.Fatalf("want a turn and two guarded refreshes, got %v", sent)
 					}
-					prompt := keeperPromptID.FindStringSubmatch(ojson.Get(sent[0].body, "system.0.text").String())
+					line := ojson.Get(sent[0].body, "system.0.text").String()
+					prompt := keeperPromptID.FindStringSubmatch(line)
 					if prompt == nil || sentHeaders[0]["x-claude-code-prompt-id"][0] != prompt[1] {
 						t.Fatalf("the turn names no cc_prompt_id, or another one in its header: %s %v", sent[0].body, sentHeaders[0])
 					}
 					prompts[prompt[1]] = true
+					if strings.Contains(line, " cc_prev_req=req_fixture_") != (later != "") {
+						t.Fatalf("only a turn with an answer before it names that answer: %s", line)
+					}
 					betas := strings.Join(sentHeaders[0]["anthropic-beta"], ",")
 					if strings.Contains(betas, extendedCache) != (tc.lifetime == "1h") {
 						t.Fatalf("a %s turn sent the betas %q", tc.lifetime, betas)
@@ -94,8 +109,8 @@ func TestKeeperPinGatewayCloakedLoginRepeatsTheTurn(t *testing.T) {
 						}
 					}
 				}
-				if len(prompts) != 1 {
-					t.Errorf("the conversation's turns sent the prompt ids %v, want one", prompts)
+				if len(prompts) != 2 {
+					t.Errorf("the conversation's two prompts sent the prompt ids %v, want one each", prompts)
 				}
 			})
 		}
