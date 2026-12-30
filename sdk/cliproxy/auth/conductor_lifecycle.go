@@ -90,6 +90,19 @@ func (m *Manager) ExecutorRevision(provider string) uint64 {
 	return m.executorRevisions[provider]
 }
 
+// Keep the dynamic compat providers under one monotonic keeper revision.
+// Both registration and removal invalidate even an in-flight turn.
+func (m *Manager) bumpExecutorRevisionLocked(provider string) uint64 {
+	if m.executorRevisions == nil {
+		m.executorRevisions = make(map[string]uint64)
+	}
+	m.executorRevisions[provider]++
+	if keeperKind(provider) == "openai-compatibility" {
+		m.keeperAnswers.compatRevision++
+	}
+	return m.executorRevisions[provider]
+}
+
 // RegisterExecutor registers a provider executor with the manager.
 func (m *Manager) RegisterExecutor(executor ProviderExecutor) {
 	m.RegisterExecutorWithRevision(executor)
@@ -106,6 +119,7 @@ func (m *Manager) RegisterExecutorWithRevision(executor ProviderExecutor) uint64
 	if provider == "" {
 		return 0
 	}
+	provimuxRegistering(m, provider, executor) // Provimux: before it is in place, an executor not the gateway's own turns its provider's entries off (answered-by.md (5))
 
 	var replaced ProviderExecutor
 	var toReschedule []string
@@ -113,11 +127,7 @@ func (m *Manager) RegisterExecutorWithRevision(executor ProviderExecutor) uint64
 	m.mu.Lock()
 	replaced = m.executors[provider]
 	m.executors[provider] = executor
-	if m.executorRevisions == nil {
-		m.executorRevisions = make(map[string]uint64)
-	}
-	m.executorRevisions[provider]++
-	revision = m.executorRevisions[provider]
+	revision = m.bumpExecutorRevisionLocked(provider)
 	for id, auth := range m.auths {
 		if auth != nil && strings.EqualFold(executorKeyFromAuth(auth), provider) {
 			toReschedule = append(toReschedule, id)
@@ -166,10 +176,7 @@ func (m *Manager) UnregisterExecutor(provider string) {
 	}
 	m.mu.Lock()
 	delete(m.executors, provider)
-	if m.executorRevisions == nil {
-		m.executorRevisions = make(map[string]uint64)
-	}
-	m.executorRevisions[provider]++
+	m.bumpExecutorRevisionLocked(provider)
 	m.mu.Unlock()
 }
 
@@ -1283,6 +1290,7 @@ func (m *Manager) RemoveIf(ctx context.Context, id string, predicate func(*Auth)
 	provider := strings.TrimSpace(existing.Provider)
 	removedEpoch := existing.RegistrationEpoch
 	delete(m.auths, id)
+	m.purgeProvimuxBillingMode(id)
 	m.notifyAuthChangeLocked(id)
 	if m.modelPoolOffsets != nil {
 		delete(m.modelPoolOffsets, id)

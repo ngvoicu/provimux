@@ -15,6 +15,7 @@ import (
 const (
 	resolvedAPIKeyModelInfoMetadataKey     = "cliproxy.resolved_api_key_model_info"
 	resolvedCodexOAuthModelInfoMetadataKey = "cliproxy.resolved_codex_oauth_model_info"
+	resolvedRouteModelInfoMetadataKey      = "provimux.resolved_route_model_info"
 	resolvedHomeModelInfoMetadataKey       = "cliproxy.resolved_home_model_info"
 	resolvedHomeModelOptionsMetadataKey    = "cliproxy.resolved_home_model_options"
 )
@@ -69,6 +70,9 @@ func ResolvedModelInfo(req cliproxyexecutor.Request) (*registry.ModelInfo, bool)
 		return modelInfo, true
 	}
 	if modelInfo, ok := req.Metadata[resolvedCodexOAuthModelInfoMetadataKey].(*registry.ModelInfo); ok && modelInfo != nil {
+		return modelInfo, true
+	}
+	if modelInfo, ok := req.Metadata[resolvedRouteModelInfoMetadataKey].(*registry.ModelInfo); ok && modelInfo != nil {
 		return modelInfo, true
 	}
 	return ResolvedAPIKeyModelInfo(req)
@@ -206,18 +210,24 @@ func attachResolvedExecutionModelInfo(routing *apiKeyModelRoutingSnapshot, req c
 
 func attachResolvedAPIKeyModelInfo(routing *apiKeyModelRoutingSnapshot, req cliproxyexecutor.Request, auth *Auth, routeModel, upstreamModel string) cliproxyexecutor.Request {
 	modelInfo, ok := lookupAPIKeyModelCapability(routing, auth, routeModel, upstreamModel)
+	modelInfo = withOpenRouterThinking(auth, modelInfo, upstreamModel) // Provimux
 	if !ok {
 		modelInfo, ok = lookupUnlistedCodexAPIKeyModelCapability(routing, auth, upstreamModel)
 	}
 	metadataKey := resolvedAPIKeyModelInfoMetadataKey
 	if !ok {
-		modelInfo, ok = lookupCodexOAuthModelCapability(auth, upstreamModel)
+		modelInfo, _ = lookupCodexOAuthModelCapability(auth, upstreamModel)
 		metadataKey = resolvedCodexOAuthModelInfoMetadataKey
 	}
-	if !ok {
+	return withResolvedModelInfo(req, metadataKey, modelInfo)
+}
+
+func withResolvedModelInfo(req cliproxyexecutor.Request, metadataKey string, modelInfo *registry.ModelInfo) cliproxyexecutor.Request {
+	if modelInfo == nil {
 		_, hadAPIKey := req.Metadata[resolvedAPIKeyModelInfoMetadataKey]
 		_, hadOAuth := req.Metadata[resolvedCodexOAuthModelInfoMetadataKey]
-		if !hadAPIKey && !hadOAuth {
+		_, hadRoute := req.Metadata[resolvedRouteModelInfoMetadataKey]
+		if !hadAPIKey && !hadOAuth && !hadRoute {
 			return req
 		}
 	}
@@ -225,7 +235,8 @@ func attachResolvedAPIKeyModelInfo(routing *apiKeyModelRoutingSnapshot, req clip
 	maps.Copy(metadata, req.Metadata)
 	delete(metadata, resolvedAPIKeyModelInfoMetadataKey)
 	delete(metadata, resolvedCodexOAuthModelInfoMetadataKey)
-	if ok {
+	delete(metadata, resolvedRouteModelInfoMetadataKey)
+	if modelInfo != nil {
 		metadata[metadataKey] = modelInfo
 	}
 	req.Metadata = metadata
@@ -443,7 +454,10 @@ func compileOpenAICompatibleModelCapabilities(out map[string][]apiKeyModelCapabi
 		if support == nil && !models[i].Image {
 			support = &registry.ThinkingSupport{Levels: []string{"low", "medium", "high"}}
 		}
-		addConfiguredModelCapability(out, models[i].Name, models[i].Alias, "openai-compatibility", support, models[i].IsCompat)
+		info := addConfiguredModelCapability(out, models[i].Name, models[i].Alias, "openai-compatibility", support, models[i].IsCompat)
+		if info != nil && models[i].Thinking != nil {
+			info.ExplicitThinking = true
+		}
 	}
 }
 

@@ -799,6 +799,11 @@ func claudeCooldownMetadataForAuths(ctx context.Context, auths []*Auth, modelFor
 	return true, earliestSignals
 }
 
+// Priority returns the auth's routing priority; a higher value is tried first.
+func (a *Auth) Priority() int {
+	return authPriority(a)
+}
+
 func authPriority(auth *Auth) int {
 	if auth == nil {
 		return 0
@@ -1373,6 +1378,7 @@ func availabilityBlock(unavailable, quotaExceeded bool, nextRetryAfter, nextReco
 // It extracts session ID from multiple sources and maintains session-to-auth
 // mappings with automatic failover when the bound auth becomes unavailable.
 type SessionAffinitySelector struct {
+	provimux            provimuxSessionReturn // Provimux: session-route (design section 15)
 	fallback            Selector
 	cache               *SessionCache
 	matcher             *cliproxysession.MerklePrefixMatcher
@@ -2219,6 +2225,7 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 		)
 	}
 
+	s.provimuxReturn(explicitID != "" && !isSubagent && !isFork, cacheKey, fallbackKey, provimuxMayUse(isKeepalive, available), now) // Provimux: session-route (design section 15)
 	if isKeepalive {
 		return s.pickAntigravityKeepaliveReadOnly(ctx, provider, model, opts, availabilityCandidates, available, err, primaryID, fallbackID, aliasIDs, cacheKey, fallbackKey, aliasKeys, isSubagent, now, entry)
 	}
@@ -3831,6 +3838,9 @@ func sessionMetadataString(metadata map[string]any, key string) string {
 func selectorLogEntry(ctx context.Context) *log.Entry {
 	if ctx == nil {
 		return log.NewEntry(log.StandardLogger())
+	}
+	if quiet := provimuxQuietSelectorLog(ctx); quiet != nil { // Provimux: the pin's samples log nowhere
+		return quiet
 	}
 	if reqID := logging.GetRequestID(ctx); reqID != "" {
 		return log.WithField("request_id", reqID)
