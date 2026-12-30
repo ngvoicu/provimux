@@ -200,6 +200,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	}
 
 	// Add middleware
+	engine.Use(handlers.ProvimuxConsumeProtocolMiddleware())
 	engine.Use(logging.GinLogrusLogger())
 	engine.Use(logging.CPATraceIDMiddleware())
 	engine.Use(s.maxRequestBodyBytesMiddleware())
@@ -270,7 +271,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 
 	// Home heartbeat gate: when home is enabled, block all endpoints with 503 until the
 	// subscribe-config heartbeat connection is healthy.
-	engine.Use(s.homeHeartbeatMiddleware())
+	engine.Use(s.provimuxKeeperHomeHeartbeat())
 	engine.Use(s.exampleAPIKeySafeModeMiddleware())
 
 	// Setup routes
@@ -298,8 +299,8 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 
 	// Create HTTP server
 	s.server = &http.Server{
-		Addr:              fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
-		Handler:           wrapUnconsumedRequestBodyHandler(engine),
+		Addr:              provimuxListenAddress(cfg.Host, cfg.Port), // Provimux: IPv6 hosts (upstream "%s:%d")
+		Handler:           wrapUnconsumedRequestBodyHandler(provimuxProtocolIngress(provimuxKeeperIngress(engine))),
 		ReadHeaderTimeout: muxSniffDeadline,
 	}
 
@@ -340,6 +341,10 @@ func (s *Server) Start() error {
 	}
 
 	cfg := s.getConfig()
+	if errAccess := s.provimuxDecideListenerAccess(cfg, listener.Addr()); errAccess != nil { // Provimux
+		_ = listener.Close()
+		return fmt.Errorf("failed to start HTTP server: %w", errAccess)
+	}
 	useTLS := cfg != nil && cfg.TLS.Enable
 	if useTLS {
 		certPath := strings.TrimSpace(cfg.TLS.Cert)
@@ -487,6 +492,7 @@ func (s *Server) Stop(ctx context.Context) error {
 		drainTimeout := 0
 		if cfg := s.getConfig(); cfg != nil {
 			drainTimeout = cfg.ShutdownTimeoutSeconds
+			drainTimeout = cfg.ProvimuxStopDrain() // Provimux: server.restart-drain-seconds, 25 s by default
 		}
 		if drainTimeout > 0 {
 			// Bound the drain by the configured timeout even when the caller's

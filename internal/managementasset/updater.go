@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,8 +28,8 @@ import (
 )
 
 const (
-	defaultManagementReleaseURL  = "https://api.github.com/repos/router-for-me/Cli-Proxy-API-Management-Center/releases/latest"
-	defaultManagementFallbackURL = "https://cpamc.router-for.me/"
+	defaultManagementReleaseURL  = "https://api.github.com/repos/ngvoicu/provimux-ui/releases/latest"
+	defaultManagementFallbackURL = "https://github.com/ngvoicu/provimux-ui/releases/latest/download/"
 	managementAssetName          = "management.html"
 	httpUserAgent                = "CLIProxyAPI-management-updater"
 	managementSyncMinInterval    = 30 * time.Second
@@ -134,6 +135,7 @@ type releaseAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 	Digest             string `json:"digest"`
+	Size               int64  `json:"size"`
 }
 
 type releaseResponse struct {
@@ -244,7 +246,7 @@ func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL 
 
 		asset, remoteHash, err := fetchLatestAsset(ctx, client, releaseURL)
 		if err != nil {
-			if localFileMissing {
+			if localFileMissing && releaseURL == defaultManagementReleaseURL {
 				log.WithError(err).Warn("failed to fetch latest management release information, trying fallback page")
 				if ensureFallbackManagementHTML(ctx, client, localPath) {
 					return nil, nil
@@ -255,6 +257,12 @@ func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL 
 			return nil, nil
 		}
 
+		// Provimux: install only what the release's API digest and size vouch for.
+		if !isSHA256Hex(remoteHash) || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(asset.Digest)), "sha256:") || asset.Size <= 0 {
+			log.Errorf("management asset has no sha256 digest or size (digest %q, size %d) — not installing it", asset.Digest, asset.Size)
+			return nil, nil
+		}
+
 		if remoteHash != "" && localHash != "" && strings.EqualFold(remoteHash, localHash) {
 			log.Debug("management asset is already up to date")
 			return nil, nil
@@ -262,17 +270,14 @@ func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL 
 
 		data, downloadedHash, err := downloadAsset(ctx, client, asset.BrowserDownloadURL)
 		if err != nil {
-			if localFileMissing {
-				log.WithError(err).Warn("failed to download management asset, trying fallback page")
-				if ensureFallbackManagementHTML(ctx, client, localPath) {
-					return nil, nil
-				}
-				return nil, nil
-			}
 			log.WithError(err).Warn("failed to download management asset")
 			return nil, nil
 		}
 
+		if int64(len(data)) != asset.Size {
+			log.Errorf("management asset size mismatch: expected %d got %d — aborting update for safety", asset.Size, len(data))
+			return nil, nil
+		}
 		if remoteHash != "" && !strings.EqualFold(remoteHash, downloadedHash) {
 			log.Errorf("management asset digest mismatch: expected %s got %s — aborting update for safety", remoteHash, downloadedHash)
 			return nil, nil
@@ -291,15 +296,34 @@ func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL 
 	return err == nil
 }
 
+// ensureFallbackManagementHTML installs provimux-ui's latest management.html from the release
+// download URLs when it matches the sha256 listed in the same release's checksums.txt.
 func ensureFallbackManagementHTML(ctx context.Context, client *http.Client, localPath string) bool {
-	data, downloadedHash, err := downloadAsset(ctx, client, defaultManagementFallbackURL)
+	sums, _, err := downloadAsset(ctx, client, defaultManagementFallbackURL+"checksums.txt")
+	if err != nil {
+		log.WithError(err).Warn("failed to download fallback management checksums")
+		return false
+	}
+	expectedHash := ""
+	for _, line := range strings.Split(string(sums), "\n") {
+		if fields := strings.Fields(line); len(fields) == 2 && strings.TrimPrefix(fields[1], "*") == managementAssetName {
+			expectedHash = strings.ToLower(fields[0])
+		}
+	}
+	if !isSHA256Hex(expectedHash) {
+		log.Warn("fallback checksums.txt has no sha256 for management.html")
+		return false
+	}
+
+	data, downloadedHash, err := downloadAsset(ctx, client, defaultManagementFallbackURL+managementAssetName)
 	if err != nil {
 		log.WithError(err).Warn("failed to download fallback management control panel page")
 		return false
 	}
-
-	log.Warnf("management asset downloaded from fallback URL without digest verification (hash=%s) — "+
-		"enable verified GitHub updates by keeping disable-auto-update-panel set to false", downloadedHash)
+	if downloadedHash != expectedHash {
+		log.Errorf("fallback management asset checksum mismatch: expected %s got %s — not installing it", expectedHash, downloadedHash)
+		return false
+	}
 
 	if err = atomicWriteFile(localPath, data); err != nil {
 		log.WithError(err).Warn("failed to persist fallback management control panel page")
@@ -312,7 +336,7 @@ func ensureFallbackManagementHTML(ctx context.Context, client *http.Client, loca
 
 func resolveReleaseURL(repo string) string {
 	repo = strings.TrimSpace(repo)
-	if repo == "" {
+	if repo == "" || isDefaultPanelRepository(repo) {
 		return defaultManagementReleaseURL
 	}
 
@@ -381,9 +405,29 @@ func downloadAsset(ctx context.Context, client *http.Client, downloadURL string)
 		return nil, "", fmt.Errorf("empty download url")
 	}
 
-	data, err := httpfetch.GetBytes(ctx, client, downloadURL, map[string]string{"User-Agent": httpUserAgent}, maxAssetDownloadSize)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
 		return nil, "", fmt.Errorf("download asset: %w", err)
+	}
+	req.Header.Set("User-Agent", httpUserAgent)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("download asset: %w", err)
+	}
+	defer func() {
+		if errClose := resp.Body.Close(); errClose != nil {
+			log.WithError(errClose).Debug("failed to close management asset response body")
+		}
+	}()
+	if resp.StatusCode != http.StatusOK { // Provimux: a 206 or 204 is never the asset
+		return nil, "", fmt.Errorf("download asset: unexpected status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAssetDownloadSize+1))
+	if err != nil {
+		return nil, "", fmt.Errorf("download asset: %w", err)
+	}
+	if int64(len(data)) > maxAssetDownloadSize {
+		return nil, "", fmt.Errorf("download asset: response exceeds maximum allowed size of %d bytes", maxAssetDownloadSize)
 	}
 
 	sum := sha256.Sum256(data)
@@ -449,4 +493,44 @@ func parseDigest(digest string) string {
 	}
 
 	return strings.ToLower(strings.TrimSpace(digest))
+}
+
+// isDefaultPanelRepository reports whether repo names provimux-ui or the original
+// Management Center (by owner/name in any case, with or without ".git", or by numeric id
+// on api.github.com), which Provimux serves as provimux-ui. Any other value is left to
+// resolveReleaseURL's own handling.
+func isDefaultPanelRepository(repo string) bool {
+	parsed, err := url.Parse(repo)
+	if err != nil {
+		return false
+	}
+	var segments []string
+	for _, segment := range strings.Split(strings.ToLower(parsed.Path), "/") {
+		if segment != "" {
+			segments = append(segments, segment)
+		}
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "api.github.com" && len(segments) >= 2 && segments[0] == "repositories" {
+		id, errID := strconv.ParseUint(segments[1], 10, 64)
+		return errID == nil && (id == 1051566067 || id == 1463889407)
+	}
+	if host == "api.github.com" && len(segments) >= 1 && segments[0] == "repos" {
+		segments = segments[1:]
+	} else if host != "github.com" && host != "www.github.com" {
+		return false
+	}
+	if len(segments) < 2 {
+		return false
+	}
+	name := segments[0] + "/" + strings.TrimSuffix(segments[1], ".git")
+	return name == "router-for-me/cli-proxy-api-management-center" || name == "ngvoicu/provimux-ui"
+}
+
+func isSHA256Hex(sum string) bool {
+	if len(sum) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(sum)
+	return err == nil
 }
