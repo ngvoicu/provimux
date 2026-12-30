@@ -18,6 +18,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/buildinfo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -2076,10 +2077,26 @@ func applyClaudeHeadersWithDeviceProfile(
 // makes it structurally impossible for one of the three request paths to drift
 // away from the others, which is exactly how the streaming and non-streaming
 // beta sets diverged before.
-func doClaudeUpstreamRequest(client *http.Client, req *http.Request, body []byte, cfg *config.Config) (*http.Response, error) {
+func doClaudeUpstreamRequest(client *http.Client, req *http.Request, body []byte, cfg *config.Config, keeper ...helps.KeeperClaudeRequest) (*http.Response, error) {
 	applyClaudeWireHeaderCasing(req)
-	cliproxyexecutor.MarkUpstreamAttempt(req.Context())
+	attempt := keeperpin.CurrentAttempt(req.Context())
+	keeping := attempt != nil && len(keeper) == 1
+	// A guarded keeper turn always goes out as identity bytes: the keeper's
+	// wire proof and its replay accept no other encoding.
+	if keeping && attempt.Admit != nil {
+		return keeper[0].Do(client, req, attempt)
+	}
 	compressedReq := helps.CompressClaudeRequest(req, body, cfg)
+	cliproxyexecutor.MarkUpstreamAttempt(req.Context())
+	if keeping {
+		// An observed turn keeps identity bytes and records its wire, unless the
+		// opt-in upstream compression compresses it: then the compression wins
+		// and the turn records no wire for a later guarded keeper pin.
+		if compressedReq == nil {
+			return keeper[0].Do(client, req, attempt)
+		}
+		attempt.Wire = nil
+	}
 	if compressedReq == nil {
 		return client.Do(req)
 	}
