@@ -83,6 +83,11 @@ type ModelInfo struct {
 	MaxContextLength int `json:"-"`
 	// MaxCompletionTokens is the maximum completion tokens
 	MaxCompletionTokens int `json:"max_completion_tokens,omitempty"`
+	// ContextLengthUnknown / MaxCompletionTokensUnknown mark a window or output limit the registry
+	// leaves out because routes sharing the model disagree and one declares none, so clients
+	// must not substitute a default that could exceed a route.
+	ContextLengthUnknown       bool `json:"-"`
+	MaxCompletionTokensUnknown bool `json:"-"`
 	// SupportedParameters lists supported parameters
 	SupportedParameters []string `json:"supported_parameters,omitempty"`
 	// SupportedInputModalities lists supported input modalities (e.g., TEXT, IMAGE, VIDEO, AUDIO)
@@ -232,6 +237,8 @@ type ModelRegistry struct {
 	// webSearchProviderCounts maps model ID to provider -> client count for
 	// clients advertising web search, mirroring webSearchClientCounts.
 	webSearchProviderCounts map[string]map[string]int
+	// Provimux: the token limits each route declares (model_registry_limits.go).
+	routeLimitCounts
 	// generation tracks changes to model registrations and availability.
 	generation uint64
 	// registrationEpoch tracks monotonic client registration and deregistration structural changes.
@@ -661,6 +668,7 @@ func (r *ModelRegistry) GetModelCandidatesByProvider(provider string) []*ModelIn
 
 // registerClientLocked reconciles a client's models while the registry mutex is held.
 func (r *ModelRegistry) registerClientLocked(clientID, clientProvider string, models []*ModelInfo, preserveState bool) {
+	defer r.reconcileClientRouteLimitsLocked(clientID)
 	r.ensureAvailableModelsCacheLocked()
 
 	if r.clientGenerations == nil {
@@ -1052,6 +1060,7 @@ func (r *ModelRegistry) UnregisterClient(clientID string) {
 
 // unregisterClientInternal performs the actual client unregistration (internal, no locking)
 func (r *ModelRegistry) unregisterClientInternal(clientID string) {
+	defer r.reconcileClientRouteLimitsLocked(clientID)
 	if r.clientGenerations == nil {
 		r.clientGenerations = make(map[string]uint64)
 	}
@@ -1831,6 +1840,9 @@ func (r *ModelRegistry) GetAvailableModelInfos() []*ModelInfo {
 		if !available || registration == nil || registration.Info == nil {
 			continue
 		}
+		if r.provimuxHeld(registration.Info, "") { // Provimux: only-virtual-models
+			continue
+		}
 		result = append(result, CloneModelInfo(registration.Info))
 	}
 	sort.Slice(result, func(i, j int) bool {
@@ -1853,6 +1865,9 @@ func (r *ModelRegistry) GetAvailableModelCatalog() []AvailableModelCatalogEntry 
 	for _, registration := range r.models {
 		available, _ := modelRegistrationAvailability(registration, now)
 		if !available || registration == nil || registration.Info == nil {
+			continue
+		}
+		if r.provimuxHeld(registration.Info, "") { // Provimux: only-virtual-models
 			continue
 		}
 		result = append(result, AvailableModelCatalogEntry{
@@ -1891,6 +1906,9 @@ func (r *ModelRegistry) GetAvailableModelCatalogByProvider(provider string) []Av
 	for _, registration := range r.models {
 		available, _ := modelRegistrationAvailability(registration, now)
 		if !available || registration == nil || registration.Info == nil {
+			continue
+		}
+		if r.provimuxHeld(registration.Info, "") { // Provimux: only-virtual-models
 			continue
 		}
 		providers := r.availableProvidersForRegistrationLocked(registration, now)
@@ -2031,6 +2049,9 @@ func (r *ModelRegistry) buildAvailableModelsLocked(handlerType string, now time.
 			expiresAt = registrationExpiresAt
 		}
 		if !available || registration == nil || registration.Info == nil {
+			continue
+		}
+		if r.provimuxHeld(registration.Info, handlerType) { // Provimux: only-virtual-models
 			continue
 		}
 
@@ -2432,6 +2453,7 @@ func (r *ModelRegistry) convertModelToMap(model *ModelInfo, handlerType string) 
 		}
 		result["max_input_tokens"] = maxInput
 		result["max_tokens"] = maxOutput
+		keepUnknownLimits(result, model) // Provimux: null, never a default
 		return result
 
 	case "gemini":

@@ -75,7 +75,7 @@ func devinModelDefinitions() []*ModelInfo {
 	devinCatalogStore.mu.RUnlock()
 
 	if len(models) > 0 {
-		return models
+		return provimuxOverlaidDevin(models) // Provimux: providers.dev on top of the catalog
 	}
 
 	if m := getModels(); m != nil && len(m.Devin) > 0 {
@@ -108,9 +108,11 @@ func LookupDevinModel(modelID string) *ModelInfo {
 	// Fallback: If clean is a thinking variant (e.g. claude-opus-5-low-fast or gpt-6-astra-high),
 	// look up its base model (e.g. claude-opus-5 or gpt-6-astra).
 	if base, _ := splitDevinModelID(clean); base != clean && base != "" {
-		return CloneModelInfo(findStaticModel(models, base))
+		if model := findStaticModel(models, base); model != nil {
+			return CloneModelInfo(model)
+		}
 	}
-	return nil
+	return provimuxLookupLearnedDevin(clean)
 }
 
 // GetDevinModelsJSON returns the current raw JSON payload of the Devin model catalog.
@@ -316,6 +318,17 @@ func cleanDevinDisplayName(name string) string {
 	return trimmed
 }
 
+// minPositiveDevinLimit returns the smaller of two limits, ignoring unset (zero) ones.
+func minPositiveDevinLimit(current, value int) int {
+	if value <= 0 {
+		return current
+	}
+	if current <= 0 || value < current {
+		return value
+	}
+	return current
+}
+
 func aggregateDevinModels(models []*ModelInfo) []*ModelInfo {
 	type aggEntry struct {
 		model  *ModelInfo
@@ -363,15 +376,12 @@ func aggregateDevinModels(models []*ModelInfo) []*ModelInfo {
 		if m.ContextLength > entry.model.ContextLength {
 			entry.model.ContextLength = m.ContextLength
 		}
-		if m.MaxCompletionTokens > entry.model.MaxCompletionTokens {
-			entry.model.MaxCompletionTokens = m.MaxCompletionTokens
-		}
+		// The executor applies the one aggregate output limit to every variant, so keep the smallest.
+		entry.model.MaxCompletionTokens = minPositiveDevinLimit(entry.model.MaxCompletionTokens, m.MaxCompletionTokens)
 		if m.InputTokenLimit > entry.model.InputTokenLimit {
 			entry.model.InputTokenLimit = m.InputTokenLimit
 		}
-		if m.OutputTokenLimit > entry.model.OutputTokenLimit {
-			entry.model.OutputTokenLimit = m.OutputTokenLimit
-		}
+		entry.model.OutputTokenLimit = minPositiveDevinLimit(entry.model.OutputTokenLimit, m.OutputTokenLimit)
 		for _, mod := range m.SupportedInputModalities {
 			if !slices.Contains(entry.model.SupportedInputModalities, mod) {
 				entry.model.SupportedInputModalities = append(entry.model.SupportedInputModalities, mod)
