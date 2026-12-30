@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -210,14 +209,6 @@ func TestProvimuxAnswerEntryTheRequestDecides(t *testing.T) {
 // websockets: true: the gateway sends the turn upstream over a WebSocket, which no transport sees, and response.created
 // carries the account and no entry.
 func TestProvimuxAnswerEntryOnTheResponsesWebsocket(t *testing.T) {
-	// The gateway's logs away from the harness's directory: a WebSocket session being torn down after the test may
-	// still capture a request body there, which would race the directory's removal. Removed last, whatever is left.
-	logs, errLogs := os.MkdirTemp("", "provimux-test-ws-logs-")
-	if errLogs != nil {
-		t.Fatal(errLogs)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(logs) })
-	t.Setenv("WRITABLE_PATH", logs)
 	h := newSentHarness(t, "")
 	useAnsweredBook(t, newSentClock()) // a record of its own: another test may have stopped the gateway's
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}

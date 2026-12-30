@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -137,12 +136,6 @@ func TestProvimuxAddsProtocolSetsOnTheWire(t *testing.T) {
 // A Codex WebSocket turn passes "codex" (the WebSocket executor is the Codex kind's): a rule on it puts the 24h on the
 // frame, a rule on each other protocol of the table leaves it without. Built on the review's probe.
 func TestProvimuxAddsCodexWebSocketProtocol(t *testing.T) {
-	logs, errLogs := os.MkdirTemp("", "provimux-test-ws-logs-")
-	if errLogs != nil {
-		t.Fatal(errLogs)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(logs) })
-	t.Setenv("WRITABLE_PATH", logs)
 	g := newReachHarness(t, "models:\n  answered-by: true\n")
 	useAnsweredBook(t, newSentClock())
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}

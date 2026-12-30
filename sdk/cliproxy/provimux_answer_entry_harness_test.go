@@ -311,7 +311,7 @@ func newSentHarness(t *testing.T, configBody string) *sentHarness {
 	stand := &sentStandIn{t: t}
 	names.service.coreManager.SetRoundTripperProvider(stand)
 	// Answers are served by the gateway's own handler, on a test listener.
-	server := httptest.NewServer(names.service.server.Handler())
+	server := httptest.NewServer(names.handler)
 	t.Cleanup(server.Close)
 	h := &sentHarness{namesHarness: names, stand: stand, server: server}
 	provimuxSetTestCatalog(t, h, provimuxDefaultDevinCatalog(t))
