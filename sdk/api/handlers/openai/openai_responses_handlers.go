@@ -27,6 +27,7 @@ import (
 	. "github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpwire"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
@@ -82,6 +83,8 @@ type responsesSSEFramer struct {
 	droppedSeq           int64
 	writeErr             error
 	canComplete          func() bool
+	// Provimux: the receipt of a negotiated answer, and the keeper turn.
+	provimuxFraming
 }
 
 func (f *responsesSSEFramer) WriteChunk(w io.Writer, chunk []byte) {
@@ -249,7 +252,7 @@ func (f *responsesSSEFramer) Flush(w io.Writer) {
 
 func (f *responsesSSEFramer) writeFrame(w io.Writer, frame []byte) {
 	if f.writeErr == nil {
-		f.writeErr = writeResponsesSSEChunk(w, f.repairFrame(responsesSSERecoverJSONFrame(frame, f.syntheticBreaks)))
+		f.writeErr = f.writeOrHoldFrame(w, f.repairFrame(responsesSSERecoverJSONFrame(frame, f.syntheticBreaks)))
 	}
 }
 
@@ -258,6 +261,9 @@ func (f *responsesSSEFramer) shouldFilterPrivateEvent(streamEvent, payloadType s
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return false
+		}
+		if f != nil && f.provimuxNegotiated && name == handlers.ProvimuxAnsweredAttemptEvent {
+			return true
 		}
 		if responsesSSEErrorEvent(name) {
 			return false
@@ -373,7 +379,7 @@ func (f *responsesSSEFramer) repairFrame(frame []byte) []byte {
 		return frame
 	}
 	payloadType := strings.TrimSpace(ojson.GetBytesNoCopy(payload, "type").String())
-	if f.shouldFilterPrivateEvent(streamEvent, payloadType) {
+	if f.shouldFilterPrivateEvent(streamEvent, payloadType) || f.receiptPayload(payload) {
 		f.recordDroppedSequence(payload, true)
 		return nil
 	}
@@ -416,6 +422,7 @@ func (f *responsesSSEFramer) repairFrame(frame []byte) []byte {
 	}
 	if responsesSSETerminalEvent(eventType) {
 		f.terminalEvent = eventType
+		f.terminalMaxOutputTokens = eventType == "response.incomplete" && responsesPayloadIsMaxOutputTokensIncomplete(payload) // Provimux
 	}
 
 	var payloadDoc *ojson.Doc
@@ -564,6 +571,7 @@ func (f *responsesSSEFramer) repairErrorPayload(payload []byte) []byte {
 		failureEvent = "error"
 	}
 	f.terminalEvent = failureEvent
+	f.terminalMaxOutputTokens = false // Provimux
 	errText := responsesStreamErrorText(errMsg, status)
 	if f != nil && f.droppedSeq > 0 {
 		if shiftedErrText, okShift := shiftResponsesPayloadSequenceNumberBytes([]byte(errText), f.droppedSeq); okShift {
@@ -1168,6 +1176,12 @@ func (h *OpenAIResponsesAPIHandler) Responses(c *gin.Context) {
 		return
 	}
 
+	if h.handleGuardedResponses(c, rawJSON) { // Provimux: a keeper's refresh
+		return
+	}
+	finishDeferred := false
+	defer h.EndProvimuxKeeperTurn(c, rawJSON, &finishDeferred)()
+
 	if h.handleVideo(c, rawJSON) {
 		return
 	}
@@ -1178,7 +1192,7 @@ func (h *OpenAIResponsesAPIHandler) Responses(c *gin.Context) {
 	if streamResult.Type == ojson.True {
 		h.handleStreamingResponse(c, rawJSON)
 	} else {
-		h.handleNonStreamingResponse(c, rawJSON)
+		finishDeferred = h.handleNonStreamingResponse(c, rawJSON)
 	}
 
 }
@@ -1230,7 +1244,8 @@ func (h *OpenAIResponsesAPIHandler) Compact(c *gin.Context) {
 		return
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
-	_, _ = c.Writer.Write(resp)
+	handlers.ConfirmAnswer(c)
+	handlers.WriteProvimuxAnswer(c, cliCtx, resp)
 	cliCancel()
 }
 
@@ -1241,11 +1256,14 @@ func (h *OpenAIResponsesAPIHandler) Compact(c *gin.Context) {
 // Parameters:
 //   - c: The Gin context containing the HTTP request and response
 //   - rawJSON: The raw JSON bytes of the OpenAIResponses-compatible request
-func (h *OpenAIResponsesAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSON []byte) {
+//
+// It reports whether a buffered writer took over finishing the observed keeper turn.
+func (h *OpenAIResponsesAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSON []byte) (finishDeferred bool) {
 	c.Header("Content-Type", "application/json")
 
 	modelName := strings.Clone(ojson.GetBytesNoCopy(rawJSON, "model").String())
 	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
+	cliCtx = handlers.WithKeeperObservation(c, cliCtx)
 	stopKeepAlive := h.StartNonStreamingKeepAlive(c, cliCtx)
 
 	resp, upstreamHeaders, errMsg := h.ExecuteWithAuthManager(cliCtx, h.HandlerType(), modelName, rawJSON, "")
@@ -1253,11 +1271,11 @@ func (h *OpenAIResponsesAPIHandler) handleNonStreamingResponse(c *gin.Context, r
 	if errMsg != nil {
 		h.WriteErrorResponse(c, errMsg)
 		cliCancel(errMsg.Error)
-		return
+		return false
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
-	_, _ = c.Writer.Write(resp)
-	cliCancel()
+	handlers.ConfirmAnswer(c)
+	return handlers.DeliverProvimuxAnswer(c, cliCtx, cliCancel, resp, keeperpin.ResponseObject)
 }
 
 // handleStreamingResponse handles streaming responses for Gemini models.
@@ -1285,7 +1303,10 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponse(c *gin.Context, rawJ
 	deliveryCtx, finishDelivery := usage.WithStreamDelivery(context.Background())
 	defer finishDelivery(context.Canceled)
 	cliCtx, cancelExecution := h.GetContextWithCancel(h, c, deliveryCtx)
+	cliCtx = handlers.WithKeeperObservation(c, cliCtx)
+	var end responsesStreamEnd // Provimux
 	cliCancel := func(err error) {
+		end.note(err)
 		finishDelivery(err)
 		cancelExecution(err)
 	}
@@ -1336,6 +1357,7 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponse(c *gin.Context, rawJ
 		failureEvent = "response.failed"
 	}
 	framer := &responsesSSEFramer{failureEvent: failureEvent, isCodexClient: isCodexClient, canComplete: func() bool { return usage.StreamDeliverySupported(cliCtx) }}
+	defer framer.beginProvimux(c, cliCtx, &end)() // Provimux
 	var initialOutput bytes.Buffer
 
 	// Peek at the first complete SSE data frame.
@@ -1357,6 +1379,7 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponse(c *gin.Context, rawJ
 				safeErrMsg := sanitizeResponsesStreamErrorMessage(errMsg)
 				commitSSE()
 				if initialOutput.Len() > 0 {
+					handlers.ConfirmAnswer(c)
 					if errWrite := writeResponsesSSEChunk(c.Writer, initialOutput.Bytes()); errWrite != nil {
 						cliCancel(errWrite)
 						return
@@ -1407,8 +1430,9 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponse(c *gin.Context, rawJ
 					stopKeepAlive()
 					stopWaitKeepAlive()
 					commitSSE()
-					if initialOutput.Len() > 0 {
-						if errWrite := writeResponsesSSEChunk(c.Writer, initialOutput.Bytes()); errWrite != nil {
+					if initialOutput.Len() > 0 || len(framer.heldTerminal) > 0 {
+						handlers.ConfirmAnswer(c)
+						if errWrite := framer.writeWithHeldTerminal(c, initialOutput.Bytes(), errMsg == nil && framer.terminalError == nil); errWrite != nil {
 							cliCancel(errWrite)
 							return
 						}
@@ -1451,6 +1475,7 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponse(c *gin.Context, rawJ
 			stopKeepAlive()
 			stopWaitKeepAlive()
 			commitSSE()
+			handlers.ConfirmAnswer(c)
 			if errWrite := writeResponsesSSEChunk(c.Writer, initialOutput.Bytes()); errWrite != nil {
 				cliCancel(errWrite)
 				return
@@ -1707,6 +1732,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesStream(c *gin.Context, flush
 	}
 	writeTerminalError := func(errMsg *interfaces.ErrorMessage) {
 		framer.Flush(c.Writer)
+		framer.flushHeldTerminal(c, c.Writer, false)
 		if errMsg == nil {
 			return
 		}
@@ -1782,6 +1808,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesStream(c *gin.Context, flush
 		},
 		WriteDone: func() {
 			framer.Flush(c.Writer)
+			framer.flushHeldTerminal(c, c.Writer, true)
 			_, _ = c.Writer.Write([]byte("\n"))
 		},
 	})

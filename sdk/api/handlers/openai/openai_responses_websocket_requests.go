@@ -116,6 +116,11 @@ func normalizeResponseSubsequentRequest(rawJSON []byte, lastRequest []byte, last
 		return normalized, bytes.Clone(normalized), nil
 	}
 
+	// Provimux: a full resend of the previous request is a replay, not an incremental append.
+	if inputReplaysPreviousRequest(rawJSON, nextInput, lastRequest) {
+		return normalizeResponseReplay(rawJSON, nextInput, lastRequest, lastResponseOutput, lastResponsePendingToolCallIDs)
+	}
+
 	// A request without previous_response_id that leaves the last response's tool
 	// calls unanswered cannot extend that response: appending it to the stale turn
 	// would send those function_call items without outputs. Treat it as a

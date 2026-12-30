@@ -965,6 +965,7 @@ func (h *OpenAIAPIHandler) collectVideosRetrieve(c *gin.Context, videoID string,
 		}
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
+	handlers.ConfirmAnswer(c)
 	_, _ = c.Writer.Write(out)
 	cliCancel(nil)
 }
@@ -1066,6 +1067,7 @@ func (h *OpenAIAPIHandler) writeVideoContentFromURL(c *gin.Context, contentURL s
 	if c.Writer.Header().Get("Content-Type") == "" {
 		c.Writer.Header().Set("Content-Type", "application/octet-stream")
 	}
+	handlers.ConfirmAnswer(c)
 	c.Status(resp.StatusCode)
 	_, err = io.Copy(c.Writer, resp.Body)
 	return err
@@ -1135,6 +1137,7 @@ func (h *OpenAIAPIHandler) collectXAIVideosNative(c *gin.Context, rawJSON []byte
 
 	h.bindVideoAuthID(cliCtx, videoIDFromPayload(resp), selectedAuthID, executionModel)
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
+	handlers.ConfirmAnswer(c)
 	_, _ = c.Writer.Write(resp)
 	cliCancel(nil)
 }
@@ -1174,6 +1177,7 @@ func (h *OpenAIAPIHandler) collectXAIVideosCreate(c *gin.Context, xaiReq []byte,
 
 	h.bindVideoAuthID(cliCtx, videoIDFromPayload(out), selectedAuthID, routingModel)
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
+	handlers.ConfirmAnswer(c)
 	_, _ = c.Writer.Write(out)
 	cliCancel(nil)
 }

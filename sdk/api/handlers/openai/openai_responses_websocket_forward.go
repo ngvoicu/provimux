@@ -39,6 +39,8 @@ type responsesWebsocketForwardOptions struct {
 	canComplete func() bool
 	// clientDisconnected reports whether the downstream WebSocket reader closed.
 	clientDisconnected func() bool
+	// Provimux: who answered, the receipt, and the keeper turn.
+	provimuxForwardOptions
 }
 
 func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
@@ -68,6 +70,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 	outputItemsByIndex := make(map[int64][]byte)
 	var outputItemsFallback [][]byte
 	pendingToolCallIDs := make(map[string]struct{})
+	provimux := newProvimuxForwarder(opts, func(payload []byte) error {
+		return writeResponsesWebsocketPayload(writer, wsTimelineLog, payload, time.Now())
+	})
 	downstreamSessionKey := ""
 	if c != nil && c.Request != nil {
 		downstreamSessionKey = websocketDownstreamSessionKey(c.Request)
@@ -270,6 +275,15 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					}
 					return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), errMsg, websocket.ErrCloseSent
 				}
+				if provimux.holding() {
+					if pendingErrMsg, hasPending := handlers.PendingStreamError(errs); hasPending {
+						return handleErr(pendingErrMsg)
+					}
+					if errWrite := provimux.finish(); errWrite != nil {
+						cancel(errWrite)
+						return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
+					}
+				}
 				cancel(nil)
 				return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, nil
 			}
@@ -301,6 +315,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 			sawCompletionEvent := false
 			for i := range payloads {
 				eventType := ojson.GetBytesNoCopy(payloads[i], "type").String()
+				if provimux.drops(eventType, payloads[i]) {
+					continue
+				}
 				if eventType == "response.subscription_usage" ||
 					(eventType == "response.metadata" && !isCodexResponsesClientRequest(c, h.codexExtraUserAgents()...)) {
 					if _, okSeq := responsesValidPayloadSequenceNumber(payloads[i]); okSeq {
@@ -310,6 +327,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 				}
 				if eventType == "response.created" {
 					droppedSeq = 0
+					payloads[i] = provimux.created(payloads[i])
 					responseStarted = true
 					markDownstreamCommitted()
 					completed = false
@@ -485,6 +503,12 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					opts.localInterrupt.deactivate()
 				}
 				markDownstreamCommitted()
+				if held, errWrite := provimux.beforeWrite(eventType, payloads[i]); errWrite != nil {
+					cancel(errWrite)
+					return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
+				} else if held {
+					continue
+				}
 				if errWrite := writeResponsesWebsocketPayload(writer, wsTimelineLog, payloads[i], time.Now()); errWrite != nil {
 					log.Warnf(
 						"responses websocket: downstream_out write failed id=%s event=%s error=%v",
@@ -495,6 +519,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					cancel(errWrite)
 					return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
 				}
+				provimux.afterWrite(c, eventType, payloads[i])
 			}
 			if sawCompletionEvent && (opts.duplexStream == nil || !opts.duplexStream()) && opts.canComplete != nil && opts.canComplete() {
 				if pendingErrMsg, hasPending := handlers.PendingStreamError(errs); hasPending {

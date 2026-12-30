@@ -73,6 +73,7 @@ func (h *OpenAIAPIHandler) handleXAISpeech(c *gin.Context) {
 	}
 
 	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
+	cliCtx = provimuxCalledName(cliCtx, requested) // Provimux: the record stands under the name called
 	// Keep-alive newlines would be prefixed onto the audio body.
 	resp, upstreamHeaders, errMsg := h.ExecuteWithAuthManager(cliCtx, xaiSpeechHandlerType, model, payload, "")
 	if errMsg != nil {
@@ -88,6 +89,7 @@ func (h *OpenAIAPIHandler) handleXAISpeech(c *gin.Context) {
 	c.Header("Content-Type", speechResponseContentType(format, upstreamHeaders.Get("Content-Type")))
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
 	c.Writer.Header().Del("Content-Length")
+	handlers.ConfirmAnswer(c)
 	_, _ = c.Writer.Write(resp)
 	cliCancel(nil)
 }
