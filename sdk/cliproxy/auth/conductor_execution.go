@@ -42,7 +42,8 @@ func (m *Manager) newUpstreamAttemptContext(ctx context.Context) context.Context
 	if RequestScopedErrorConfigFromContext(ctx) == nil {
 		ctx = WithRequestScopedErrorConfig(ctx, m.runtimeConfigSnapshot())
 	}
-	return cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
+	ctx = provimuxWithManager(ctx, m) // Provimux: which manager's executor answers (answered-by.md)
+	return cliproxyexecutor.WithUpstreamAttemptTracker(m.withKeeperObservation(ctx))
 }
 
 func newUpstreamAttemptContext(ctx context.Context) context.Context {
@@ -392,6 +393,10 @@ func (m *Manager) normalizeSessionAffinityNeverTerminalError(err error, provider
 // A provider may bind opaque tool or response IDs to their originating
 // credential. Resolve that binding before the normal availability checks.
 func (m *Manager) withContinuationAuth(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Options, error) {
+	return m.withContinuationAuthUsing(ctx, providers, req, opts, m.Executor)
+}
+
+func (m *Manager) withContinuationAuthUsing(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, lookup func(string) (ProviderExecutor, bool)) (cliproxyexecutor.Options, error) {
 	if pinnedAuthIDFromMetadata(opts.Metadata) != "" {
 		return opts, nil
 	}
@@ -401,7 +406,7 @@ func (m *Manager) withContinuationAuth(ctx context.Context, providers []string, 
 		providers = append(slices.Clone(providers), copilot.Provider)
 	}
 	for _, provider := range providers {
-		exec, ok := m.Executor(provider)
+		exec, ok := lookup(provider)
 		if !ok {
 			continue
 		}
@@ -472,6 +477,7 @@ func (m *Manager) withCodexClientRequest(ctx context.Context, isImage bool, chec
 }
 
 func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	ctx = m.withProvimuxRequest(ctx) // Provimux
 	scope := m.beginInFlight("")
 	defer func() { scope.end() }()
 	ctx = cliproxyexecutor.WithRequestProxyURL(ctx, opts.ProxyURL)
@@ -674,6 +680,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 
 // It supports multiple providers for the same model and round-robins the starting provider per model.
 func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	ctx = m.withProvimuxRequest(ctx) // Provimux
 	scope := m.beginInFlight("")
 	defer func() { scope.end() }()
 	ctx = cliproxyexecutor.WithRequestProxyURL(ctx, opts.ProxyURL)
@@ -767,6 +774,7 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 // ExecuteStream performs a streaming execution using the configured selector and executor.
 // It supports multiple providers for the same model and round-robins the starting provider per model.
 func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (result *cliproxyexecutor.StreamResult, err error) {
+	ctx = m.withProvimuxRequest(ctx) // Provimux
 	scope := m.beginInFlight("")
 	defer func() {
 		if scope != nil {
@@ -2141,6 +2149,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 				}
 				return cliproxyexecutor.Response{}, errIntercept
 			}
+			selectedAuth := auth
 			execReq = attachResolvedExecutionModelInfo(routing, execReq, auth, routeModel, upstreamModel, restoreExecutionModel)
 			var activeAuth atomic.Pointer[Auth]
 			activeAuth.Store(auth)
@@ -2166,7 +2175,10 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			var resp cliproxyexecutor.Response
 			errExec := errIntercept
 			if errExec == nil {
-				resp, errExec = executor.Execute(execCtx, auth, execReq, execOpts)
+				if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
+					return cliproxyexecutor.Response{}, errBind
+				}
+				resp, errExec = provimuxSameAccountOnce(m, &execCtx, &auth, executor, execReq, execOpts, routeModel, syncActiveAuth, executor.Execute) // Provimux: one second try after an overload refusal
 			}
 			syncActiveAuth()
 			errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
@@ -2176,6 +2188,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			errExec = markAttemptProvider(errExec, provider)
 			durationExec := time.Since(startExec)
 			if errExec != nil {
+				cliproxyexecutor.ProvimuxFinishDispatch(execCtx, false)
 				if errCtx := execCtx.Err(); errCtx != nil {
 					m.recordCanceledUpstreamCooldown(execCtx, auth, provider, resultModel, routeModel, execOpts, errExec, false, executionSeq)
 					return cliproxyexecutor.Response{}, errCtx
@@ -2184,6 +2197,9 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 				if refreshed, okRefresh, errRefresh := m.refreshAfterUnauthorizedForRequest(refreshCtx, auth, errExec, didRefreshOnUnauthorized || errIntercept != nil, execOpts.Headers); errRefresh != nil {
 					return cliproxyexecutor.Response{}, errRefresh
 				} else if okRefresh {
+					if errBind := m.bindRegisteredAttempt(&execReq, selectedAuth, refreshed, routeModel); errBind != nil {
+						return cliproxyexecutor.Response{}, errBind
+					}
 					preRefreshExecErr = errExec
 					auth = refreshed
 					activeAuth.Store(auth)
@@ -2194,6 +2210,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
 					attemptStart = startRetry
+					execCtx = m.provimuxDispatch(execCtx, auth, executor, execReq.Model)
 					resp, errExec = executor.Execute(execCtx, auth, execReq, execOpts)
 					syncActiveAuth()
 					errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
@@ -2203,6 +2220,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					errExec = markAttemptProvider(errExec, provider)
 					durationRetry := time.Since(startRetry)
 					if errExec != nil {
+						cliproxyexecutor.ProvimuxFinishDispatch(execCtx, false)
 						warnLogUpstreamFailure(execCtx, entry, provider, upstreamModel, auth, durationRetry, errExec)
 						if errCtx := execCtx.Err(); errCtx != nil {
 							m.recordCanceledUpstreamCooldown(execCtx, auth, provider, resultModel, routeModel, execOpts, errExec, false, executionSeq)
@@ -2214,6 +2232,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 				}
 			}
 			if errCancel := claudeOAuthRequestCancellation(execCtx, auth, errExec); errCancel != nil {
+				cliproxyexecutor.ProvimuxFinishDispatch(execCtx, false)
 				return cliproxyexecutor.Response{}, errCancel
 			}
 			result := Result{AuthID: auth.ID, AccountID: auth.ConfiguredAccountID(), accountIDCaptured: true, Provider: provider, Model: resultModel, RouteModel: routeModel, Success: errExec == nil, CompletedResponse: errExec == nil && !resp.Incomplete && isCompletedExecutionPayload(resp.Payload), Options: execOpts, startedAt: attemptStart, AccessToken: authAccessTokenForRequest(execCtx, auth, execOpts.Headers), RefreshToken: authRefreshToken(auth), CredentialVersion: auth.CredentialVersion, RegistrationEpoch: auth.RegistrationEpoch, ExecutionSeq: executionSeq}
@@ -2279,6 +2298,8 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			m.MarkResult(execCtx, result)
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
 			rewriteForceMappedResponse(&resp, attemptAliasResult)
+			cliproxyexecutor.ProvimuxFinishDispatch(execCtx, errExec == nil && execCtx.Err() == nil && !resp.Incomplete)
+			publishAnsweredAuthMetadata(execCtx, execOpts.Metadata, auth)
 			return resp, nil
 		}
 		if authErr != nil {
@@ -2501,6 +2522,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				}
 				return cliproxyexecutor.Response{}, errIntercept
 			}
+			selectedAuth := auth
 			execReq = attachResolvedExecutionModelInfo(routing, execReq, auth, routeModel, upstreamModel, restoreExecutionModel)
 			var activeAuth atomic.Pointer[Auth]
 			activeAuth.Store(auth)
@@ -2526,6 +2548,9 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			var resp cliproxyexecutor.Response
 			errExec := errIntercept
 			if errExec == nil {
+				if errBind := m.bindRegisteredDispatch(&execReq, auth, routeModel); errBind != nil {
+					return cliproxyexecutor.Response{}, errBind
+				}
 				resp, errExec = executor.CountTokens(execCtx, auth, execReq, execOpts)
 			}
 			syncActiveAuth()
@@ -2543,6 +2568,9 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				if refreshed, okRefresh, errRefresh := m.refreshAfterUnauthorizedForRequest(refreshCtx, auth, errExec, didRefreshOnUnauthorized || errIntercept != nil, execOpts.Headers); errRefresh != nil {
 					return cliproxyexecutor.Response{}, errRefresh
 				} else if okRefresh {
+					if errBind := m.bindRegisteredAttempt(&execReq, selectedAuth, refreshed, routeModel); errBind != nil {
+						return cliproxyexecutor.Response{}, errBind
+					}
 					preRefreshExecErr = errExec
 					auth = refreshed
 					activeAuth.Store(auth)
@@ -2638,6 +2666,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			m.MarkResult(execCtx, result)
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
 			rewriteForceMappedResponse(&resp, attemptAliasResult)
+			publishAnsweredAuthMetadata(execCtx, execOpts.Metadata, auth)
 			return resp, nil
 		}
 		if authErr != nil {
@@ -4368,6 +4397,9 @@ func publishSelectedAuthMetadata(meta map[string]any, auth *Auth) {
 			callback(authIndex)
 		}
 	}
+	if callback, ok := meta[cliproxyexecutor.SelectedAuthKindCallbackMetadataKey].(func(string)); ok && callback != nil {
+		callback(auth.AuthKind())
+	}
 }
 
 func syncPublishedSelectedAuthMetadata(dst, src map[string]any) {
@@ -5211,6 +5243,7 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 	}
 	executor = executorForAuth(baseExecutor, auth)
 
+	selectedAuth := auth
 	var activeVerifyAuth atomic.Pointer[Auth]
 	activeVerifyAuth.Store(auth)
 	syncVerifyAuth := func() {
@@ -5235,6 +5268,9 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 
 	for {
 		activeVerifyAuth.Store(auth)
+		if errBind := m.bindRegisteredAttempt(&req, selectedAuth, auth, routeModel); errBind != nil {
+			return auth, errBind
+		}
 		verifyStreamStart := time.Now()
 		streamRes, errStream := executor.ExecuteStream(verifyRefreshCtx(execCtx), auth, req, opts)
 		syncVerifyAuth()
@@ -5255,6 +5291,9 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 				opts.Stream = false
 				for {
 					activeVerifyAuth.Store(auth)
+					if errBind := m.bindRegisteredAttempt(&req, selectedAuth, auth, routeModel); errBind != nil {
+						return auth, errBind
+					}
 					verifyExecStart := time.Now()
 					resp, errExec := executor.Execute(verifyRefreshCtx(execCtx), auth, req, opts)
 					syncVerifyAuth()
