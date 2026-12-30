@@ -138,6 +138,12 @@ func (s *Service) Run(ctx context.Context) error {
 		redisqueue.SetEnabled(true)
 	}
 
+	// Provimux: put back the session-affinity bindings of the last run, before anything is served.
+	s.provimuxAffinityStart(ctx)
+	// Provimux: Savings reads the entry each answer named, to price its row by it.
+	s.startProvimuxReadings(ctx, cfg)
+	s.provimuxSavingsEntries()
+
 	// handlers no longer depend on legacy clients; pass nil slice initially
 	s.server = api.NewServer(cfg, s.coreManager, s.accessManager, s.configPath, s.serverOptions...)
 	s.syncPluginRuntimeConfig(ctx)
@@ -239,6 +245,7 @@ func (s *Service) Run(ctx context.Context) error {
 	s.registerModelRefreshCallback()
 	if !homeEnabled {
 		go s.runAntigravityModelRefresh(ctx)
+		go s.runLiveModelListRefresh(ctx)
 	}
 
 	select {
@@ -260,6 +267,9 @@ func (s *Service) Run(ctx context.Context) error {
 // Returns:
 //   - error: An error if shutdown fails
 func (s *Service) Shutdown(ctx context.Context) error {
+	// Provimux: write the session-affinity bindings first, before upstream stops the selector
+	// (at most provimuxAffinityStopDeadline on a stalled disk; a nil s does nothing).
+	s.provimuxAffinityStop()
 	if s == nil {
 		return nil
 	}
@@ -285,6 +295,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	var shutdownErr error
 	s.shutdownOnce.Do(func() {
 		s.shutdownCleanupStarted.Store(true)
+		s.stopProvimuxReadings()
 
 		s.homeMu.Lock()
 		runCancel := s.runCancel
@@ -507,7 +518,7 @@ func (s *Service) ensureAuthDir() error {
 	info, err := os.Stat(authDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if mkErr := os.MkdirAll(authDir, 0o755); mkErr != nil {
+			if mkErr := os.MkdirAll(authDir, 0o700); mkErr != nil { // Provimux: owner-only (upstream 0755)
 				return fmt.Errorf("cliproxy: failed to create auth directory %s: %w", authDir, mkErr)
 			}
 			log.Infof("created missing auth directory: %s", authDir)
@@ -518,6 +529,7 @@ func (s *Service) ensureAuthDir() error {
 	if !info.IsDir() {
 		return fmt.Errorf("cliproxy: auth path exists but is not a directory: %s", authDir)
 	}
+	provimuxOwnerOnlyAuthDir(authDir)
 	return nil
 }
 

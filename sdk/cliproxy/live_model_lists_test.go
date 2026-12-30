@@ -130,14 +130,15 @@ func TestParseMetaLiveModelList(t *testing.T) {
 func TestFilterByLiveModelList(t *testing.T) {
 	builtin := registry.WithCodexBuiltins(nil)[0].ID
 	catalog := []*ModelInfo{
-		{ID: "gpt-6.1-sol", ContextLength: 922000, DisplayName: "catalog"},
+		{ID: "gpt-6.1-sol", ContextLength: 922000, DisplayName: "catalog", Type: "openai"},
 		{ID: "gpt-6-chat-thinking"},
 		{ID: builtin},
 	}
 	list := liveModelList{
 		ids: map[string]struct{}{"gpt-6.1-sol": {}, "gpt-next": {}},
 		extra: []*ModelInfo{
-			{ID: "gpt-6.1-sol", ContextLength: 872000, DisplayName: "live"},
+			{ID: "gpt-6.1-sol", ContextLength: 872000, DisplayName: "live", MaxCompletionTokens: 128000,
+				Thinking: &registry.ThinkingSupport{Levels: []string{"low"}}},
 			{ID: "gpt-next", ContextLength: 272000, Thinking: &registry.ThinkingSupport{Levels: []string{"low"}}},
 		},
 	}
@@ -145,8 +146,14 @@ func TestFilterByLiveModelList(t *testing.T) {
 	if got := strings.Join(liveIDs(out), ","); got != "gpt-6.1-sol,"+builtin+",gpt-next" {
 		t.Fatalf("models = %s", got)
 	}
-	if sol := hasLiveID(out, "gpt-6.1-sol"); sol.DisplayName != "catalog" || sol.ContextLength != 922000 {
-		t.Fatalf("catalog values must win: %+v", sol)
+	// model-lists.md 13.1: for a model the catalog has, the catalog's values stay; the vendor fills
+	// only a field the catalog leaves empty (here the output limit), never the thinking block.
+	if sol := hasLiveID(out, "gpt-6.1-sol"); sol.DisplayName != "catalog" || sol.ContextLength != 922000 ||
+		sol.MaxCompletionTokens != 128000 || sol.Type != "openai" || sol.Thinking != nil {
+		t.Fatalf("the catalog's values must stay: %+v", sol)
+	}
+	if catalog[0].DisplayName != "catalog" {
+		t.Fatal("the catalog's model must not be changed in place")
 	}
 	next := hasLiveID(out, "gpt-next")
 	next.Thinking.Levels[0] = "changed"
@@ -227,6 +234,7 @@ type liveListExecutor struct {
 	provider    string
 	calls       atomic.Int32
 	hadDeadline atomic.Bool
+	deadlineIn  atomic.Int64
 	codexClient atomic.Bool
 	accountID   atomic.Value
 }
@@ -239,8 +247,11 @@ func (e *liveListExecutor) Execute(context.Context, *coreauth.Auth, cliproxyexec
 
 func (e *liveListExecutor) HttpRequest(ctx context.Context, auth *coreauth.Auth, req *http.Request) (*http.Response, error) {
 	e.calls.Add(1)
-	_, deadline := ctx.Deadline()
+	at, deadline := ctx.Deadline()
 	e.hadDeadline.Store(deadline)
+	if deadline {
+		e.deadlineIn.Store(int64(time.Until(at)))
+	}
 	e.codexClient.Store(coreauth.IsCodexClientRequest(ctx))
 	e.accountID.Store(req.Header.Get("Chatgpt-Account-Id"))
 	if e.during != nil {
@@ -248,6 +259,89 @@ func (e *liveListExecutor) HttpRequest(ctx context.Context, auth *coreauth.Auth,
 	}
 	req.Header.Set("Authorization", "Bearer test")
 	return http.DefaultClient.Do(req.WithContext(ctx))
+}
+
+func TestRefreshLiveModelListsRegistersCodexLogin(t *testing.T) {
+	resetLiveModelLists()
+	t.Cleanup(resetLiveModelLists)
+	var version atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" || r.Header.Get("Authorization") != "Bearer test" {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		version.Store(r.URL.Query().Get("client_version"))
+		_, _ = w.Write([]byte(`{"models":[
+			{"slug":"gpt-6.1-sol","visibility":"list","max_context_window":872000},
+			{"slug":"gpt-brand-new","display_name":"GPT Brand New","visibility":"list","max_context_window":400000,
+			 "supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]}
+		]}`))
+	}))
+	defer server.Close()
+
+	cfg := &config.Config{}
+	cfg.Models.LiveLists = new(true)
+	svc := &Service{cfg: cfg, coreManager: coreauth.NewManager(nil, nil, nil)}
+	executor := &liveListExecutor{provider: "codex"}
+	svc.coreManager.RegisterExecutor(executor)
+	auth, err := svc.coreManager.Register(t.Context(), &coreauth.Auth{ID: "codex-live-test", Provider: "codex",
+		Attributes: map[string]string{"auth_kind": "oauth", "plan_type": "pro", "base_url": server.URL},
+		Metadata:   map[string]any{"account_id": "acct-1", "use_siwc": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := registry.GetGlobalRegistry()
+	t.Cleanup(func() { reg.UnregisterClient(auth.ID) })
+	svc.registerModelsForAuth(t.Context(), auth)
+	if !reg.ClientSupportsModel(auth.ID, "gpt-6.1-sol") || reg.ClientSupportsModel(auth.ID, "gpt-brand-new") {
+		t.Fatal("before the first fetch the catalog applies")
+	}
+
+	// Re-registration installs the real executors; keep the test one for every fetch.
+	refresh := func(force bool) {
+		svc.coreManager.RegisterExecutor(executor)
+		svc.refreshLiveModelLists(t.Context(), force)
+		liveModelLists.fetches.Wait()
+	}
+	refresh(false)
+	if executor.calls.Load() != 1 || version.Load() != codexLiveModelListClientVersion {
+		t.Fatalf("calls=%d client_version=%v", executor.calls.Load(), version.Load())
+	}
+	// Every fetch has its own deadline, 30 s, so a vendor that never answers cannot hold the login.
+	if in := time.Duration(executor.deadlineIn.Load()); !executor.hadDeadline.Load() || in <= 0 || in > liveModelListFetchTimeout {
+		t.Fatalf("the fetch must carry a deadline of at most %s: %v %s", liveModelListFetchTimeout, executor.hadDeadline.Load(), in)
+	}
+	if !executor.codexClient.Load() || executor.accountID.Load() != "acct-1" {
+		t.Fatalf("codex fetch must use the outer ChatGPT login: codex client=%v account=%v", executor.codexClient.Load(), executor.accountID.Load())
+	}
+	if !reg.ClientSupportsModel(auth.ID, "gpt-brand-new") {
+		t.Fatal("new model from the live list not registered")
+	}
+	for _, model := range reg.GetModelsForClient(auth.ID) {
+		if model.ID == "gpt-5.6-luna" {
+			t.Fatal("catalog model missing from the live list still registered")
+		}
+	}
+
+	// Fresh lists aren't fetched again until they're due or a refresh is forced.
+	refresh(false)
+	if executor.calls.Load() != 1 {
+		t.Fatalf("fresh list fetched again: %d calls", executor.calls.Load())
+	}
+	refresh(true)
+	if executor.calls.Load() != 2 {
+		t.Fatalf("forced refresh skipped: %d calls", executor.calls.Load())
+	}
+
+	// A failing fetch keeps the last list.
+	server.Close()
+	refresh(true)
+	if executor.calls.Load() != 3 {
+		t.Fatalf("calls = %d", executor.calls.Load())
+	}
+	if !reg.ClientSupportsModel(auth.ID, "gpt-brand-new") {
+		t.Fatal("a failed fetch must keep the previous list")
+	}
 }
 
 func TestSameLiveModelListComparesEveryField(t *testing.T) {
