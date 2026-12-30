@@ -21,6 +21,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	internalsignature "github.com/router-for-me/CLIProxyAPI/v8/internal/signature"
@@ -116,6 +117,39 @@ func (e *GeminiExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Aut
 	return httpClient.Do(httpReq)
 }
 
+// refuseGeminiKeeperBranch keeps a guarded keeper send on the plain
+// generateContent path of a Gemini API key, the one send its proof covers. The
+// Interactions API, an alternate response form and token counting send by
+// other paths, and another source format by other request rules, so they are
+// refused before anything is prepared.
+func (e *GeminiExecutor) refuseGeminiKeeperBranch(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) error {
+	if !keeperpin.Guarded(ctx) {
+		return nil
+	}
+	action, _ := req.Metadata["action"].(string)
+	if e.Identifier() != "gemini" || auth == nil || !strings.EqualFold(strings.TrimSpace(auth.Provider), "gemini") ||
+		auth.AuthKind() != cliproxyauth.AuthKindAPIKey || opts.SourceFormat != sdktranslator.FormatOpenAIResponse || opts.Alt != "" ||
+		shouldExecuteNativeInteractions(auth, opts) || action == "countTokens" {
+		return keeperpin.ErrRefused
+	}
+	return nil
+}
+
+// doGeminiRequest is the Gemini keeper boundary of a generateContent send: an
+// attempt a keeper turn observes or guards goes through its proof, and a
+// proved stream's body states whether it ended on a finished answer.
+func doGeminiRequest(client *http.Client, req *http.Request, keeper helps.KeeperGeminiRequest) (*http.Response, error) {
+	attempt := keeperpin.CurrentAttempt(req.Context())
+	if attempt == nil {
+		return client.Do(req)
+	}
+	resp, err := keeper.Do(client, req, attempt)
+	if err == nil && keeper.Stream && attempt.Wire != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		resp.Body = &keeperpin.GeminiStream{ReadCloser: resp.Body, Wire: attempt.Wire}
+	}
+	return resp, err
+}
+
 // Execute performs a non-streaming request to the Gemini API.
 // It translates the request to Gemini format, sends it to the API, and translates
 // the response back to the requested format.
@@ -130,6 +164,9 @@ func (e *GeminiExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Aut
 //   - cliproxyexecutor.Response: The response from the API
 //   - error: An error if the request fails
 func (e *GeminiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
+	if errKeeper := e.refuseGeminiKeeperBranch(ctx, auth, req, opts); errKeeper != nil {
+		return resp, errKeeper
+	}
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
 	if opts.Alt == "responses/compact" {
 		return resp, statusErr{code: http.StatusNotImplemented, msg: "/responses/compact not supported"}
@@ -238,7 +275,9 @@ func (e *GeminiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	httpResp, err := httpClient.Do(httpReq)
+	httpResp, err := doGeminiRequest(httpClient, httpReq, helps.KeeperGeminiRequest{
+		Auth: auth, Config: e.cfg, Secret: apiKey, Body: body, Track: reporter.TrackHTTPClient,
+	})
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return resp, err
@@ -286,6 +325,7 @@ func (e *GeminiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		reporter.PublishFailureWithDetail(ctx, helps.ParseGeminiUsage(data), err)
 		return cliproxyexecutor.Response{}, err
 	}
+	helps.KeeperGeminiJSON(httpReq, data)
 	var param any
 	out := sdktranslator.TranslateNonStream(ctx, to, responseFormat, req.Model, helps.ApplyPatchOriginalRequest(req, opts), body, data, &param)
 	if helps.ApplyPatchTranslationError(param) != nil || len(out) == 0 {
@@ -308,6 +348,9 @@ func (e *GeminiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 
 // ExecuteStream performs a streaming request to the Gemini API.
 func (e *GeminiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
+	if errKeeper := e.refuseGeminiKeeperBranch(ctx, auth, req, opts); errKeeper != nil {
+		return nil, errKeeper
+	}
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
 	if opts.Alt == "responses/compact" {
 		return nil, statusErr{code: http.StatusNotImplemented, msg: "/responses/compact not supported"}
@@ -408,7 +451,9 @@ func (e *GeminiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	httpResp, err := httpClient.Do(httpReq)
+	httpResp, err := doGeminiRequest(httpClient, httpReq, helps.KeeperGeminiRequest{
+		Auth: auth, Config: e.cfg, Secret: apiKey, Stream: true, Body: body, Track: reporter.TrackHTTPClient,
+	})
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return nil, err
