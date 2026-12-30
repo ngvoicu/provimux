@@ -34,6 +34,12 @@ func (h *Handler) RefreshModelDefinitions(c *gin.Context) {
 	}
 
 	result, errRefresh := registry.RefreshModelCatalogsWithPolicyAndProxy(c.Request.Context(), sources, home, proxyURL)
+	if sources.LiveListsOn() && !home {
+		registry.RequestLiveModelListRefresh()
+	}
+	if sources.PublishedListsOn() && !home {
+		registry.RequestProvimuxReadingsRefresh()
+	}
 	if errRefresh != nil {
 		c.JSON(http.StatusBadGateway, gin.H{
 			"ok":                false,
