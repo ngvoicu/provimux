@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -75,7 +76,16 @@ func newNamesHarness(t *testing.T, body string) *namesHarness {
 	watcherWrapper.SetConfig(service.currentConfig())
 	server := api.NewServer(service.currentConfig(), service.coreManager, service.accessManager, configPath, service.serverOptions...)
 	service.server = server
+	// httptest.Server.Close does not wait for a WebSocket's handler, which writes its request log under dir after the
+	// client has gone. The cleanup waits for every handler, so nothing writes there while dir is removed.
+	var handlers sync.WaitGroup
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlers.Add(1)
+		defer handlers.Done()
+		server.Handler().ServeHTTP(w, r)
+	})
 	t.Cleanup(func() {
+		handlers.Wait()
 		if service.authQueueStop != nil {
 			service.authQueueStop()
 		}
@@ -91,7 +101,7 @@ func newNamesHarness(t *testing.T, body string) *namesHarness {
 	})
 	// What Run does for the config's keys at a start.
 	service.registerConfigAPIKeyAuths(coreauth.WithSkipPersist(ctx), service.currentConfig())
-	return &namesHarness{t: t, service: service, handler: server.Handler(), configPath: configPath}
+	return &namesHarness{t: t, service: service, handler: handler, configPath: configPath}
 }
 
 func (h *namesHarness) put(path, body string) {
