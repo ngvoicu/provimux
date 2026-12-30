@@ -15,7 +15,7 @@ gh api -X DELETE repos/ngvoicu/provimux/environments/provimux-token
 | Piece | Where it runs | What it does |
 |---|---|---|
 | `guard.sh` | GitHub Actions (`provimux-guard.yml`, on every push to `main` and every pull request), and by hand before a push | Checks the stack: the base, the order of patches and layer, the protected paths, the README commit, the dates in the layer's tests. Its header lists the rules. |
-| `provimux-ci.yml` | GitHub Actions, on every push to `main`, every pull request to `main`, and manual runs | Runs Linux `go build ./...`, the full Go test suite (skipping only upstream's flaky `TestAIStudioExecutorClaudeMalformedFunctionCallCancelAfterErrorRecordsConductorFailure`, with `./test/provimux/...` in its own step), and `selftest.sh`. Read-only (`contents: read`). |
+| `provimux-ci.yml` | GitHub Actions, on every push to `main`, every pull request to `main`, and manual runs | Runs Linux `go build ./...`, the full Go test suite (skipping only the upstream timing races its `UPSTREAM_RACES` names, with `./test/provimux/...` in its own step), and `selftest.sh`. Read-only (`contents: read`). |
 | `provimux-release.yml` | GitHub Actions, on the push of a `v<base>-pmx.<n>` tag | Builds, publishes the GitHub release and the image, checks the formula against the tap (`tap-check`). `GITHUB_TOKEN` only. Publishes nothing without the owner's authorization (`provenance`). |
 | `publish.sh --authorize` | the owner's Mac | Authorizes the release of one tag at one commit. |
 | `publish.sh --tap` | the owner's Mac | Moves the Homebrew tap to the newest release. |
