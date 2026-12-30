@@ -5,6 +5,14 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.40-pmx.2 (2026-12-30)
+
+- **Keeper refreshes.** A Keeper refresh may use only the account that answered. When its stream fails with a
+  429, 502 or 503 before the first byte, the answer now carries that account's own wait in `Retry-After`.
+  Before, a 429 had no `Retry-After`, and a 502 or 503 had none or the recovery time of another account.
+
+No CLIProxyAPI base change (still built on v8.1.40).
+
 ## v8.1.40-pmx.1 (2026-12-28)
 
 - **CLIProxyAPI v8.1.40.** The base moves from v8.1.39. When every account for a model is cooling down, the
