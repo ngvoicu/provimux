@@ -61,6 +61,21 @@ const (
 	SelectedAuthIndexMetadataKey = "selected_auth_index"
 	// SelectedAuthIndexCallbackMetadataKey carries an optional callback invoked with the selected auth index.
 	SelectedAuthIndexCallbackMetadataKey = "selected_auth_index_callback"
+	// SelectedAuthKindCallbackMetadataKey carries an optional callback invoked with the selected auth's kind
+	// ("oauth" or "apikey"), so a client can tell a subscription login from an API key. It is called at every
+	// selection, also for a credential that then fails, before any upstream answers.
+	//
+	// Deprecated: a selected credential is not necessarily the one that answered. Use
+	// AnsweredAuthCallbackMetadataKey, which states who produced the response that is returned.
+	SelectedAuthKindCallbackMetadataKey = "selected_auth_kind_callback"
+	// AnsweredAuthCallbackMetadataKey carries an optional func(kind, provider, host string), called once per
+	// Manager.Execute, ExecuteCount or ExecuteStream call that returns a response, at that return: with the statement
+	// of the credential whose upstream produced the response (its kind, "oauth" or "apikey"; its provider; the host of
+	// an API key's base URL, or ""), or with three empty values when no upstream exchange produced it or its bytes
+	// came out of plugin code (a provider plugin executed the attempt, or a plugin response translator or normalizer
+	// was handed its response: MarkPluginBytes). It is not called at a selection, and not called when the call
+	// returns an error.
+	AnsweredAuthCallbackMetadataKey = "answered_auth_callback"
 	// FinalizedResponseFormatCallbackMetadataKey carries an optional callback invoked with the effective response_format after payload rules.
 	FinalizedResponseFormatCallbackMetadataKey = "finalized_response_format_callback"
 	// ExecutionSessionMetadataKey identifies a long-lived downstream execution session.
