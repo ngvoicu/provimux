@@ -22,6 +22,9 @@ import (
 )
 
 func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
+	if errKeeper := e.refuseCodexKeeperBranch(ctx, auth, req, opts); errKeeper != nil {
+		return nil, errKeeper
+	}
 	ctx = e.withCodexExtraUserAgents(ctx)
 	ctx = helps.EnsureSessionContext(ctx, opts, req.Payload)
 	ctx = helps.WithCodexCommentaryPolicy(ctx, e.cfg)
@@ -79,6 +82,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	}
 	if translateOriginal {
 		originalTranslated = helps.SetStringIfDifferent(originalTranslated, "model", baseModel)
+		originalTranslated = syncCodexAPIKeyPromptCacheTTL(originalTranslated, auth, from, originalPayload)
 	}
 	if shouldPreserveFullCodexOpenAIInclude(ctx, auth, baseURL, opts.Headers) {
 		if translateOriginal {
@@ -92,6 +96,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		}
 		inputItems, _ = helps.NormalizeCodexInputAudioDocWithItems(doc, inputItems)
 	}
+	syncCodexAPIKeyPromptCacheTTLDoc(doc, auth, from, req.Payload)
 	normalizeCodexOutputBudgetDoc(doc)
 	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
 
@@ -175,7 +180,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	prepareHeaders := func(request *http.Request) {
 		applyCodexHeaders(request, auth, apiKey, true, e.cfg, opts.Headers)
 		applyCodexRoutingHintWithServiceTier(ctx, request.Header, auth, upstreamModel, serviceTier, opts.Headers)
-		applyModelHeaderOverrides(request.Header, upstreamModel)
+		applyModelHeaderOverrides(request.Header, upstreamModel, e.cfg, auth)
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
@@ -236,7 +241,8 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			bootstrapStart = nowCodexBootstrap()
 		}
 	}
-	httpResp, err := doCodexRequestWithDoc(helps.StreamRequestClient{Client: httpClient}, httpReq, doc, prepareHeaders, responseReady)
+	httpResp, err := doCodexRequestWithDoc(helps.StreamRequestClient{Client: httpClient}, httpReq, doc, prepareHeaders, responseReady,
+		codexKeeperRequest(auth, e.cfg, apiKey, doc, reporter.TrackHTTPClientRoundTripOnly))
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return nil, err

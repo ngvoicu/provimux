@@ -69,12 +69,31 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 	pending := []*codexWebsocketPrepared{initial}
 	// Serialize explicit creates against steering continuations. A response.created
 	// alone does not identify whether upstream created it automatically.
-	type codexSteerSubmission struct{ parent, eventID string }
+	type codexSteerSubmission struct {
+		parent, eventID string
+		effortTicket    uint64
+	}
 	// successorID is set once the response that consumes the steer has started; the steer
 	// stays outstanding until that response ends.
-	type codexAcceptedSteer struct{ parent, eventID, successorID string }
+	type codexAcceptedSteer struct {
+		parent, eventID, successorID string
+		effortTicket                 uint64
+	}
+	var pendingSteerEfforts, acceptedSteerEfforts helps.CodexSteerEfforts
 	var unacknowledgedSteers []codexSteerSubmission
 	acceptedSteers := make(map[string]codexAcceptedSteer)
+	latestSteerEffortLocked := func(parent string) helps.CodexEffortUpdate {
+		var latest uint64
+		var effort helps.CodexEffortUpdate
+		for _, accepted := range acceptedSteers {
+			if accepted.parent == parent && accepted.successorID == "" && accepted.effortTicket > latest {
+				if update := acceptedSteerEfforts.Get(accepted.effortTicket); update.HasEffort() {
+					latest, effort = accepted.effortTicket, update
+				}
+			}
+		}
+		return effort
+	}
 	current := initial
 	var currentSessionReceipt helps.CodexInstructionReceipt
 	responseID := ""
@@ -113,9 +132,10 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 		delete(steeringSettings, parent)
 	}
 	removeAcceptedSteer := func(id string) {
-		parent := acceptedSteers[id].parent
+		accepted := acceptedSteers[id]
+		acceptedSteerEfforts.Take(accepted.effortTicket)
 		delete(acceptedSteers, id)
-		releaseSteeringSettings(parent)
+		releaseSteeringSettings(accepted.parent)
 	}
 	waitingParent := ""
 	automaticActive := false
@@ -584,7 +604,14 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				consumedPayload = nil
 				return true
 			}
-			prepared, errPrepare := e.prepareCodexWebsocketStream(streamCtx, auth, nextReq, nextOpts, sess)
+			continuation := codexWebsocketContinuation{session: sess}
+			parent := strings.TrimSpace(createDoc.Get("previous_response_id").String())
+			metadataMu.Lock()
+			if parent != "" && parent == waitingParent {
+				continuation.steer = latestSteerEffortLocked(parent)
+			}
+			metadataMu.Unlock()
+			prepared, errPrepare := e.prepareCodexWebsocketStream(streamCtx, auth, nextReq, nextOpts, continuation)
 			if errPrepare != nil {
 				if cliproxyexecutor.IsUpstreamWebsocketTurnError(errPrepare) {
 					return rejectPreviousResponseNotFound(eventID)
@@ -781,7 +808,8 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 						continue
 					}
 					metadataMu.Lock()
-					unacknowledgedSteers = append(unacknowledgedSteers, codexSteerSubmission{parent: parent, eventID: steerEventID})
+					ticket := pendingSteerEfforts.Remember(helps.CodexSteerEffort(steerReq.Payload, steerDoc))
+					unacknowledgedSteers = append(unacknowledgedSteers, codexSteerSubmission{parent: parent, eventID: steerEventID, effortTicket: ticket})
 					consumedPayload = nil
 					if settings != nil {
 						steeringSettings[parent] = settings
@@ -970,8 +998,11 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 					current = settings
 				}
 				createdResponseID := strings.Clone(ojson.GetBytesNoCopy(payload, "response.id").String())
+				successorEffort := latestSteerEffortLocked(parent)
 				for id, accepted := range acceptedSteers {
 					if accepted.parent == parent && accepted.successorID == "" {
+						acceptedSteerEfforts.Take(accepted.effortTicket)
+						accepted.effortTicket = 0
 						accepted.successorID = createdResponseID
 						acceptedSteers[id] = accepted
 					}
@@ -993,6 +1024,10 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				// unconfigured instructions for explicit rebuilds. Drop history and credentials.
 				// In-flight steering pins its parent's settings independently of this window.
 				snapshot := *current
+				if automaticActive {
+					snapshot.effort = snapshot.effort.WithSteer(successorEffort)
+				}
+				sess.effortHistory.Record(conn, createdResponseID, snapshot.effort)
 				snapshot.originalPayload, snapshot.wsHeaders = nil, nil
 				snapshotDoc := ojson.NewDoc([]byte("{}"))
 				if reasoning := ojson.GetBytesNoCopy(current.clientBody, "reasoning"); reasoning.Exists() {
@@ -1048,12 +1083,15 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				}
 				switch eventType {
 				case "response.steer.accepted":
-					acceptedSteers[id] = codexAcceptedSteer{parent: parent, eventID: consumeSubmission().eventID}
+					submission := consumeSubmission()
+					acceptedSteerEfforts.Take(acceptedSteers[id].effortTicket)
+					ticket := acceptedSteerEfforts.Remember(pendingSteerEfforts.Take(submission.effortTicket))
+					acceptedSteers[id] = codexAcceptedSteer{parent: parent, eventID: submission.eventID, effortTicket: ticket}
 				case "response.steer.failed":
 					if _, accepted := acceptedSteers[id]; accepted {
 						removeAcceptedSteer(id)
 					} else {
-						consumeSubmission()
+						pendingSteerEfforts.Take(consumeSubmission().effortTicket)
 					}
 					releaseSteeringSettings(parent)
 				case "response.steer.pending":
