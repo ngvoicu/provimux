@@ -97,7 +97,7 @@ func TestProvimuxLiveFirstFallback(t *testing.T) {
 			if err == nil {
 				t.Fatal("incomplete vendor list was accepted")
 			}
-			liveModelLists.fail(a.ID, liveModelListNow())
+			liveModelLists.fail(a.ID, liveModelListCredential(a), liveModelListNow())
 			check("failed", cfg, a, 1, first.ID, second.ID)
 			liveModelLists.put(a.ID, list)
 			checkLive := func(stage string) {
@@ -109,7 +109,7 @@ func TestProvimuxLiveFirstFallback(t *testing.T) {
 				}
 			}
 			checkLive("memory")
-			liveModelLists.fail(a.ID, liveModelListNow())
+			liveModelLists.fail(a.ID, liveModelListCredential(a), liveModelListNow())
 			checkLive("failed refresh with a usable list")
 			check("disabled", provimuxOff(), a, 1, first.ID, second.ID)
 			home := provimuxOn()

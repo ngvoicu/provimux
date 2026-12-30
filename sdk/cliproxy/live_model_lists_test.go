@@ -18,7 +18,7 @@ import (
 func resetLiveModelLists() {
 	liveModelLists.mu.Lock()
 	liveModelLists.lists = make(map[string]liveModelList)
-	liveModelLists.nextRetry = make(map[string]time.Time)
+	liveModelLists.failures = make(map[string]liveModelListFailure)
 	liveModelLists.inFlight = make(map[string]struct{})
 	liveModelLists.mu.Unlock()
 	liveModelLists.force.Store(false)
@@ -197,33 +197,65 @@ func TestLiveModelListDueAndRetry(t *testing.T) {
 	resetLiveModelLists()
 	t.Cleanup(resetLiveModelLists)
 	now := time.Unix(1_000_000, 0)
-	if !liveModelLists.due("a", "id-1", now) {
+	if !liveModelLists.due("a", "id-1", "token-1", now) {
 		t.Fatal("never fetched must be due")
 	}
-	liveModelLists.fail("a", now)
-	if liveModelLists.due("a", "id-1", now.Add(liveModelListRetry/2)) || !liveModelLists.due("a", "id-1", now.Add(liveModelListRetry)) {
+	liveModelLists.fail("a", "token-1", now)
+	if liveModelLists.due("a", "id-1", "token-1", now.Add(liveModelListRetry/2)) || !liveModelLists.due("a", "id-1", "token-1", now.Add(liveModelListRetry)) {
 		t.Fatal("failed fetches wait for the retry delay")
+	}
+	if !liveModelLists.due("a", "id-1", "token-2", now) {
+		t.Fatal("a new credential must be tried at once")
 	}
 	list := liveModelList{identity: "id-1", ids: map[string]struct{}{"x": {}}, fetchedAt: now}
 	if !liveModelLists.put("a", list) || liveModelLists.put("a", list) {
 		t.Fatal("put must report changes only")
 	}
-	if liveModelLists.due("a", "id-1", now.Add(time.Hour)) || !liveModelLists.due("a", "id-1", now.Add(registry.ModelsRefreshInterval)) {
+	if liveModelLists.due("a", "id-1", "token-2", now.Add(time.Hour)) || !liveModelLists.due("a", "id-1", "token-1", now.Add(registry.ModelsRefreshInterval)) {
 		t.Fatal("lists refresh after ModelsRefreshInterval")
 	}
-	if !liveModelLists.due("a", "id-2", now.Add(time.Minute)) {
+	if !liveModelLists.due("a", "id-2", "token-1", now.Add(time.Minute)) {
 		t.Fatal("a list of another account must be refetched at once")
 	}
 	if _, ok := liveModelLists.get("a", "id-2"); ok {
 		t.Fatal("a list of another account must not apply")
 	}
-	if !liveModelLists.start("a") || liveModelLists.start("a") || liveModelLists.due("a", "id-2", now) {
+	if !liveModelLists.start("a") || liveModelLists.start("a") || liveModelLists.due("a", "id-2", "token-1", now) {
 		t.Fatal("a running fetch must not be started twice")
 	}
-	liveModelLists.finish("a")
+	liveModelLists.finish("a", "token-1")
 	liveModelLists.forget(map[string]struct{}{})
 	if _, ok := liveModelLists.get("a", "id-1"); ok {
 		t.Fatal("lists of removed logins must be dropped")
+	}
+}
+
+func TestLiveModelListCredential(t *testing.T) {
+	login := func(change func(*coreauth.Auth)) string {
+		auth := &coreauth.Auth{ID: "login", Provider: "claude", Attributes: map[string]string{"auth_kind": "oauth"},
+			Metadata: map[string]any{"email": "ada@example.com", "access_token": "made-up-token"}}
+		change(auth)
+		return liveModelListCredential(auth)
+	}
+	same := login(func(*coreauth.Auth) {})
+	if len(same) != 16 || strings.Contains(same, "made-up") {
+		t.Fatalf("credential = %q, want a short hash", same)
+	}
+	if got := login(func(a *coreauth.Auth) { a.Metadata["last_refresh"] = "later"; a.Attributes["priority"] = "3" }); got != same {
+		t.Fatal("a change outside the credential must not look like a new one")
+	}
+	seen := map[string]string{same: "unchanged"}
+	for name, change := range map[string]func(*coreauth.Auth){
+		"refreshed access token": func(a *coreauth.Auth) { a.Metadata["access_token"] = "made-up-token-2" },
+		"api key":                func(a *coreauth.Auth) { a.Attributes["api_key"] = "made-up-key" },
+		"minted api key":         func(a *coreauth.Auth) { a.Metadata["api_key"] = "made-up-key" },
+		"session token":          func(a *coreauth.Auth) { a.Metadata["session_token"] = "made-up-session" },
+	} {
+		got := login(change)
+		if other, taken := seen[got]; taken {
+			t.Errorf("%s has the same hash as %s", name, other)
+		}
+		seen[got] = name
 	}
 }
 

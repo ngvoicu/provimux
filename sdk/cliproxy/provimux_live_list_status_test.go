@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,7 +99,7 @@ func TestProvimuxLiveListStateAfterPut(t *testing.T) {
 
 // provimuxFail does what the fetcher does on a failed fetch.
 func provimuxFail(auth *coreauth.Auth, now time.Time, err error) {
-	liveModelLists.fail(auth.ID, now)
+	liveModelLists.fail(auth.ID, liveModelListCredential(auth), now)
 	noteLiveModelListFailure(auth.ID, liveModelListIdentity(auth), err)
 }
 
@@ -154,7 +155,7 @@ func TestProvimuxLiveListStateFailureWithoutNote(t *testing.T) {
 	// date-safe: failure times; the store compares them with no clock.
 	auth := provimuxLiveLogin("pmx-nonote", "meta")
 	now := time.Date(2026, 11, 19, 17, 0, 0, 0, time.UTC)
-	liveModelLists.fail(auth.ID, now)
+	liveModelLists.fail(auth.ID, liveModelListCredential(auth), now)
 	state := provimuxLiveListSource{}.state(auth)
 	if state.failure != nil {
 		t.Fatalf("a retry without a note of this account = %+v", state)
@@ -233,7 +234,7 @@ func TestProvimuxLiveListNewerFailureSurvivesReads(t *testing.T) {
 	first := time.Date(2026, 11, 19, 17, 0, 0, 0, time.UTC)
 	provimuxFail(auth, first, errors.New("HTTP 500 from /v1/models"))
 	provimuxLiveListSource{}.state(auth)
-	liveModelLists.fail(auth.ID, first.Add(time.Hour)) // a newer failure: the old note no longer matches
+	liveModelLists.fail(auth.ID, liveModelListCredential(auth), first.Add(time.Hour)) // a newer failure: the old note no longer matches
 	if state := (provimuxLiveListSource{}).state(auth); state.failure != nil {
 		t.Fatalf("an older failure's note reported for a newer failure: %+v", state.failure)
 	}
@@ -253,7 +254,7 @@ func TestProvimuxLiveListStateInFlight(t *testing.T) {
 	if !(provimuxLiveListSource{}).state(auth).fetching {
 		t.Fatal("running fetch not reported")
 	}
-	liveModelLists.finish(auth.ID)
+	liveModelLists.finish(auth.ID, liveModelListCredential(auth))
 	if (provimuxLiveListSource{}).state(auth).fetching {
 		t.Fatal("finished fetch still reported")
 	}
@@ -294,6 +295,118 @@ func TestProvimuxLiveListFetcherRecordsFailure(t *testing.T) {
 	state := provimuxLiveListSource{}.state(auth)
 	if state.hasList || state.failure == nil || state.failure.HTTPStatus != http.StatusUnauthorized || state.failure.Category != "http_status" {
 		t.Fatalf("state after a 401 = %+v (failure %+v)", state, state.failure)
+	}
+}
+
+// provimuxTokenExecutor refuses the access token "expired" and lists one model for any other.
+type provimuxTokenExecutor struct {
+	coreauth.ProviderExecutor
+	calls  atomic.Int32
+	during func()
+}
+
+func (*provimuxTokenExecutor) Identifier() string { return "claude" }
+
+func (e *provimuxTokenExecutor) HttpRequest(_ context.Context, auth *coreauth.Auth, _ *http.Request) (*http.Response, error) {
+	e.calls.Add(1)
+	if e.during != nil {
+		e.during()
+	}
+	status := http.StatusOK
+	if auth.Metadata["access_token"] == "expired" {
+		status = http.StatusUnauthorized
+	}
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"pmx-listed-model"}],"has_more":false}`))}, nil
+}
+
+// provimuxWoken takes the pending wake of the refresh loop, if there is one.
+func provimuxWoken() bool {
+	select {
+	case <-liveModelLists.wake:
+		return true
+	default:
+		return false
+	}
+}
+
+func provimuxUseToken(t *testing.T, svc *Service, auth *coreauth.Auth, token string) *coreauth.Auth {
+	t.Helper()
+	refreshed := auth.Clone()
+	refreshed.Metadata["access_token"] = token
+	updated, err := svc.coreManager.Update(context.Background(), refreshed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return updated
+}
+
+// A failed list is asked for again as soon as the login has another token, with or without a list
+// already held, and never before the retry time while the token is the same.
+func TestProvimuxLiveListRetriesWithNewCredential(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("held=%v", held), func(t *testing.T) {
+			provimuxLiveTestReset(t)
+			executor := &provimuxTokenExecutor{}
+			svc, auth := provimuxService(t, provimuxOn(), executor, provimuxLiveLogin("pmx-relogin", "claude"))
+			if held {
+				provimuxRefresh(svc, executor, true)
+			}
+			auth = provimuxUseToken(t, svc, auth, "expired")
+			provimuxRefresh(svc, executor, true)
+			state := provimuxLiveListSource{}.state(auth)
+			if state.hasList != held || state.failure == nil || state.failure.HTTPStatus != http.StatusUnauthorized {
+				t.Fatalf("state after a 401 = %+v (failure %+v)", state, state.failure)
+			}
+			provimuxWoken()
+			failed := executor.calls.Load()
+
+			svc.registerModelsForAuth(t.Context(), auth)
+			if woken := provimuxWoken(); woken && held {
+				t.Fatal("the same token asked for a fetch")
+			}
+			provimuxRefresh(svc, executor, false)
+			if got := executor.calls.Load(); got != failed {
+				t.Fatalf("the same token was tried again before its retry time: %d calls, want %d", got, failed)
+			}
+
+			auth = provimuxUseToken(t, svc, auth, "refreshed")
+			svc.registerModelsForAuth(t.Context(), auth)
+			if !provimuxWoken() {
+				t.Fatal("a new token must ask for a fetch at once")
+			}
+			provimuxRefresh(svc, executor, false)
+			if got := executor.calls.Load(); got != failed+1 {
+				t.Fatalf("calls = %d, want %d", got, failed+1)
+			}
+			if state = (provimuxLiveListSource{}).state(auth); !state.hasList || state.failure != nil {
+				t.Fatalf("state after the retry = %+v (failure %+v)", state, state.failure)
+			}
+			if provimuxWoken() {
+				t.Fatal("a successful retry asked for another fetch")
+			}
+		})
+	}
+}
+
+// A token refreshed while the old one was being refused is tried right after, not at the next scan.
+func TestProvimuxLiveListRetriesTokenRefreshedDuringFetch(t *testing.T) {
+	provimuxLiveTestReset(t)
+	executor := &provimuxTokenExecutor{}
+	login := provimuxLiveLogin("pmx-midfetch", "claude")
+	login.Metadata["access_token"] = "expired"
+	svc, auth := provimuxService(t, provimuxOn(), executor, login)
+	executor.during = func() {
+		executor.during = nil
+		svc.registerModelsForAuth(context.Background(), provimuxUseToken(t, svc, auth, "refreshed"))
+		provimuxWoken() // the loop wakes now and skips the login: its fetch still runs
+	}
+	provimuxRefresh(svc, executor, false)
+	if !provimuxWoken() {
+		t.Fatal("the refreshed token was left for the next scan")
+	}
+	provimuxRefresh(svc, executor, false)
+	if state := (provimuxLiveListSource{}).state(auth); executor.calls.Load() != 2 || !state.hasList || state.failure != nil {
+		t.Fatalf("after %d calls: state = %+v (failure %+v)", executor.calls.Load(), state, state.failure)
 	}
 }
 

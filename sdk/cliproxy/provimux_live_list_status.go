@@ -54,8 +54,8 @@ func noteLiveModelListFailure(authID, identity string, err error) {
 	defer liveModelLists.mu.Unlock()
 	provimuxLiveListNotes.mu.Lock()
 	defer provimuxLiveListNotes.mu.Unlock()
-	if retry, failed := liveModelLists.nextRetry[authID]; failed {
-		provimuxLiveListNotes.notes[authID] = provimuxLiveListNote{identity: identity, retry: retry, category: category, status: status}
+	if failure, failed := liveModelLists.failures[authID]; failed {
+		provimuxLiveListNotes.notes[authID] = provimuxLiveListNote{identity: identity, retry: failure.retry, category: category, status: status}
 	}
 	provimuxPruneLiveListNotesLocked()
 }
@@ -64,7 +64,7 @@ func noteLiveModelListFailure(authID, identity string, err error) {
 // success, a newer failure or a removed login. Callers hold both locks.
 func provimuxPruneLiveListNotesLocked() {
 	for id, note := range provimuxLiveListNotes.notes {
-		if retry, failed := liveModelLists.nextRetry[id]; !failed || !retry.Equal(note.retry) {
+		if failure, failed := liveModelLists.failures[id]; !failed || !failure.retry.Equal(note.retry) {
 			delete(provimuxLiveListNotes.notes, id)
 		}
 	}

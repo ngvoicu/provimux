@@ -92,13 +92,19 @@ type liveModelList struct {
 	fromCache bool // read from the disk cache at start, not fetched by this process yet
 }
 
+// liveModelListFailure is a login's last failed fetch.
+type liveModelListFailure struct {
+	retry      time.Time // when the same credential is tried again
+	credential string    // liveModelListCredential of the login when the fetch started
+}
+
 type liveModelListStore struct {
 	mu           sync.Mutex
-	lists        map[string]liveModelList // by auth ID
-	nextRetry    map[string]time.Time     // by auth ID, after a failed fetch
-	inFlight     map[string]struct{}      // by auth ID
-	cacheTried   map[string]string        // by auth ID: the identity whose disk file was read
-	expiredNoted map[string]time.Time     // by auth ID: fetchedAt of a list announced as expired
+	lists        map[string]liveModelList        // by auth ID
+	failures     map[string]liveModelListFailure // by auth ID, until a fetch succeeds
+	inFlight     map[string]struct{}             // by auth ID
+	cacheTried   map[string]string               // by auth ID: the identity whose disk file was read
+	expiredNoted map[string]time.Time            // by auth ID: fetchedAt of a list announced as expired
 	wake         chan struct{}
 	force        atomic.Bool
 	fetches      sync.WaitGroup
@@ -107,7 +113,7 @@ type liveModelListStore struct {
 
 var liveModelLists = &liveModelListStore{
 	lists:        make(map[string]liveModelList),
-	nextRetry:    make(map[string]time.Time),
+	failures:     make(map[string]liveModelListFailure),
 	inFlight:     make(map[string]struct{}),
 	cacheTried:   make(map[string]string),
 	expiredNoted: make(map[string]time.Time),
@@ -145,6 +151,20 @@ func liveModelListIdentity(auth *coreauth.Auth) string {
 	return strings.Join(parts, "|")
 }
 
+// liveModelListCredential is a short hash of the secrets a login is asked with. It changes when the
+// token is refreshed or the user logs in again, which liveModelListIdentity does not show.
+func liveModelListCredential(auth *coreauth.Auth) string {
+	if auth == nil {
+		return ""
+	}
+	hash := sha256.New()
+	for _, key := range []string{"access_token", "api_key", "session_token", "token", "dca_token"} {
+		value, _ := auth.Metadata[key].(string)
+		_, _ = fmt.Fprintf(hash, "%q %q ", auth.Attributes[key], value)
+	}
+	return hex.EncodeToString(hash.Sum(nil)[:8])
+}
+
 var liveModelListNow = time.Now
 
 // liveModelListHeld reports whether a list is still in use: not older than liveModelListMaxAge.
@@ -169,22 +189,30 @@ func (st *liveModelListStore) put(authID string, list liveModelList) bool {
 	defer st.mu.Unlock()
 	previous, existed := st.lists[authID]
 	st.lists[authID] = list
-	delete(st.nextRetry, authID)
+	delete(st.failures, authID)
 	delete(st.expiredNoted, authID)
 	now := liveModelListNow()
 	return !existed || !sameLiveModelList(previous, list) || (!liveModelListHeld(previous, now) && liveModelListHeld(list, now))
 }
 
-func (st *liveModelListStore) fail(authID string, now time.Time) {
+func (st *liveModelListStore) fail(authID, credential string, now time.Time) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.nextRetry[authID] = now.Add(liveModelListRetry)
+	st.failures[authID] = liveModelListFailure{retry: now.Add(liveModelListRetry), credential: credential}
+}
+
+// failedWithAnother reports whether the last fetch failed with a credential the login no longer has.
+func (st *liveModelListStore) failedWithAnother(authID, credential string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	failure, failed := st.failures[authID]
+	return failed && failure.credential != credential
 }
 
 // due reports whether a login's list should be fetched now: never fetched, fetched for another
-// account, read from the disk cache only, or older than ModelsRefreshInterval, unless a fetch is
-// running or a failure is waiting for its retry.
-func (st *liveModelListStore) due(authID, identity string, now time.Time) bool {
+// account, failed with a credential replaced since, read from the disk cache only, or older than
+// ModelsRefreshInterval, unless a fetch is running or a failure is waiting for its retry.
+func (st *liveModelListStore) due(authID, identity, credential string, now time.Time) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if _, running := st.inFlight[authID]; running {
@@ -194,8 +222,13 @@ func (st *liveModelListStore) due(authID, identity string, now time.Time) bool {
 	if ok && list.identity != identity {
 		return true
 	}
-	if retry, failed := st.nextRetry[authID]; failed && now.Before(retry) {
-		return false
+	if failure, failed := st.failures[authID]; failed {
+		if failure.credential != credential {
+			return true
+		}
+		if now.Before(failure.retry) {
+			return false
+		}
 	}
 	return !ok || list.fromCache || now.Sub(list.fetchedAt) >= registry.ModelsRefreshInterval
 }
@@ -212,10 +245,15 @@ func (st *liveModelListStore) start(authID string) bool {
 	return true
 }
 
-func (st *liveModelListStore) finish(authID string) {
+// finish marks the login's fetch as done. credential is the login's now: when it was replaced while
+// the failed request ran, the list is asked for again at once.
+func (st *liveModelListStore) finish(authID, credential string) {
 	st.mu.Lock()
 	delete(st.inFlight, authID)
 	st.mu.Unlock()
+	if st.failedWithAnother(authID, credential) {
+		st.request(false)
+	}
 	st.fetches.Done()
 }
 
@@ -228,9 +266,9 @@ func (st *liveModelListStore) forget(keep map[string]struct{}) {
 			delete(st.lists, id)
 		}
 	}
-	for id := range st.nextRetry {
+	for id := range st.failures {
 		if _, ok := keep[id]; !ok {
-			delete(st.nextRetry, id)
+			delete(st.failures, id)
 		}
 	}
 	for id := range st.cacheTried {
@@ -387,7 +425,7 @@ func liveModelListType(auth *coreauth.Auth) string {
 
 // applyLiveModelList registers exactly the models of a login's live list. Without the option, for
 // other logins, or before the first list (fetched or cached) it returns models unchanged (and asks
-// for a fetch).
+// for a fetch). It also asks for one when the last fetch failed and the credential changed since.
 func applyLiveModelList(cfg *config.Config, auth *coreauth.Auth, models []*ModelInfo) []*ModelInfo {
 	provider, list, ok := heldLiveModelList(cfg, auth)
 	if !ok {
@@ -411,8 +449,10 @@ func heldLiveModelList(cfg *config.Config, auth *coreauth.Auth) (string, liveMod
 			log.Info(provimuxLiveLogLine(provider, auth, list))
 		}
 	}
-	if !ok {
+	if !ok || liveModelLists.failedWithAnother(auth.ID, liveModelListCredential(auth)) {
 		liveModelLists.request(false)
+	}
+	if !ok {
 		return "", liveModelList{}, false
 	}
 	return provider, list, true
@@ -634,8 +674,8 @@ func (s *Service) refreshLiveModelLists(ctx context.Context, force bool) {
 			continue
 		}
 		present[auth.ID] = struct{}{}
-		identity := liveModelListIdentity(auth)
-		if auth.Disabled || (!force && !liveModelLists.due(auth.ID, identity, liveModelListNow())) {
+		identity, credential := liveModelListIdentity(auth), liveModelListCredential(auth)
+		if auth.Disabled || (!force && !liveModelLists.due(auth.ID, identity, credential, liveModelListNow())) {
 			continue
 		}
 		if !liveModelLists.start(auth.ID) {
@@ -643,8 +683,11 @@ func (s *Service) refreshLiveModelLists(ctx context.Context, force bool) {
 		}
 		snapshot := auth.Clone()
 		go func() {
-			defer liveModelLists.finish(snapshot.ID)
-			s.fetchAndRegisterLiveModelList(ctx, snapshot, identity)
+			defer func() {
+				current, _ := s.coreManager.GetByID(snapshot.ID)
+				liveModelLists.finish(snapshot.ID, liveModelListCredential(current))
+			}()
+			s.fetchAndRegisterLiveModelList(ctx, snapshot, identity, credential)
 		}()
 	}
 	liveModelLists.forget(present)
@@ -675,7 +718,7 @@ func (s *Service) refreshLiveModelLists(ctx context.Context, force bool) {
 	provimuxUpdateLearnedModels(liveModelListTypes...)
 }
 
-func (s *Service) fetchAndRegisterLiveModelList(ctx context.Context, snapshot *coreauth.Auth, identity string) {
+func (s *Service) fetchAndRegisterLiveModelList(ctx context.Context, snapshot *coreauth.Auth, identity, credential string) {
 	list, err := s.fetchLiveModelList(ctx, snapshot)
 	if ctx.Err() != nil {
 		return
@@ -691,7 +734,7 @@ func (s *Service) fetchAndRegisterLiveModelList(ctx context.Context, snapshot *c
 	}
 	key := isKeyModelListKind(provider)
 	if err != nil {
-		liveModelLists.fail(snapshot.ID, liveModelListNow())
+		liveModelLists.fail(snapshot.ID, credential, liveModelListNow())
 		noteLiveModelListFailure(snapshot.ID, identity, err)
 		category, status := provimuxLiveListFailureOf(err)
 		if key {
