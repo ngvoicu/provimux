@@ -45,6 +45,8 @@ type Config struct {
 	// Values are in seconds.
 	ShutdownTimeoutSeconds int `yaml:"shutdown-timeout" json:"shutdown-timeout"`
 
+	RestartDrainSeconds *ProvimuxRestartDrain `yaml:"restart-drain-seconds,omitempty" json:"restart-drain-seconds,omitempty"` // Provimux: ProvimuxStopDrainSeconds
+
 	// Home config is runtime-only and is populated from -home-jwt.
 	Home HomeConfig `yaml:"-" json:"-"`
 
@@ -127,6 +129,8 @@ type Config struct {
 	// forbids positive cooldown waits; it does not disable same-round credential
 	// failover or immediate additional rounds allowed by RequestRetry.
 	MaxRetryInterval int `yaml:"max-retry-interval" json:"max-retry-interval"`
+
+	SameAccountRetry *bool `yaml:"same-account-retry,omitempty" json:"same-account-retry,omitempty"` // Provimux: ProvimuxSameAccountRetry
 
 	// QuotaExceeded defines the behavior when a quota is exceeded.
 	QuotaExceeded QuotaExceeded `yaml:"quota-exceeded" json:"quota-exceeded"`

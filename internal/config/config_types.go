@@ -433,7 +433,8 @@ type CodexConfig struct {
 	UpstreamRequestCompression bool `yaml:"upstream-request-compression" json:"upstream-request-compression"`
 	// UpstreamRequestCompressionMinBytes defaults to 1024 when zero or negative.
 	UpstreamRequestCompressionMinBytes int `yaml:"upstream-request-compression-min-bytes,omitempty" json:"upstream-request-compression-min-bytes,omitempty"`
-	// DisableCodexCloaking disables forcing the official Codex identity headers on HTTP/SSE and WebSocket requests.
+	// DisableCodexCloaking disables forcing the official Codex identity headers on HTTP/SSE and WebSocket requests
+	// of Codex logins. An API key is cloaked only when its own entry sets disable-codex-cloaking: false.
 	DisableCodexCloaking bool `yaml:"disable-codex-cloaking" json:"disable-codex-cloaking"`
 	// StreamBootstrapBuffering holds back the frames that arrive before generation starts, none of
 	// which the client has seen anything from - the handshake (response.created, response.in_progress,
@@ -896,6 +897,8 @@ type RoutingConfig struct {
 	// When false, subagents are distributed across the credential pool via the fallback selector.
 	// Default: true. Ignored when SessionAffinity is false.
 	SessionAffinitySubagents *bool `yaml:"session-affinity-subagents,omitempty" json:"session-affinity-subagents,omitempty"`
+	// Provimux: a conversation unused for cold-after, bound below the first route, returns at its next request (provimux_session_return.go).
+	SessionAffinityReturn *ProvimuxSessionReturn `yaml:"session-affinity-return,omitempty" json:"session-affinity-return,omitempty"`
 
 	// SessionAffinityRebindOn controls which credential failures rebind an established session
 	// to the failover credential.
@@ -914,6 +917,11 @@ type RoutingConfig struct {
 	// Matching ignores case and thinking suffixes (e.g. "claude-fable-5-2(high)" matches
 	// "claude-fable-5-2"). Empty by default. Ignored when SessionAffinity is false.
 	SessionAffinityRebindOnModels []string `yaml:"session-affinity-rebind-on-models,omitempty" json:"session-affinity-rebind-on-models,omitempty"`
+	// SessionAffinityPersist (Provimux) keeps session affinity's bindings across a restart: they
+	// are written beside the KV store when the process stops (and every few minutes), and put back
+	// once at the next start. Default: true (on whenever SessionAffinity is on; false turns it off).
+	// Ignored when SessionAffinity is false, in Home mode and with the KV store disabled.
+	SessionAffinityPersist *bool `yaml:"session-affinity-persist,omitempty" json:"session-affinity-persist,omitempty"`
 }
 
 // OAuthModelAlias defines a model ID alias for a specific channel.
@@ -1129,6 +1137,8 @@ type ClaudeKey struct {
 	// ExcludedModels lists model IDs that should be excluded for this provider.
 	ExcludedModels []string `yaml:"excluded-models,omitempty" json:"excluded-models,omitempty"`
 
+	FixedModels bool `yaml:"fixed-models,omitempty" json:"fixed-models,omitempty"` // Provimux: offer exactly Models; never ask the service for its list
+
 	// RebuildMidSystemMessage moves Claude messages with role "system" into the top-level system field.
 	RebuildMidSystemMessage bool `yaml:"rebuild-mid-system-message,omitempty" json:"rebuild-mid-system-message,omitempty"`
 
@@ -1266,12 +1276,14 @@ type CodexKey struct {
 	// ExcludedModels lists model IDs that should be excluded for this provider.
 	ExcludedModels []string `yaml:"excluded-models,omitempty" json:"excluded-models,omitempty"`
 
+	FixedModels bool `yaml:"fixed-models,omitempty" json:"fixed-models,omitempty"` // Provimux: offer exactly Models; never ask the service for its list
+
 	// DisableCooling overrides the global cooling policy for this credential when set.
 	// True disables auth/model cooldowns; false explicitly enables them.
 	DisableCooling *bool `yaml:"disable-cooling,omitempty" json:"disable-cooling,omitempty"`
 
-	// DisableCodexCloaking optionally overrides the global codex.disable-codex-cloaking for this credential.
-	// True disables cloaking; false explicitly enables cloaking; omitted inherits global codex.disable-codex-cloaking.
+	// DisableCodexCloaking false opts this API key in to Codex cloaking (a third-party Codex relay, for example).
+	// True or omitted: not cloaked. The global codex.disable-codex-cloaking does not apply to API keys.
 	DisableCodexCloaking *bool `yaml:"disable-codex-cloaking,omitempty" json:"disable-codex-cloaking,omitempty"`
 
 	// DisableImageGeneration optionally overrides the global multimedia.disable-image-generation
@@ -1390,6 +1402,8 @@ type GeminiKey struct {
 	// ExcludedModels lists model IDs that should be excluded for this provider.
 	ExcludedModels []string `yaml:"excluded-models,omitempty" json:"excluded-models,omitempty"`
 
+	FixedModels bool `yaml:"fixed-models,omitempty" json:"fixed-models,omitempty"` // Provimux: offer exactly Models; never ask the service for its list
+
 	// DisableCooling overrides the global cooling policy for this credential when set.
 	// True disables auth/model cooldowns; false explicitly enables them.
 	DisableCooling *bool `yaml:"disable-cooling,omitempty" json:"disable-cooling,omitempty"`
@@ -1482,6 +1496,9 @@ type OpenAICompatibility struct {
 
 	// Models defines the model configurations including aliases for routing.
 	Models []OpenAICompatibilityModel `yaml:"models" json:"models"`
+
+	FixedModels    bool     `yaml:"fixed-models,omitempty" json:"fixed-models,omitempty"`       // Provimux: offer exactly Models; never ask the service for its list
+	ExcludedModels []string `yaml:"excluded-models,omitempty" json:"excluded-models,omitempty"` // Provimux: hidden after the refresh, as on the other key types
 
 	// Headers optionally adds extra HTTP headers for requests sent to this provider.
 	Headers map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`

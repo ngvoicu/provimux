@@ -75,8 +75,8 @@ func TestCheckConfigValidatesExampleConfigReadOnly(t *testing.T) {
 	if !report.Valid {
 		t.Fatalf("report.Valid = false, want true (errors=%+v)", report.Errors)
 	}
-	if report.Summary == nil || !report.Summary.ExampleAPIKeySafeMode {
-		t.Fatalf("expected example_api_key_safe_mode warning on config.example.yaml, got summary=%+v warnings=%+v", report.Summary, report.Warnings)
+	if report.Summary == nil || report.Summary.ExampleAPIKeySafeMode || report.Summary.APIKeyCount != 0 { // Provimux: the template ships no client keys
+		t.Fatalf("expected no client keys and no example_api_key_safe_mode on config.example.yaml, got summary=%+v warnings=%+v", report.Summary, report.Warnings)
 	}
 
 	after, errReadAfter := os.ReadFile(examplePath)
