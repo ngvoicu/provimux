@@ -1,16 +1,16 @@
 # @sdk/access 开发指引
 
-`github.com/router-for-me/CLIProxyAPI/v6/sdk/access` 包负责代理的入站访问认证。它提供一个轻量的管理器，用于按顺序链接多种凭证校验实现，让服务器在 CLI 运行时内外都能复用相同的访问控制逻辑。
+`github.com/router-for-me/CLIProxyAPI/v8/sdk/access` 包负责代理的入站访问认证。它提供一个轻量的管理器，用于按顺序链接多种凭证校验实现，让服务器在 CLI 运行时内外都能复用相同的访问控制逻辑。
 
 ## 引用方式
 
 ```go
 import (
-    sdkaccess "github.com/router-for-me/CLIProxyAPI/v6/sdk/access"
+    sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 )
 ```
 
-通过 `go get github.com/router-for-me/CLIProxyAPI/v6/sdk/access` 添加依赖。
+按 [sdk-usage_CN.md](sdk-usage_CN.md) 的方式添加模块（`/v8` 路径；要获得 Provimux，用 Provimux 的模块替换它）。
 
 ## Provider Registry
 
@@ -31,7 +31,7 @@ manager.SetProviders(sdkaccess.RegisteredProviders())
 - `SetProviders` 替换提供者切片并做防御性拷贝。
 - `Providers` 返回适合并发读取的快照。
 
-如果管理器本身为 `nil` 或未配置任何 provider，调用会返回 `nil, nil`，可视为关闭访问控制。
+如果管理器本身为 `nil` 或没有任何 provider，`Authenticate` 返回 `nil, nil`，服务器会放行该请求。在 Provimux 中，`access.api-keys` 为空时内建的 `config-api-key` provider 仍以空密钥集注册，因此会拒绝所有请求；只有在回环地址上监听并设置 `access.allow-unauthenticated: true` 时才会去掉它。
 
 ## 认证请求
 
@@ -57,16 +57,17 @@ default:
 
 代理内置一个访问提供者：
 
-- `config-api-key`：校验 `config.yaml` 顶层的 `api-keys`。
+- `config-api-key`：校验 `access.api-keys` 下声明的客户端密钥。
   - 凭证来源：`Authorization: Bearer`、`X-Goog-Api-Key`、`X-Api-Key`、`?key=`、`?auth_token=`
   - 元数据：`Result.Metadata["source"]` 会写入匹配到的来源标识
 
 在 CLI 服务端与 `sdk/cliproxy` 中，该 provider 会根据加载到的配置自动注册。
 
 ```yaml
-api-keys:
-  - sk-test-123
-  - sk-prod-456
+access:
+  api-keys:
+    - sk-test-123
+    - sk-prod-456
 ```
 
 ## 引入外部 Go 模块提供者
@@ -76,7 +77,7 @@ api-keys:
 ```go
 import (
     _ "github.com/acme/xplatform/sdk/access/providers/partner" // registers partner-token
-    sdkaccess "github.com/router-for-me/CLIProxyAPI/v6/sdk/access"
+    sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 )
 ```
 
@@ -129,10 +130,13 @@ func init() {
 使用 `sdk/cliproxy` 构建服务时会自动接入 `@sdk/access`。如果希望在宿主进程里复用同一个 `Manager` 实例，可传入自定义管理器：
 
 ```go
-coreCfg, _ := config.LoadConfig("config.yaml")
+coreCfg, err := config.LoadConfig("config.yaml") // config 即 sdk/config
+if err != nil {
+    panic(err)
+}
 accessManager := sdkaccess.NewManager()
 
-svc, _ := cliproxy.NewBuilder().
+svc, err := cliproxy.NewBuilder().
   WithConfig(coreCfg).
   WithConfigPath("config.yaml").
   WithRequestAccessManager(accessManager).
@@ -143,12 +147,4 @@ svc, _ := cliproxy.NewBuilder().
 
 ### 动态热更新提供者
 
-当配置发生变化时，刷新依赖配置的 provider，然后重置 manager 的 provider 链：
-
-```go
-// configaccess is github.com/router-for-me/CLIProxyAPI/v6/internal/access/config_access
-configaccess.Register(&newCfg.SDKConfig)
-accessManager.SetProviders(sdkaccess.RegisteredProviders())
-```
-
-这一流程与 `internal/access.ApplyAccessProviders` 保持一致，避免为更新访问策略而重启进程。
+无需手动调用。`config.yaml` 变化时，服务会用新的密钥重新注册内建的 `config-api-key` provider，并根据注册表重置你通过 `WithRequestAccessManager` 传入的管理器的 provider 列表。依赖配置的自定义 provider 需自行通过 `sdkaccess.RegisterProvider` 重新注册（例如在 `cliproxy.Hooks.OnConfigApplied` 中），然后调用 `accessManager.SetProviders(sdkaccess.RegisteredProviders())`。
