@@ -10,6 +10,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -117,7 +118,24 @@ func (e *CodexExecutor) shouldCompactCompatResponsesTrigger(isCompat bool, req c
 	return isCompat && opts.SourceFormat == sdktranslator.FormatOpenAIResponse && opts.Alt != "responses/compact" && helps.HasResponsesCompactionTriggerRequest(req, opts)
 }
 
+// refuseCodexKeeperBranch keeps a guarded keeper send on the plain Responses
+// path, the one send that passes the keeper proof. Video, compact, image and local
+// compaction requests send by other paths, so they are refused first.
+func (e *CodexExecutor) refuseCodexKeeperBranch(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) error {
+	if !keeperpin.Guarded(ctx) {
+		return nil
+	}
+	if codexvideo.File(ctx) != nil || opts.Alt != "" || opts.SourceFormat != sdktranslator.FormatOpenAIResponse || isCodexOpenAIImageRequest(opts) ||
+		e.resolveCodexModelIsCompat(auth, req, thinking.ParseSuffix(req.Model).ModelName) {
+		return keeperpin.ErrRefused
+	}
+	return nil
+}
+
 func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
+	if errKeeper := e.refuseCodexKeeperBranch(ctx, auth, req, opts); errKeeper != nil {
+		return resp, errKeeper
+	}
 	ctx = e.withCodexExtraUserAgents(ctx)
 	if codexvideo.File(ctx) == nil {
 		return e.executeTurn(ctx, auth, req, opts, nil)
@@ -202,6 +220,7 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 	}
 	if translateOriginal {
 		originalTranslated = helps.SetStringIfDifferent(originalTranslated, "model", baseModel)
+		originalTranslated = syncCodexAPIKeyPromptCacheTTL(originalTranslated, auth, from, originalPayload)
 	}
 	if shouldPreserveFullCodexOpenAIInclude(ctx, auth, baseURL, opts.Headers) {
 		if translateOriginal {
@@ -215,6 +234,7 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 		}
 		inputItems, _ = helps.NormalizeCodexInputAudioDocWithItems(doc, inputItems)
 	}
+	syncCodexAPIKeyPromptCacheTTLDoc(doc, auth, from, req.Payload)
 	normalizeCodexOutputBudgetDoc(doc)
 	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
 
@@ -300,7 +320,7 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 	prepareHeaders := func(request *http.Request) {
 		applyCodexHeaders(request, auth, apiKey, true, e.cfg, opts.Headers)
 		applyCodexRoutingHintWithServiceTier(ctx, request.Header, auth, upstreamModel, serviceTier, opts.Headers)
-		applyModelHeaderOverrides(request.Header, upstreamModel)
+		applyModelHeaderOverrides(request.Header, upstreamModel, e.cfg, auth)
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
@@ -355,10 +375,13 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 
 	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
+	var keeper []helps.KeeperCodexRequest
 	if video != nil {
 		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	} else {
+		keeper = append(keeper, codexKeeperRequest(auth, e.cfg, apiKey, doc, reporter.TrackHTTPClient))
 	}
-	httpResp, err := doCodexRequestWithDoc(httpClient, httpReq, doc, prepareHeaders, nil)
+	httpResp, err := doCodexRequestWithDoc(httpClient, httpReq, doc, prepareHeaders, nil, keeper...)
 	if modelOnlyNonStream != nil {
 		doc = nil
 	}
@@ -672,7 +695,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	prepareHeaders := func(request *http.Request) {
 		applyCodexHeaders(request, auth, apiKey, false, e.cfg, opts.Headers)
 		applyCodexRoutingHintWithServiceTier(ctx, request.Header, auth, baseModel, serviceTier, opts.Headers)
-		applyModelHeaderOverrides(request.Header, baseModel)
+		applyModelHeaderOverrides(request.Header, baseModel, e.cfg, auth)
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)

@@ -57,13 +57,42 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		}
 	}()
 
+	executionSessionID := executionSessionIDFromOptions(opts)
+	var sess *codexWebsocketSession
+	isEphemeralSession := executionSessionID == ""
+	sessionLocked := false
+	unlockSession := func() {
+		if sess != nil && sessionLocked {
+			sess.reqMu.Unlock()
+			sessionLocked = false
+		}
+	}
+	defer unlockSession()
+
+	unmodifiedReq, unmodifiedOpts, requestCtx := req, opts, ctx
+	var handshake *http.Response
+	var rebuiltRetry, skipRestore bool
+prepare:
+	req, opts, ctx = unmodifiedReq, unmodifiedOpts, requestCtx
 	from := opts.SourceFormat
 	responseFormat := cliproxyexecutor.ResponseFormatOrSource(opts)
 	nativeRequest := helps.IsNativeCodexRequest(req.Payload, opts)
 	to := sdktranslator.FromString("codex")
-	originalPayload := req.Payload
+	originalPayloadSource := req.Payload
+	if len(opts.OriginalRequest) > 0 {
+		originalPayloadSource = opts.OriginalRequest
+	}
+	originalPayload := originalPayloadSource
+	var effort helps.CodexEffortTurn
+	if skipRestore {
+		effort = (*helps.CodexEffortHistory)(nil).Prepare(nil, &req, &opts, helps.CodexEffortUpdate{})
+	} else {
+		effort = e.prepareWebsocketEffort(ctx, sess, auth, baseURL, useSIWC, &req, &opts, helps.CodexEffortUpdate{})
+	}
 	if len(opts.OriginalRequest) > 0 {
 		originalPayload = opts.OriginalRequest
+	} else {
+		originalPayload = req.Payload
 	}
 	translateOriginal, useDocForOriginalTools := prepareCodexOriginalPayloadMode(e.cfg, "codex-websockets", baseModel, to.String(), originalPayload, req.Payload, req, opts, auth, !useSIWC)
 	var translateOriginalPayload []byte
@@ -77,7 +106,9 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	}
 	if translateOriginal {
 		originalTranslated = helps.SetStringIfDifferent(originalTranslated, "model", baseModel)
+		originalTranslated = syncCodexAPIKeyPromptCacheTTL(originalTranslated, auth, from, originalPayload)
 	}
+	effort.ObserveNormalized(doc, updatesChanged)
 	if shouldPreserveFullCodexOpenAIInclude(ctx, auth, baseURL, opts.Headers) {
 		if translateOriginal {
 			originalTranslated = helps.PreserveCodexOpenAIResponsesInclude(originalTranslated, originalPayload, from)
@@ -90,11 +121,17 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		}
 		inputItems, _ = helps.NormalizeCodexInputAudioDocWithItems(doc, inputItems)
 	}
+	syncCodexAPIKeyPromptCacheTTLDoc(doc, auth, from, req.Payload)
 	normalizeCodexOutputBudgetDoc(doc)
 	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
 
 	persistent, inputItems, err := helps.ApplyCodexRequestThinkingDocWithItemsContext(ctx, doc, inputItems, req, opts, to, codexTargetsChatGPTBackend(ctx, auth, baseURL, opts.Headers), updatesChanged)
 	if err != nil {
+		if effort.Restored() {
+			// Rebuild from both original bodies before applying payload rules.
+			skipRestore = true
+			goto prepare
+		}
 		return resp, err
 	}
 
@@ -163,24 +200,14 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	if useSIWC {
 		inputItems, _ = applyCodexSIWCWebsocketBodyRulesDocWithItems(doc, inputItems, hasExplicitInstructions, cliproxyexecutor.Options{KeepTopLevelEffort: thinking.HasThinkingSuffix(req.Model)})
 	}
-	executionSessionID := executionSessionIDFromOptions(opts)
-	var sess *codexWebsocketSession
-	isEphemeralSession := false
-	sessionLocked := false
-	unlockSession := func() {
-		if sess != nil && sessionLocked {
-			sess.reqMu.Unlock()
-			sessionLocked = false
+	if sess == nil {
+		if isEphemeralSession {
+			sess = newEphemeralCodexWebsocketSession()
+		} else {
+			sess = e.getOrCreateSession(executionSessionID)
+			sess.reqMu.Lock()
+			sessionLocked = true
 		}
-	}
-	if executionSessionID != "" {
-		sess = e.getOrCreateSession(executionSessionID)
-		sess.reqMu.Lock()
-		sessionLocked = true
-		defer unlockSession()
-	} else {
-		isEphemeralSession = true
-		sess = newEphemeralCodexWebsocketSession()
 	}
 
 	sessionInstructions, errSession := e.prepareSessionInstructions(ctx, doc, auth, req, opts, sess, wsURL, useSIWC)
@@ -192,6 +219,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	}
 	helps.FinalizePayloadDoc(ctx, doc)
 	body := doc.Bytes()
+	effort.Seal(ojson.NewDoc(body)) // not doc: reading its edited input would build the body twice
 	if errMarker := helps.ValidateCodexSessionInstructionMarker(body, from); errMarker != nil {
 		return resp, errMarker
 	}
@@ -205,7 +233,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	reporter.SetCodexWebsocketMetadata(body)
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, nativeRequest, opts.Headers)
 	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, body, opts.Headers)
-	applyModelHeaderOverrides(wsHeaders, upstreamModel)
+	applyModelHeaderOverrides(wsHeaders, upstreamModel, e.cfg, auth)
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(ojson.NewDoc(body), wsHeaders, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return resp, errValidate
 	}
@@ -249,11 +277,15 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		conn, closer, respHS, errDial = e.ensureUpstreamConnWithSIWC(dialCtx, auth, sess, authID, wsURL, wsHeaders, useSIWC)
 	}
 	if errDial != nil {
+		if rebuiltRetry {
+			_ = recordWebsocketDialRetryFailure(ctx, e.cfg, wsReqLog, respHS, errDial)
+			return resp, errDial
+		}
 		bodyErr := recordWebsocketDialFailure(ctx, e.cfg, wsReqLog, respHS, errDial)
 		if opts.ExecutionLifecycle == nil && !cliproxyexecutor.DownstreamWebsocket(ctx) && shouldFallbackCodexHTTPOnDialFailure(respHS) {
 			fellBackToHTTP = true
 			unlockSession()
-			return e.CodexExecutor.Execute(ctx, auth, req, opts)
+			return e.CodexExecutor.Execute(ctx, auth, unmodifiedReq, unmodifiedOpts)
 		}
 		if cliproxyexecutor.UpstreamAttempted(dialCtx) {
 			cliproxyexecutor.MarkUpstreamAttempt(ctx)
@@ -267,6 +299,12 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		}
 		return resp, errDial
 	}
+	if respHS != nil {
+		handshake = respHS
+	}
+	if effort.NeedsRebuild(conn) {
+		goto prepare // The parent belonged to the socket lost during preparation.
+	}
 	if errConn := sessionInstructions.OnConnection(conn); errConn != nil {
 		return resp, errConn
 	}
@@ -276,13 +314,13 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		return resp, errBind
 	}
 	var upstreamHeaders http.Header
-	if respHS != nil {
-		upstreamHeaders = respHS.Header.Clone()
+	if handshake != nil && !rebuiltRetry {
+		upstreamHeaders = handshake.Header.Clone()
 		if !cliproxyexecutor.DownstreamWebsocket(ctx) {
 			stripWebsocketUpgradeResponseHeaders(upstreamHeaders)
 		}
 	}
-	recordAPIWebsocketHandshake(ctx, e.cfg, respHS)
+	recordAPIWebsocketHandshake(ctx, e.cfg, handshake)
 	reporter.StartResponseTTFT()
 	if isEphemeralSession {
 		defer func() {
@@ -326,6 +364,14 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 
 			if errConn := sessionInstructions.OnConnection(nil); errConn != nil {
 				return resp, errConn
+			}
+
+			if rebuiltRetry {
+				return resp, errSend
+			}
+			if effort.NeedsRebuild(nil) {
+				rebuiltRetry = true
+				goto prepare
 			}
 
 			// Retry once with a fresh websocket connection. This is mainly to handle
@@ -420,6 +466,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		}
 		observeCodexTokenEvent(reporter, payload)
 		helps.AppendCodexAPIWebsocketResponse(ctx, e.cfg, payload)
+		sess.effortHistory.Observe(conn, effort, payload)
 		helps.EmitWebSocketResponseEvent(ctx, opts, auth, e.Identifier(), req.Model, payload)
 		payload = helps.RestoreCodexMultiAgentV2Response(payload, restoreMultiAgentV2)
 
@@ -476,7 +523,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 			}
 			publishCodexImageToolUsageWithOutputItems(ctx, reporter, body, payload, outputItemsByIndex, outputItemsFallback)
 			var param any
-			out := sdktranslator.TranslateNonStream(ctx, to, responseFormat, req.Model, originalPayload, body, payload, &param)
+			out := sdktranslator.TranslateNonStream(ctx, to, responseFormat, req.Model, originalPayloadSource, body, payload, &param)
 			if responseFormat == sdktranslator.FormatOpenAIResponse {
 				out = helps.EnsureResponsesUsageDetails(out)
 			}

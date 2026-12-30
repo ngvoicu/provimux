@@ -237,16 +237,7 @@ func isNativeMetaUpstreamURL(rawURL string) bool {
 }
 
 func isOpenRouterUpstreamURL(rawURL string) bool {
-	rawURL = strings.TrimSpace(rawURL)
-	if rawURL == "" {
-		return false
-	}
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
-	return host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai")
+	return util.IsOpenRouterURL(rawURL)
 }
 
 func stripRouterSuffix(rawSignature, suffix string) string {

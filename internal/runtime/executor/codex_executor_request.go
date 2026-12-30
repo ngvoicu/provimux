@@ -19,6 +19,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpfetch"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/provimux/keeperpin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
@@ -335,7 +336,7 @@ func (e *CodexExecutor) prepareCodexHTTPRequestDocWithInputItems(ctx context.Con
 	}
 	plainLen := docLen(doc)
 	var compressedBody []byte
-	if e.cfg != nil && e.cfg.Codex.UpstreamRequestCompression && auth != nil &&
+	if e.cfg != nil && e.cfg.Codex.UpstreamRequestCompression && auth != nil && !keeperpin.Guarded(ctx) && // Provimux: a keeper proof reads identity bytes
 		!codexAuthUsesAPIKey(auth) && !codexUseSIWCForRequest(ctx, auth, headers) &&
 		plainLen >= e.cfg.Codex.RequestCompressionMinBytes() {
 		parsedURL, errParse := neturl.Parse(url)
@@ -470,7 +471,7 @@ func doCodexRequest(client httpfetch.Doer, req *http.Request, upstreamBody []byt
 }
 
 // doCodexRequestWithDoc retries a rejected zstd body once by streaming plainDoc directly.
-func doCodexRequestWithDoc(client httpfetch.Doer, req *http.Request, plainDoc *ojson.Doc, prepareHeaders func(*http.Request), responseReady func(*http.Response)) (*http.Response, error) {
+func doCodexRequestWithDoc(client httpfetch.Doer, req *http.Request, plainDoc *ojson.Doc, prepareHeaders func(*http.Request), responseReady func(*http.Response), keeper ...helps.KeeperCodexRequest) (*http.Response, error) {
 	return doCodexRequestWithRetryBuilder(client, req, func(ctx context.Context, method, rawURL string) (*http.Request, error) {
 		plainReq, errNewRequest := http.NewRequestWithContext(ctx, method, rawURL, nil)
 		if errNewRequest != nil {
@@ -478,13 +479,13 @@ func doCodexRequestWithDoc(client httpfetch.Doer, req *http.Request, plainDoc *o
 		}
 		helps.SetOJSONDocRequestBody(plainReq, plainDoc)
 		return plainReq, nil
-	}, prepareHeaders, responseReady)
+	}, prepareHeaders, responseReady, keeper...)
 }
 
-func doCodexRequestWithRetryBuilder(client httpfetch.Doer, req *http.Request, buildPlain func(context.Context, string, string) (*http.Request, error), prepareHeaders func(*http.Request), responseReady func(*http.Response)) (*http.Response, error) {
+func doCodexRequestWithRetryBuilder(client httpfetch.Doer, req *http.Request, buildPlain func(context.Context, string, string) (*http.Request, error), prepareHeaders func(*http.Request), responseReady func(*http.Response), keeper ...helps.KeeperCodexRequest) (*http.Response, error) {
 	alignCodexContentEncoding(req)
 	compressed := req.Header.Get("Content-Encoding") == "zstd"
-	resp, errDo := client.Do(req)
+	resp, errDo := sendCodexKeeperRequest(client, req, compressed, keeper) // Provimux: client.Do, at the keeper boundary
 	if errDo != nil {
 		return nil, errDo
 	}
@@ -494,6 +495,7 @@ func doCodexRequestWithRetryBuilder(client httpfetch.Doer, req *http.Request, bu
 	if errDecode := decodeCodexUpstreamResponse(resp); errDecode != nil {
 		return nil, errDecode
 	}
+	observeCodexKeeperAnswer(req, resp) // Provimux
 	if !compressed || (resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusUnsupportedMediaType) {
 		return resp, nil
 	}
@@ -534,7 +536,7 @@ func applyCodexHeaders(r *http.Request, auth *cliproxyauth.Auth, token string, s
 }
 
 // applyModelHeaderOverrides forces models.json config.override_header onto upstream headers.
-func applyModelHeaderOverrides(headers http.Header, modelName string) {
+func applyModelHeaderOverrides(headers http.Header, modelName string, cfg *config.Config, auth *cliproxyauth.Auth) {
 	if headers == nil {
 		return
 	}
@@ -542,7 +544,11 @@ func applyModelHeaderOverrides(headers http.Header, modelName string) {
 	if len(overrides) == 0 {
 		return
 	}
+	uncloaked := cfg == nil || isCodexCloakingDisabled(cfg, auth) // Provimux
 	for key, value := range overrides {
+		if uncloaked && isCodexIdentityHeader(key) {
+			continue
+		}
 		headers.Set(key, value)
 	}
 	if strings.Contains(headers.Get("User-Agent"), "Mac OS") && codexSessionHeaderValue(headers) == "" {
@@ -745,8 +751,7 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	ensureMultiValueHeader(r.Header, ginHeaders, "X-Codex-Exclude-Stream-Fields")
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Openai-Internal-Codex-Responses-Lite", "")
 
-	cfgUserAgent, _ := codexHeaderDefaults(cfg, auth)
-	ensureHeaderWithConfigPrecedence(r.Header, ginHeaders, "User-Agent", cfgUserAgent, codexUserAgent)
+	ensureCodexUserAgent(r.Header, ginHeaders, cfg, auth) // Provimux: an API key never carries Codex's
 
 	if stream {
 		r.Header.Set("Accept", "text/event-stream")
@@ -847,8 +852,8 @@ func codexOperatorHeaderValue(ctx context.Context, auth *cliproxyauth.Auth, clie
 }
 
 func isCodexCloakingDisabled(cfg *config.Config, auth *cliproxyauth.Auth) bool {
-	if auth != nil && auth.AuthKind() == cliproxyauth.AuthKindAPIKey {
-		cfg = cfg.ForAPIKey()
+	if codexAuthUsesAPIKey(auth) {
+		return !codexAPIKeyOptsIntoCloaking(cfg, auth) // Provimux: an API key is cloaked only when its entry asks
 	}
 	if auth != nil && len(auth.Attributes) > 0 {
 		if val, ok := auth.Attributes[cliproxyauth.AttributeCodexDisableCloaking]; ok {
@@ -856,9 +861,6 @@ func isCodexCloakingDisabled(cfg *config.Config, auth *cliproxyauth.Auth) bool {
 				return parsed
 			}
 		}
-	}
-	if entry := resolveCodexKeyConfig(cfg, auth); entry != nil && entry.DisableCodexCloaking != nil {
-		return *entry.DisableCodexCloaking
 	}
 	if cfg != nil && cfg.Codex.DisableCodexCloaking {
 		return true

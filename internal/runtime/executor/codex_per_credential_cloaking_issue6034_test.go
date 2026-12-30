@@ -13,6 +13,8 @@ func boolPtr(b bool) *bool {
 	return &b
 }
 
+// An API key is not cloaked unless its own entry opts in with
+// disable-codex-cloaking: false; the login follows the setting.
 func TestCodexV8HistoricalCloakingAliasAffectsBothAuthKinds(t *testing.T) {
 	for _, tc := range []struct {
 		name, settings, keyOption string
@@ -115,7 +117,7 @@ func TestCodexPerCredentialDisableCloaking_HTTP_ExplicitFalseOverridesGlobalTrue
 
 	applyCodexHeadersFromSources(req, auth, "test-token", false, cfg, nil)
 
-	// Since disable-codex-cloaking is explicitly false on the credential, cloaking should be enforced.
+	// The key's own entry opts in with disable-codex-cloaking: false, so it is cloaked.
 	if got := req.Header.Get("User-Agent"); got != codexUserAgent {
 		t.Errorf("User-Agent = %q, want %q", got, codexUserAgent)
 	}
@@ -157,7 +159,7 @@ func TestCodexPerCredentialDisableCloaking_HTTP_FallbackToGlobal(t *testing.T) {
 		t.Errorf("Global true fallback User-Agent = %q, want %q", got, "CustomAgent/1.0")
 	}
 
-	// 2. Global false, credential nil -> cloaking enabled
+	// 2. Global false, credential nil -> still not cloaked: an API key is cloaked only when its own entry opts in
 	cfgGlobalFalse := &config.Config{
 		Codex: config.CodexConfig{
 			DisableCodexCloaking: false,
@@ -175,8 +177,8 @@ func TestCodexPerCredentialDisableCloaking_HTTP_FallbackToGlobal(t *testing.T) {
 		t.Fatalf("http.NewRequest failed: %v", err)
 	}
 	applyCodexHeadersFromSources(req2, authNil, "test-token", false, cfgGlobalFalse, nil)
-	if got := req2.Header.Get("User-Agent"); got != codexUserAgent {
-		t.Errorf("Global false fallback User-Agent = %q, want %q", got, codexUserAgent)
+	if got := req2.Header.Get("User-Agent"); got != "CustomAgent/1.0" {
+		t.Errorf("Global false fallback User-Agent = %q, want %q", got, "CustomAgent/1.0")
 	}
 }
 
