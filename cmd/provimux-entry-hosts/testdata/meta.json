@@ -1,0 +1,17 @@
+{
+  "contract_version": 3,
+  "dataset_version": "0000000000000001",
+  "directory": {"providers":["cerebras","deepseek","fireworks-ai","groq","listing-only","mistral","moonshotai","openrouter","plan","togetherai"]},
+  "providers": [
+    {"id":"cerebras","access":"api","api_key_hosts":["api.cerebras.ai"]},
+    {"id":"deepseek","access":"api","api_key_hosts":["api.deepseek.com"]},
+    {"id":"fireworks-ai","access":"api","api_key_hosts":["api.fireworks.ai"]},
+    {"id":"groq","access":"api","api_key_hosts":["api.groq.com"]},
+    {"id":"mistral","access":"api","api_key_hosts":["api.mistral.ai"]},
+    {"id":"moonshotai","access":"api","api_key_hosts":["api.moonshot.ai"]},
+    {"id":"openrouter","access":"api","api_key_hosts":["openrouter.ai"]},
+    {"id":"plan","access":"subscription"},
+    {"id":"togetherai","access":"api","api_key_hosts":["api.together.ai","api.together.xyz"]}
+  ],
+  "future_field": {"ignored":null}
+}
