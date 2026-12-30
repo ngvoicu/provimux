@@ -16,6 +16,8 @@ type excludedAuthIDsContextKey struct{}
 
 type selectedAuthCallbackContextKey struct{}
 
+type answeredAuthCallbackContextKey struct{}
+
 type finalizedResponseFormatCallbackContextKey struct{}
 
 type originalRequestContextKey struct{}
@@ -187,6 +189,29 @@ func WithExcludedAuthIDs(ctx context.Context, authIDs []string) context.Context 
 	return context.WithValue(ctx, excludedAuthIDsContextKey{}, filtered)
 }
 
+// WithAnsweredAuthCallback installs a callback that the execution layer calls each time it returns to its caller: in
+// one call, the statement (kind, provider, host) of the credential whose upstream produced the result it returns, or
+// three empty values (an error, a result no upstream produced, a non-stream body the response interceptor chain
+// changed, or a stream that passes through the stream-chunk interceptor chain, whatever the chain does). A plugin's own
+// model call does not call it. A websocket turn takes the whole statement instead (WithAnsweredStatementCallback).
+func WithAnsweredAuthCallback(ctx context.Context, callback func(kind, provider, host string)) context.Context {
+	if callback == nil {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, answeredAuthCallbackContextKey{}, callback)
+}
+
+func answeredAuthCallbackFromContext(ctx context.Context) func(kind, provider, host string) {
+	if ctx == nil {
+		return nil
+	}
+	callback, _ := ctx.Value(answeredAuthCallbackContextKey{}).(func(kind, provider, host string))
+	return callback
+}
+
 // WithSelectedAuthIDCallback returns a child context that receives the selected auth ID.
 func WithSelectedAuthIDCallback(ctx context.Context, callback func(string)) context.Context {
 	if callback == nil {
@@ -319,7 +344,9 @@ func headersFromContext(ctx context.Context) http.Header {
 		return nil
 	}
 	if ginCtx, ok := ctx.Value("gin").(*gin.Context); ok && ginCtx != nil && ginCtx.Request != nil {
-		return ginCtx.Request.Header.Clone()
+		hdr := ginCtx.Request.Header.Clone()
+		StripProvimuxProtocolHeader(hdr)
+		return hdr
 	}
 	return nil
 }

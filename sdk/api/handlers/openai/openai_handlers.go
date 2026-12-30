@@ -482,7 +482,11 @@ func (h *OpenAIAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSON []
 		return
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
-	_, _ = c.Writer.Write(resp)
+	handlers.ConfirmAnswer(c)
+	resp, hasReceipt := handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, resp)
+	if n, errWrite := c.Writer.Write(resp); hasReceipt && errWrite == nil && n == len(resp) {
+		handlers.NoteProvimuxReceiptWritten(c)
+	}
 	cliCancel()
 }
 
@@ -561,7 +565,7 @@ func (h *OpenAIAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON []byt
 				pendingErrors := make(chan *interfaces.ErrorMessage, 1)
 				pendingErrors <- errMsg
 				close(pendingErrors)
-				h.handleStreamResult(c, flusher, func(err error) { cliCancel(err) }, make(chan []byte), pendingErrors, false)
+				h.handleStreamResult(c, cliCtx, flusher, func(err error) { cliCancel(err) }, make(chan []byte), pendingErrors, false)
 				return
 			}
 			// Upstream failed immediately. Return proper error status and JSON.
@@ -581,7 +585,7 @@ func (h *OpenAIAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON []byt
 						pendingErrors := make(chan *interfaces.ErrorMessage, 1)
 						pendingErrors <- errMsg
 						close(pendingErrors)
-						h.handleStreamResult(c, flusher, func(err error) { cliCancel(err) }, make(chan []byte), pendingErrors, false)
+						h.handleStreamResult(c, cliCtx, flusher, func(err error) { cliCancel(err) }, make(chan []byte), pendingErrors, false)
 						return
 					}
 					h.WriteErrorResponse(c, errMsg)
@@ -605,20 +609,29 @@ func (h *OpenAIAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON []byt
 			stopWaitKeepAlive()
 			commitSSE()
 
+			negotiated := handlers.ProvimuxProtocolNegotiated(c)
 			termErr := chunkTerminalError(chunk)
 			if termErr != nil {
 				h.LoggingAPIResponseError(c, termErr)
 			}
 			initialHasFinishReason := termErr != nil || chunkHasFinishReason(chunk)
-			_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(chunk))
-			flusher.Flush()
+			handlers.ConfirmAnswer(c)
+			if negotiated && isProvimuxReceiptJSONChunk(chunk) {
+				// Strip upstream-supplied receipt frames on negotiated streams.
+			} else {
+				if negotiated {
+					chunk = handlers.StripProvimuxAnsweredAttemptJSON(chunk)
+				}
+				_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(chunk))
+				flusher.Flush()
+			}
 			if termErr != nil {
 				cliCancel(termErr.Error)
 				return
 			}
 
 			// Continue streaming the rest
-			h.handleStreamResult(c, flusher, func(err error) { cliCancel(err) }, dataChan, errChan, initialHasFinishReason)
+			h.handleStreamResult(c, cliCtx, flusher, func(err error) { cliCancel(err) }, dataChan, errChan, initialHasFinishReason)
 			return
 		case <-waitKeepAliveC:
 			if canWriteWaitKeepAlive() && !writeKeepAlive() {
@@ -657,7 +670,11 @@ func (h *OpenAIAPIHandler) handleCompletionsNonStreamingResponse(c *gin.Context,
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
 	completionsResp := convertChatCompletionsResponseToCompletions(resp)
-	_, _ = c.Writer.Write(completionsResp)
+	handlers.ConfirmAnswer(c)
+	completionsResp, hasReceipt := handlers.ProvimuxAttachAnsweredAttemptJSON(c, cliCtx, completionsResp)
+	if n, errWrite := c.Writer.Write(completionsResp); hasReceipt && errWrite == nil && n == len(completionsResp) {
+		handlers.NoteProvimuxReceiptWritten(c)
+	}
 	cliCancel()
 }
 
@@ -739,7 +756,7 @@ func (h *OpenAIAPIHandler) handleCompletionsStreamingResponse(c *gin.Context, ra
 				pendingErrors := make(chan *interfaces.ErrorMessage, 1)
 				pendingErrors <- errMsg
 				close(pendingErrors)
-				h.handleStreamResult(c, flusher, func(err error) { cliCancel(err) }, make(chan []byte), pendingErrors, false)
+				h.handleStreamResult(c, cliCtx, flusher, func(err error) { cliCancel(err) }, make(chan []byte), pendingErrors, false)
 				return
 			}
 			h.WriteErrorResponse(c, errMsg)
@@ -758,7 +775,7 @@ func (h *OpenAIAPIHandler) handleCompletionsStreamingResponse(c *gin.Context, ra
 						pendingErrors := make(chan *interfaces.ErrorMessage, 1)
 						pendingErrors <- errMsg
 						close(pendingErrors)
-						h.handleStreamResult(c, flusher, func(err error) { cliCancel(err) }, make(chan []byte), pendingErrors, false)
+						h.handleStreamResult(c, cliCtx, flusher, func(err error) { cliCancel(err) }, make(chan []byte), pendingErrors, false)
 						return
 					}
 					h.WriteErrorResponse(c, errMsg)
@@ -783,6 +800,7 @@ func (h *OpenAIAPIHandler) handleCompletionsStreamingResponse(c *gin.Context, ra
 
 			if termErr := chunkTerminalError(chunk); termErr != nil {
 				h.LoggingAPIResponseError(c, termErr)
+				handlers.ConfirmAnswer(c)
 				_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(chunk))
 				flusher.Flush()
 				cliCancel(termErr.Error)
@@ -794,6 +812,7 @@ func (h *OpenAIAPIHandler) handleCompletionsStreamingResponse(c *gin.Context, ra
 			var initialHasFinishReason bool
 			if converted != nil {
 				initialHasFinishReason = chunkHasFinishReason(converted)
+				handlers.ConfirmAnswer(c)
 				_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(converted))
 				flusher.Flush()
 			}
@@ -826,7 +845,7 @@ func (h *OpenAIAPIHandler) handleCompletionsStreamingResponse(c *gin.Context, ra
 				}
 			}()
 
-			h.handleStreamResult(c, flusher, func(err error) {
+			h.handleStreamResult(c, cliCtx, flusher, func(err error) {
 				stop()
 				cliCancel(err)
 			}, convertedChan, errChan, initialHasFinishReason)
@@ -878,12 +897,27 @@ func chunkHasFinishReason(chunk []byte) bool {
 	return false
 }
 
-func (h *OpenAIAPIHandler) handleStreamResult(c *gin.Context, flusher http.Flusher, cancel func(error), data <-chan []byte, errs <-chan *interfaces.ErrorMessage, initialHasFinishReason bool) {
+func isProvimuxReceiptJSONChunk(chunk []byte) bool {
+	trimmed := bytes.TrimSpace(chunk)
+	if bytes.HasPrefix(trimmed, []byte("data:")) {
+		trimmed = bytes.TrimSpace(trimmed[5:])
+	}
+	return handlers.IsProvimuxReceiptJSONPayload(trimmed)
+}
+
+func (h *OpenAIAPIHandler) handleStreamResult(c *gin.Context, cliCtx context.Context, flusher http.Flusher, cancel func(error), data <-chan []byte, errs <-chan *interfaces.ErrorMessage, initialHasFinishReason bool) {
 	sawFinishReason := initialHasFinishReason
 	loggedTerminalErr := false
+	negotiated := handlers.ProvimuxProtocolNegotiated(c)
 	var terminalChunkErr *interfaces.ErrorMessage
 	h.ForwardStream(c, flusher, cancel, data, errs, handlers.StreamForwardOptions{
 		WriteChunk: func(chunk []byte) {
+			if negotiated && isProvimuxReceiptJSONChunk(chunk) {
+				return
+			}
+			if negotiated {
+				chunk = handlers.StripProvimuxAnsweredAttemptJSON(chunk)
+			}
 			if termErr := chunkTerminalError(chunk); termErr != nil {
 				terminalChunkErr = termErr
 				sawFinishReason = true
@@ -894,6 +928,7 @@ func (h *OpenAIAPIHandler) handleStreamResult(c *gin.Context, flusher http.Flush
 			} else if !sawFinishReason && chunkHasFinishReason(chunk) {
 				sawFinishReason = true
 			}
+			handlers.ConfirmAnswer(c)
 			_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", string(chunk))
 		},
 		ChunkError: func() *interfaces.ErrorMessage {
@@ -936,6 +971,13 @@ func (h *OpenAIAPIHandler) handleStreamResult(c *gin.Context, flusher http.Flush
 			}
 		},
 		WriteDone: func() {
+			if negotiated && terminalChunkErr == nil && sawFinishReason {
+				if receipt := handlers.ProvimuxAnsweredAttemptSSE(c, cliCtx); len(receipt) > 0 {
+					if n, errWrite := c.Writer.Write(receipt); errWrite == nil && n == len(receipt) {
+						handlers.NoteProvimuxReceiptWritten(c)
+					}
+				}
+			}
 			_, _ = fmt.Fprint(c.Writer, "data: [DONE]\n\n")
 		},
 	})

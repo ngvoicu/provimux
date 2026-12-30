@@ -851,6 +851,8 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 	passthroughModelName := ""
 	upstreamMode := responsesWebsocketUpstreamModeUnknown
 	upstreamWebsocketAuthID := ""
+	var provimuxTurn *provimuxSocketTurn // Provimux: the turn in flight
+	defer func() { provimuxTurn.end() }()
 	sessionAuthByIDWithSource := func(authID string) (*coreauth.Auth, bool, bool) {
 		if h == nil || h.AuthManager == nil {
 			return nil, false, false
@@ -1269,6 +1271,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		var forwardErrMsg *interfaces.ErrorMessage
 
 		turnExecutionParent := coreauth.WithFreshRequestContinuitySession(executionParent)
+		provimuxTurn, turnExecutionParent = h.beginProvimuxSocketTurn(c, requestJSON, turnExecutionParent)
 		for {
 			lastAttemptedAuthID = pinnedAuthID
 			attemptedUpstreamMode = responsesWebsocketUpstreamModeUnknown
@@ -1346,6 +1349,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 				initialAuthID := pinnedAuthID
 				turnDisconnectState.lastAttemptedAuthID.Store(&initialAuthID)
 			}
+			cliCtx = provimuxTurn.observe(cliCtx)
 			cliCtx = handlers.WithSelectedAuthIDCallback(cliCtx, func(authID string) {
 				preserveNativeOutput.Store(false)
 				codexDuplexStream.Store(false)
@@ -1510,8 +1514,9 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 					websocketOwned: func() bool {
 						return attemptedUpstreamMode == responsesWebsocketUpstreamModeWS && !cliproxyexecutor.LocalWebsocketTurnExecuted(cliCtx)
 					},
+					provimuxForwardOptions: provimuxTurn.forwardOptions(cliCtx),
 					canComplete: func() bool {
-						return usage.StreamDeliverySupported(cliCtx)
+						return !provimuxTurn.negotiated && usage.StreamDeliverySupported(cliCtx)
 					},
 					clientDisconnected: clientDisconnected.Load,
 				},
@@ -1589,6 +1594,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			}
 			break
 		}
+		provimuxTurn.finish(forwardErrMsg == nil && attemptedUpstreamMode == responsesWebsocketUpstreamModeHTTP)
 		if forwardErrMsg != nil {
 			continue
 		}
