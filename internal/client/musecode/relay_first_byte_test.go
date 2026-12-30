@@ -52,38 +52,41 @@ func (r *relayCommitRecorder) Write(data []byte) (int, error) {
 // of that response (after a failed first credential, the second's), and nothing on its own error.
 func TestRelayNamesACredentialOnlyAtItsOwnFirstByte(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	upstream := func(status int, marker string) *httptest.Server {
+	upstream := func(t *testing.T, status int, marker string) string {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(status)
 			_, _ = io.WriteString(w, `{"served_by":"`+marker+`"}`)
 		}))
 		t.Cleanup(s.Close)
-		return s
+		return s.URL
 	}
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closedURL := closed.URL
-	closed.Close()
+	// Closed only when its own case runs: Linux may give a freed port to the next server.
+	unreachable := func(*testing.T) string {
+		s := httptest.NewServer(http.NotFoundHandler())
+		s.Close()
+		return s.URL
+	}
 
 	for _, test := range []struct {
 		name   string
-		first  func() string
-		second func() string
+		first  func(*testing.T) string
+		second func(*testing.T) string
 		status int
 		named  string // host named, "" for none
 		marker string
 	}{
-		{name: "first answers", first: func() string { return upstream(http.StatusOK, "first").URL }, status: http.StatusOK, named: "127.0.0.1", marker: "first"},
-		{name: "first answers an upstream error", first: func() string { return upstream(http.StatusBadRequest, "first").URL }, status: http.StatusBadRequest, named: "127.0.0.1", marker: "first"},
-		{name: "first login refused under a continue rule, second answers", first: func() string { return upstream(http.StatusUnauthorized, "scoped_continue_401").URL }, second: func() string {
-			return strings.Replace(upstream(http.StatusOK, "second").URL, "127.0.0.1", "localhost", 1)
+		{name: "first answers", first: func(t *testing.T) string { return upstream(t, http.StatusOK, "first") }, status: http.StatusOK, named: "127.0.0.1", marker: "first"},
+		{name: "first answers an upstream error", first: func(t *testing.T) string { return upstream(t, http.StatusBadRequest, "first") }, status: http.StatusBadRequest, named: "127.0.0.1", marker: "first"},
+		{name: "first login refused under a continue rule, second answers", first: func(t *testing.T) string { return upstream(t, http.StatusUnauthorized, "scoped_continue_401") }, second: func(t *testing.T) string {
+			return strings.Replace(upstream(t, http.StatusOK, "second"), "127.0.0.1", "localhost", 1)
 		}, status: http.StatusOK, named: "localhost", marker: "second"},
-		{name: "upstream unreachable", first: func() string { return closedURL }, status: http.StatusBadGateway},
+		{name: "upstream unreachable", first: unreachable, status: http.StatusBadGateway},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := &config.Config{}
 			manager := auth.NewManager(nil, &auth.FillFirstSelector{}, nil)
 			first := &auth.Auth{ID: "meta-first", Provider: "meta", Status: auth.StatusActive,
-				Attributes: map[string]string{"api_key": "made-up-first", "base_url": test.first() + "/v1", "priority": "10"}}
+				Attributes: map[string]string{"api_key": "made-up-first", "base_url": test.first(t) + "/v1", "priority": "10"}}
 			if test.second != nil {
 				// A login the relay leaves for the next credential, as the request-scoped rule says.
 				cfg.OAuthRequestScopedErrors = map[string][]config.RequestScopedErrorRule{"meta": {{Status: http.StatusUnauthorized, Match: []string{"scoped_continue_401"}, Action: auth.RequestScopedActionContinue}}}
@@ -95,7 +98,7 @@ func TestRelayNamesACredentialOnlyAtItsOwnFirstByte(t *testing.T) {
 			registerMetaTestCred(t, manager, first, "muse-wonder-1.0")
 			if test.second != nil {
 				registerMetaTestCred(t, manager, &auth.Auth{ID: "meta-second", Provider: "meta", Status: auth.StatusActive,
-					Attributes: map[string]string{"api_key": "made-up-second", "base_url": test.second() + "/v1", "priority": "0"}}, "muse-wonder-1.0")
+					Attributes: map[string]string{"api_key": "made-up-second", "base_url": test.second(t) + "/v1", "priority": "0"}}, "muse-wonder-1.0")
 			}
 			engine := gin.New()
 			engine.Use(logging.CPATraceIDMiddleware())
