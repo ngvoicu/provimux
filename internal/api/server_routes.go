@@ -68,6 +68,7 @@ func (s *Server) setupRoutes() {
 	// OpenAI compatible API routes
 	v1 := s.engine.Group("/v1")
 	v1.Use(AuthMiddleware(s.accessManager))
+	v1.Use(handlers.ProvimuxRejectUnsupportedProtocolMiddleware())
 	{
 		v1.GET("/models", s.unifiedModelsHandler(openaiHandlers, claudeCodeHandlers))
 		v1.GET("/models/*model", func(c *gin.Context) {
@@ -77,6 +78,7 @@ func (s *Server) setupRoutes() {
 		v1.POST("/decisions", openaiHandlers.Decisions)
 		v1.POST("/files", openaiResponsesHandlers.UploadVideo)
 		v1.DELETE("/files/:file_id", openaiResponsesHandlers.DeleteVideo)
+		s.registerProvimuxClientRoutes(v1) // Provimux: session-route.md 7.1
 		v1.POST("/chat/completions", openaiHandlers.ChatCompletions)
 		v1.POST("/completions", openaiHandlers.Completions)
 		v1.POST("/images/generations", openaiHandlers.ImagesGenerations)
@@ -89,7 +91,7 @@ func (s *Server) setupRoutes() {
 		v1.POST("/audio/speech", openaiHandlers.AudioSpeech)
 		v1.POST("/tts", openaiHandlers.XAITTS)
 		v1.POST("/messages", claudeCodeHandlers.ClaudeMessages)
-		v1.POST("/messages/count_tokens", claudeCodeHandlers.ClaudeCountTokens)
+		v1.POST("/messages/count_tokens", handlers.ProvimuxRejectProtocolMiddleware(), claudeCodeHandlers.ClaudeCountTokens)
 		v1.GET("/responses", openaiResponsesHandlers.ResponsesWebsocket)
 		v1.POST("/responses", openaiResponsesHandlers.Responses)
 		v1.POST("/responses/compact", openaiResponsesHandlers.Compact)
@@ -131,6 +133,7 @@ func (s *Server) setupRoutes() {
 	// Codex CLI direct route aliases (chatgpt_base_url compatible)
 	codexDirect := s.engine.Group("/backend-api/codex")
 	codexDirect.Use(AuthMiddleware(s.accessManager))
+	codexDirect.Use(handlers.ProvimuxRejectUnsupportedProtocolMiddleware())
 	{
 		codexDirect.GET("/responses", openaiResponsesHandlers.ResponsesWebsocket)
 		codexDirect.POST("/responses", openaiResponsesHandlers.Responses)
@@ -151,6 +154,7 @@ func (s *Server) setupRoutes() {
 	// Gemini compatible API routes
 	v1beta := s.engine.Group("/v1beta")
 	v1beta.Use(AuthMiddleware(s.accessManager))
+	v1beta.Use(handlers.ProvimuxRejectProtocolMiddleware())
 	{
 		v1beta.GET("/models", s.geminiModelsHandler(geminiHandlers))
 		v1beta.POST("/interactions", geminiHandlers.Interactions)
@@ -443,6 +447,9 @@ func (s *Server) codexAlphaSearch(c *gin.Context) {
 		c.JSON(clienterror.HTTPStatusFromErrorOr(errRoute, http.StatusServiceUnavailable), gin.H{"error": errRoute.Error()})
 		return
 	}
+	if s.provimuxRefused(c, routing.Model, selectionModel) { // Provimux: only-virtual-models
+		return
+	}
 	selectionOpts := coreexecutor.Options{Headers: selectionHeaders, OriginalRequest: body, Metadata: selectionMetadata}
 	var selection *auth.HomeDispatchSelection
 	var selected *auth.Auth
@@ -612,6 +619,8 @@ func (s *Server) codexAlphaSearch(c *gin.Context) {
 		s.handlers.AuthManager.ReportHomeUnauthorized(ctx, selected, "codex", selectionModel, upstreamBody)
 		log.WithField("status", resp.StatusCode).Warnf("codex alpha search upstream request failed: %s", logging.SafeDiagnosticForLog(string(upstreamBody)))
 	}
+	// The upstream answered: name the credential whose response this is.
+	logging.ConfirmGinCPAAuthStatement(c, selected.AuthStatement())
 	if contentType := resp.Header.Get("Content-Type"); contentType != "" {
 		c.Header("Content-Type", contentType)
 	}
@@ -688,6 +697,24 @@ func isAnthropicModelsRequest(c *gin.Context) bool {
 // route to the Claude handler, otherwise they route to the OpenAI handler.
 func (s *Server) unifiedModelsHandler(openaiHandler *openai.OpenAIAPIHandler, claudeHandler *claude.ClaudeCodeAPIHandler) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if handlers.ProvimuxProtocolUnsupported(c) {
+			handlers.WriteProvimuxProtocolNotAcceptable(c)
+			return
+		}
+		if handlers.ProvimuxProtocolNegotiated(c) {
+			cfg := s.getConfig()
+			if (cfg != nil && cfg.Home.Enabled) || openaiHandler == nil || openaiHandler.AuthManager == nil || openaiHandler.AuthManager.HomeEnabled() {
+				handlers.WriteProvimuxProtocolNotAcceptable(c)
+				return
+			}
+			if _, isDetail := c.Get(handlers.ModelDetailIDContextKey); isDetail {
+				handlers.WriteProvimuxProtocolNotAcceptable(c)
+				return
+			}
+			openaiHandler.ProvimuxModelsV3(c)
+			return
+		}
+
 		if grokbuild.IsGrokShellUserAgent(c.GetHeader("User-Agent")) {
 			s.handleGrokModels(c)
 			return
@@ -1245,6 +1272,10 @@ func (s *Server) loadMuseCodeHomeModels(c *gin.Context) ([]musecode.ModelInput, 
 
 func (s *Server) geminiModelsHandler(geminiHandler *gemini.GeminiAPIHandler) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if handlers.ProvimuxProtocolUnsupported(c) || handlers.ProvimuxProtocolNegotiated(c) {
+			handlers.WriteProvimuxProtocolNotAcceptable(c)
+			return
+		}
 		if cfg := s.getConfig(); cfg != nil && cfg.Home.Enabled {
 			s.handleHomeGeminiModels(c)
 			return
@@ -1256,6 +1287,10 @@ func (s *Server) geminiModelsHandler(geminiHandler *gemini.GeminiAPIHandler) gin
 
 func (s *Server) geminiGetHandler(geminiHandler *gemini.GeminiAPIHandler) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if handlers.ProvimuxProtocolUnsupported(c) || handlers.ProvimuxProtocolNegotiated(c) {
+			handlers.WriteProvimuxProtocolNotAcceptable(c)
+			return
+		}
 		if cfg := s.getConfig(); cfg != nil && cfg.Home.Enabled {
 			s.handleHomeGeminiModel(c)
 			return

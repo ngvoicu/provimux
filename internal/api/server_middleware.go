@@ -26,6 +26,9 @@ import (
 
 var corsExposedResponseHeaders = []string{
 	logging.CPATraceIDHeader,
+	logging.CPAAuthKindHeader,
+	logging.CPAAuthProviderHeader,
+	logging.CPAAuthHostHeader,
 	"X-CPA-VERSION",
 	"X-CPA-COMMIT",
 	"X-CPA-BUILD-DATE",
@@ -164,6 +167,11 @@ func (w *unconsumedBodyHTTPResponseWriter) Flush() {
 	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
 		flusher.Flush()
 	}
+}
+
+// FlushError preserves transport errors for delivery-aware stream handlers.
+func (w *unconsumedBodyHTTPResponseWriter) FlushError() error {
+	return httpwire.FlushResponse(w.ResponseWriter)
 }
 
 func (w *unconsumedBodyHTTPResponseWriter) CloseNotify() <-chan bool {

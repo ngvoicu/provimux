@@ -69,6 +69,7 @@ func shouldEnableExampleAPIKeySafeMode(cfg *config.Config, commandMode, tuiMode,
 // It parses command-line flags, loads configuration, and starts the appropriate
 // service based on the provided flags (login, codex-login, or server mode).
 func main() {
+	logging.ProvimuxShippedGateway() // Provimux: this process is the gateway as shipped (answered-by.md, part 3 of 2026-11-27 (2))
 	os.Exit(run())
 }
 
@@ -96,7 +97,7 @@ func run() (exitStatus int) {
 		discoverFlags.Func("exclude", "Comma-separated interface names to skip", appendCSV(&exclude))
 		_ = discoverFlags.Parse(os.Args[2:])
 		if !*jsonOut {
-			fmt.Fprintf(os.Stderr, "CLIProxyAPI Version: %s, Commit: %s, BuiltAt: %s\n", buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate)
+			fmt.Fprintf(os.Stderr, "Provimux Version: %s (based on CLIProxyAPI %s) by providers.dev, Commit: %s, BuiltAt: %s\n", buildinfo.DisplayVersion(), buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate)
 		}
 		cfgInclude, cfgExclude := cmd.LoadDiscoveryScanFilters(*configPathFlag)
 		include, exclude = cmd.ResolveDiscoveryInterfaceFilters(include, exclude, cfgInclude, cfgExclude)
@@ -139,6 +140,7 @@ func run() (exitStatus int) {
 	var password string
 	var homeJWT string
 	var homeDisableClusterDiscovery bool
+	var homeAllowLAN bool // Provimux: home.allow-lan for a -home-jwt node
 	var tuiMode bool
 	var standalone bool
 	var managementBaseURL string
@@ -175,6 +177,7 @@ func run() (exitStatus int) {
 		password:                    &password,
 		homeJWT:                     &homeJWT,
 		homeDisableClusterDiscovery: &homeDisableClusterDiscovery,
+		homeAllowLAN:                &homeAllowLAN, // Provimux
 		tuiMode:                     &tuiMode,
 		standalone:                  &standalone,
 		managementBaseURL:           &managementBaseURL,
@@ -186,7 +189,7 @@ func run() (exitStatus int) {
 	isDiscoverMode := isJSONDiscover || argvEnablesBoolFlagWithSet(flag.CommandLine, os.Args[1:], "discover")
 	isCheckConfigMode := argvEnablesBoolFlagWithSet(flag.CommandLine, os.Args[1:], "check-config")
 	if !isJSONDiscover && !isCheckConfigMode {
-		fmt.Printf("CLIProxyAPI Version: %s, Commit: %s, BuiltAt: %s\n", buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate)
+		fmt.Printf("Provimux Version: %s (based on CLIProxyAPI %s) by providers.dev, Commit: %s, BuiltAt: %s\n", buildinfo.DisplayVersion(), buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate)
 	}
 
 	flag.CommandLine.Usage = func() {
@@ -413,6 +416,7 @@ func run() (exitStatus int) {
 			parsed = &config.Config{}
 		}
 		parsed.Home = homeCfg
+		parsed.Home.AllowLAN = homeAllowLAN // Provimux
 		parsed.Port = config.NormalizeHomePort(parsed.Port)
 		parsed.UsageStatisticsEnabled = true
 		pluginSyncCfg := *parsed
@@ -636,10 +640,13 @@ func run() (exitStatus int) {
 		return 1
 	}
 
-	log.Infof("CLIProxyAPI Version: %s, Commit: %s, BuiltAt: %s", buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate)
+	log.Infof("Provimux Version: %s (based on CLIProxyAPI %s) by providers.dev, Commit: %s, BuiltAt: %s", buildinfo.DisplayVersion(), buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate)
 
 	// Set the log level based on the configuration.
 	util.SetLogLevel(cfg)
+	if !configLoadedFromHome {
+		config.ProvimuxOwnerOnlyConfigFile(configFilePath) // Provimux: the config is the owner's alone (0600)
+	}
 
 	if resolvedAuthDir, errResolveAuthDir := util.ResolveAuthDir(cfg.AuthDir); errResolveAuthDir != nil {
 		logStartupErrorf("failed to resolve auth directory: %v", errResolveAuthDir)
@@ -680,7 +687,7 @@ func run() (exitStatus int) {
 	}
 
 	// Register built-in access providers before constructing services.
-	configaccess.Register(&cfg.SDKConfig)
+	configaccess.RegisterFor(cfg)
 	pluginHost.ApplyConfig(context.Background(), cfg)
 	if configLoadedFromHome && homePluginStatusReady {
 		errHomePluginLoad := homeplugins.MarkLoadResults(&homePluginSyncReport, pluginHost)
@@ -971,6 +978,7 @@ type serverFlagPointers struct {
 	password                    *string
 	homeJWT                     *string
 	homeDisableClusterDiscovery *bool
+	homeAllowLAN                *bool // Provimux: home.allow-lan for a -home-jwt node
 	tuiMode                     *bool
 	standalone                  *bool
 	managementBaseURL           *string
@@ -1007,6 +1015,7 @@ func newDiscardServerFlagPointers() *serverFlagPointers {
 		password:                    new(string),
 		homeJWT:                     new(string),
 		homeDisableClusterDiscovery: new(bool),
+		homeAllowLAN:                new(bool), // Provimux
 		tuiMode:                     new(bool),
 		standalone:                  new(bool),
 		managementBaseURL:           new(string),
@@ -1043,6 +1052,7 @@ func registerServerFlags(fs *flag.FlagSet, opts *serverFlagPointers) {
 	fs.StringVar(opts.password, "password", "", "")
 	fs.StringVar(opts.homeJWT, "home-jwt", "", "Home control plane JWT for mTLS certificate bootstrap and connection")
 	fs.BoolVar(opts.homeDisableClusterDiscovery, "home-disable-cluster-discovery", false, "Disable Home CLUSTER NODES discovery and keep using the configured -home-jwt address")
+	fs.BoolVar(opts.homeAllowLAN, "home-allow-lan", false, "Let a Home node listen on an address other machines can reach; it answers requests without a client key (home.allow-lan)") // Provimux
 	fs.BoolVar(opts.tuiMode, "tui", false, "Start with terminal management UI")
 	fs.BoolVar(opts.standalone, "standalone", false, "In TUI mode, start an embedded local server")
 	fs.StringVar(opts.managementBaseURL, "management-base-url", "", "Base URL of remote management API for TUI client mode (e.g. https://proxy.example.com)")
