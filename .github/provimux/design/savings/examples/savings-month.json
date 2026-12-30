@@ -1,0 +1,687 @@
+{
+  "observed_at": "2026-11-20T09:14:07.512Z",
+  "timezone": "Europe/Bucharest",
+  "utc_offset_seconds": 7200,
+  "today": "2026-11-20",
+  "range": {
+    "period": "month",
+    "from": "2026-11-01",
+    "to": "2026-11-20"
+  },
+  "recording": {
+    "pending_receipts": 0,
+    "rejected_submissions": 0,
+    "coverage_gap": null,
+    "partial": false,
+    "integrity_error": false,
+    "since": "2026-11-18",
+    "persistent": true,
+    "saved_at": "2026-11-20T09:14:01.004Z",
+    "folded_days": 0
+  },
+  "prices": {
+    "currency": "USD",
+    "rates": "conditional",
+    "providers_dev": {
+      "url": "https://providers.dev",
+      "dataset_version": null,
+      "generated_at": null
+    }
+  },
+  "totals": {
+    "requests": 2245,
+    "failures": 12,
+    "tokens": {
+      "input": {
+        "uncached": 16177500,
+        "cache_read": 470700000,
+        "cache_write": 16425000,
+        "cache_write_5m": 2700000,
+        "cache_write_1h": 13725000,
+        "cache_write_30m": 0,
+        "cache_write_12h": 0,
+        "total": 503302500
+      },
+      "output": {
+        "total": 12870000,
+        "reasoning": 3420000
+      },
+      "unclassified": 0
+    },
+    "cache_hit_rate": 0.9352,
+    "receipts": 0,
+    "unknown_reasons": {},
+    "valuations": {
+      "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+      "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+      "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+    },
+    "estimate": {
+      "cost_usd": 429.1155,
+      "cost_without_cache_usd": 1858.8555,
+      "saved_by_caching_usd": 1429.74,
+      "priced_requests": 2155,
+      "unpriced_requests": 90,
+      "unpriced_tokens": 877500,
+      "floating_requests": 0
+    },
+    "reported_cost": {
+      "charge_nanodollars": 22145526000,
+      "usd": 22.145526,
+      "byok_upstream_nanodollars": 0,
+      "byok_upstream_usd": 0.0,
+      "requests": 208
+    }
+  },
+  "breakdowns": [
+    {
+      "by": [
+        "kind"
+      ],
+      "rows": [
+        {
+          "kind": "oauth",
+          "requests": 2006,
+          "failures": 9,
+          "tokens": {
+            "input": {
+              "uncached": 13972500,
+              "cache_read": 448650000,
+              "cache_write": 13725000,
+              "cache_write_5m": 0,
+              "cache_write_1h": 13725000,
+              "cache_write_30m": 0,
+              "cache_write_12h": 0,
+              "total": 476347500
+            },
+            "output": {
+              "total": 11902500,
+              "reasoning": 3420000
+            },
+            "unclassified": 0
+          },
+          "cache_hit_rate": 0.9419,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
+          "estimate": {
+            "cost_usd": 406.845,
+            "cost_without_cache_usd": 1796.04,
+            "saved_by_caching_usd": 1389.195,
+            "priced_requests": 1916,
+            "unpriced_requests": 90,
+            "unpriced_tokens": 877500,
+            "floating_requests": 0
+          },
+          "reported_cost": {
+            "charge_nanodollars": 0,
+            "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
+            "byok_upstream_usd": 0.0,
+            "requests": 0
+          }
+        },
+        {
+          "kind": "apikey",
+          "requests": 239,
+          "failures": 3,
+          "tokens": {
+            "input": {
+              "uncached": 2205000,
+              "cache_read": 22050000,
+              "cache_write": 2700000,
+              "cache_write_5m": 2700000,
+              "cache_write_1h": 0,
+              "cache_write_30m": 0,
+              "cache_write_12h": 0,
+              "total": 26955000
+            },
+            "output": {
+              "total": 967500,
+              "reasoning": 0
+            },
+            "unclassified": 0
+          },
+          "cache_hit_rate": 0.818,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
+          "estimate": {
+            "cost_usd": 22.2705,
+            "cost_without_cache_usd": 62.8155,
+            "saved_by_caching_usd": 40.545,
+            "priced_requests": 239,
+            "unpriced_requests": 0,
+            "unpriced_tokens": 0,
+            "floating_requests": 0
+          },
+          "reported_cost": {
+            "charge_nanodollars": 22145526000,
+            "usd": 22.145526,
+            "byok_upstream_nanodollars": 0,
+            "byok_upstream_usd": 0.0,
+            "requests": 208
+          }
+        }
+      ],
+      "truncated": false
+    },
+    {
+      "by": [
+        "key"
+      ],
+      "rows": [
+        {
+          "key": {
+            "id": "3f9a1c2b7d4e5f60",
+            "tail": "x9Qz",
+            "name": null
+          },
+          "requests": 2006,
+          "failures": 9,
+          "tokens": {
+            "input": {
+              "uncached": 13972500,
+              "cache_read": 448650000,
+              "cache_write": 13725000,
+              "cache_write_5m": 0,
+              "cache_write_1h": 13725000,
+              "cache_write_30m": 0,
+              "cache_write_12h": 0,
+              "total": 476347500
+            },
+            "output": {
+              "total": 11902500,
+              "reasoning": 3420000
+            },
+            "unclassified": 0
+          },
+          "cache_hit_rate": 0.9419,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
+          "estimate": {
+            "cost_usd": 406.845,
+            "cost_without_cache_usd": 1796.04,
+            "saved_by_caching_usd": 1389.195,
+            "priced_requests": 1916,
+            "unpriced_requests": 90,
+            "unpriced_tokens": 877500,
+            "floating_requests": 0
+          },
+          "reported_cost": {
+            "charge_nanodollars": 0,
+            "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
+            "byok_upstream_usd": 0.0,
+            "requests": 0
+          }
+        },
+        {
+          "key": {
+            "id": "8c41d0e2a7b35f19",
+            "tail": null,
+            "name": null
+          },
+          "requests": 213,
+          "failures": 3,
+          "tokens": {
+            "input": {
+              "uncached": 2025000,
+              "cache_read": 22050000,
+              "cache_write": 2700000,
+              "cache_write_5m": 2700000,
+              "cache_write_1h": 0,
+              "cache_write_30m": 0,
+              "cache_write_12h": 0,
+              "total": 26775000
+            },
+            "output": {
+              "total": 922500,
+              "reasoning": 0
+            },
+            "unclassified": 0
+          },
+          "cache_hit_rate": 0.8235,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
+          "estimate": {
+            "cost_usd": 22.23,
+            "cost_without_cache_usd": 62.775,
+            "saved_by_caching_usd": 40.545,
+            "priced_requests": 213,
+            "unpriced_requests": 0,
+            "unpriced_tokens": 0,
+            "floating_requests": 0
+          },
+          "reported_cost": {
+            "charge_nanodollars": 22145526000,
+            "usd": 22.145526,
+            "byok_upstream_nanodollars": 0,
+            "byok_upstream_usd": 0.0,
+            "requests": 208
+          }
+        },
+        {
+          "key": {
+            "id": "",
+            "tail": null,
+            "name": null
+          },
+          "requests": 26,
+          "failures": 0,
+          "tokens": {
+            "input": {
+              "uncached": 180000,
+              "cache_read": 0,
+              "cache_write": 0,
+              "cache_write_5m": 0,
+              "cache_write_1h": 0,
+              "cache_write_30m": 0,
+              "cache_write_12h": 0,
+              "total": 180000
+            },
+            "output": {
+              "total": 45000,
+              "reasoning": 0
+            },
+            "unclassified": 0
+          },
+          "cache_hit_rate": 0.0,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
+          "estimate": {
+            "cost_usd": 0.0405,
+            "cost_without_cache_usd": 0.0405,
+            "saved_by_caching_usd": 0.0,
+            "priced_requests": 26,
+            "unpriced_requests": 0,
+            "unpriced_tokens": 0,
+            "floating_requests": 0
+          },
+          "reported_cost": {
+            "charge_nanodollars": 0,
+            "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
+            "byok_upstream_usd": 0.0,
+            "requests": 0
+          }
+        }
+      ],
+      "truncated": false
+    },
+    {
+      "by": [
+        "kind",
+        "provider",
+        "host"
+      ],
+      "rows": [
+        {
+          "kind": "oauth",
+          "provider": "claude",
+          "host": "",
+          "requests": 1376,
+          "failures": 8,
+          "tokens": {
+            "input": {
+              "uncached": 1597500,
+              "cache_read": 311400000,
+              "cache_write": 13725000,
+              "cache_write_5m": 0,
+              "cache_write_1h": 13725000,
+              "cache_write_30m": 0,
+              "cache_write_12h": 0,
+              "total": 326722500
+            },
+            "output": {
+              "total": 7425000,
+              "reasoning": 1575000
+            },
+            "unclassified": 0
+          },
+          "cache_hit_rate": 0.9531,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
+          "estimate": {
+            "cost_usd": 326.97,
+            "cost_without_cache_usd": 1455.39,
+            "saved_by_caching_usd": 1128.42,
+            "priced_requests": 1376,
+            "unpriced_requests": 0,
+            "unpriced_tokens": 0,
+            "floating_requests": 0
+          },
+          "reported_cost": {
+            "charge_nanodollars": 0,
+            "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
+            "byok_upstream_usd": 0.0,
+            "requests": 0
+          }
+        },
+        {
+          "kind": "oauth",
+          "provider": "codex",
+          "host": "",
+          "requests": 540,
+          "failures": 1,
+          "tokens": {
+            "input": {
+              "uncached": 11700000,
+              "cache_read": 137250000,
+              "cache_write": 0,
+              "cache_write_5m": 0,
+              "cache_write_1h": 0,
+              "cache_write_30m": 0,
+              "cache_write_12h": 0,
+              "total": 148950000
+            },
+            "output": {
+              "total": 4275000,
+              "reasoning": 1845000
+            },
+            "unclassified": 0
+          },
+          "cache_hit_rate": 0.9215,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
+          "estimate": {
+            "cost_usd": 79.875,
+            "cost_without_cache_usd": 340.65,
+            "saved_by_caching_usd": 260.775,
+            "priced_requests": 540,
+            "unpriced_requests": 0,
+            "unpriced_tokens": 0,
+            "floating_requests": 0
+          },
+          "reported_cost": {
+            "charge_nanodollars": 0,
+            "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
+            "byok_upstream_usd": 0.0,
+            "requests": 0
+          }
+        },
+        {
+          "kind": "apikey",
+          "provider": "openrouter",
+          "host": "openrouter.ai",
+          "requests": 213,
+          "failures": 3,
+          "tokens": {
+            "input": {
+              "uncached": 2025000,
+              "cache_read": 22050000,
+              "cache_write": 2700000,
+              "cache_write_5m": 2700000,
+              "cache_write_1h": 0,
+              "cache_write_30m": 0,
+              "cache_write_12h": 0,
+              "total": 26775000
+            },
+            "output": {
+              "total": 922500,
+              "reasoning": 0
+            },
+            "unclassified": 0
+          },
+          "cache_hit_rate": 0.8235,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
+          "estimate": {
+            "cost_usd": 22.23,
+            "cost_without_cache_usd": 62.775,
+            "saved_by_caching_usd": 40.545,
+            "priced_requests": 213,
+            "unpriced_requests": 0,
+            "unpriced_tokens": 0,
+            "floating_requests": 0
+          },
+          "reported_cost": {
+            "charge_nanodollars": 22145526000,
+            "usd": 22.145526,
+            "byok_upstream_nanodollars": 0,
+            "byok_upstream_usd": 0.0,
+            "requests": 208
+          }
+        },
+        {
+          "kind": "oauth",
+          "provider": "devin",
+          "host": "",
+          "requests": 90,
+          "failures": 0,
+          "tokens": {
+            "input": {
+              "uncached": 675000,
+              "cache_read": 0,
+              "cache_write": 0,
+              "cache_write_5m": 0,
+              "cache_write_1h": 0,
+              "cache_write_30m": 0,
+              "cache_write_12h": 0,
+              "total": 675000
+            },
+            "output": {
+              "total": 202500,
+              "reasoning": 0
+            },
+            "unclassified": 0
+          },
+          "cache_hit_rate": 0.0,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
+          "estimate": {
+            "cost_usd": 0.0,
+            "cost_without_cache_usd": 0.0,
+            "saved_by_caching_usd": 0.0,
+            "priced_requests": 0,
+            "unpriced_requests": 90,
+            "unpriced_tokens": 877500,
+            "floating_requests": 0
+          },
+          "reported_cost": {
+            "charge_nanodollars": 0,
+            "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
+            "byok_upstream_usd": 0.0,
+            "requests": 0
+          }
+        },
+        {
+          "kind": "apikey",
+          "provider": "claude",
+          "host": "",
+          "requests": 26,
+          "failures": 0,
+          "tokens": {
+            "input": {
+              "uncached": 180000,
+              "cache_read": 0,
+              "cache_write": 0,
+              "cache_write_5m": 0,
+              "cache_write_1h": 0,
+              "cache_write_30m": 0,
+              "cache_write_12h": 0,
+              "total": 180000
+            },
+            "output": {
+              "total": 45000,
+              "reasoning": 0
+            },
+            "unclassified": 0
+          },
+          "cache_hit_rate": 0.0,
+          "receipts": 0,
+          "unknown_reasons": {},
+          "valuations": {
+            "listed": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "charged": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}},
+            "reference": {"input": {"usd": 0, "known_receipts": 0}, "output": {"usd": 0, "known_receipts": 0}, "read": {"usd": 0, "known_receipts": 0}, "write": {"usd": 0, "known_receipts": 0}, "total": {"usd": 0, "known_receipts": 0}, "without_cache": {"usd": 0, "known_receipts": 0}, "saved_by_caching": {"usd": 0, "known_receipts": 0}}
+          },
+          "estimate": {
+            "cost_usd": 0.0405,
+            "cost_without_cache_usd": 0.0405,
+            "saved_by_caching_usd": 0.0,
+            "priced_requests": 26,
+            "unpriced_requests": 0,
+            "unpriced_tokens": 0,
+            "floating_requests": 0
+          },
+          "reported_cost": {
+            "charge_nanodollars": 0,
+            "usd": 0.0,
+            "byok_upstream_nanodollars": 0,
+            "byok_upstream_usd": 0.0,
+            "requests": 0
+          }
+        }
+      ],
+      "truncated": false
+    }
+  ],
+  "models": [
+    {
+      "provider": "claude",
+      "model": "claude-opus-5-5",
+      "requests": 1376,
+      "tokens": 334147500,
+      "price": {
+        "source": "providers.dev",
+        "id": "claude-subscription/claude-opus-5-5",
+        "match": "entry",
+        "basis": "recorded",
+        "input_per_mtok": 4.0,
+        "output_per_mtok": 20.0,
+        "cache_read_per_mtok": 0.2,
+        "cache_write_per_mtok": 5.0,
+        "cache_write_1h_per_mtok": 8.0,
+        "cache_write_30m_per_mtok": null,
+        "cache_write_12h_per_mtok": null
+      },
+      "unpriced_reasons": [],
+      "row_id": "12e141a318f22c0c20c0c09a48c56980889ebedfd6dc07a639180ff5ad30709e"
+    },
+    {
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "requests": 540,
+      "tokens": 153225000,
+      "price": {
+        "source": "providers.dev",
+        "id": "openai-codex/gpt-6.2-sol",
+        "match": "entry",
+        "basis": "recorded",
+        "input_per_mtok": 2.0,
+        "output_per_mtok": 10.0,
+        "cache_read_per_mtok": 0.1,
+        "cache_write_per_mtok": 2.5,
+        "cache_write_1h_per_mtok": null,
+        "cache_write_30m_per_mtok": null,
+        "cache_write_12h_per_mtok": null
+      },
+      "unpriced_reasons": [],
+      "row_id": "74d2e54a8d93c9edcd238b433251d5b4784cea30d507e121e629a2f1729e4dff"
+    },
+    {
+      "provider": "openrouter",
+      "model": "anthropic/claude-sonnet-5.5",
+      "requests": 213,
+      "tokens": 27697500,
+      "price": {
+        "source": "providers.dev",
+        "id": "openrouter/anthropic/claude-sonnet-5.5",
+        "match": "entry",
+        "basis": "recorded",
+        "input_per_mtok": 2.0,
+        "output_per_mtok": 10.0,
+        "cache_read_per_mtok": 0.1,
+        "cache_write_per_mtok": 2.5,
+        "cache_write_1h_per_mtok": 4.0,
+        "cache_write_30m_per_mtok": null,
+        "cache_write_12h_per_mtok": null
+      },
+      "unpriced_reasons": [],
+      "row_id": "63b374aeb71945ff06daea0ab450b4a7b44f834ad443ecc8a64b179e34696362"
+    },
+    {
+      "provider": "devin",
+      "model": "swe-2",
+      "requests": 90,
+      "tokens": 877500,
+      "price": null,
+      "row_id": "1225fe041bce9efec5d6782b39f07cb7b198b431bfcdac1c5d7b0b046ba7e759",
+      "unpriced_reasons": [
+        "no_price"
+      ]
+    },
+    {
+      "provider": "claude",
+      "model": "claude-haiku-5-5",
+      "requests": 26,
+      "tokens": 225000,
+      "price": {
+        "source": "providers.dev",
+        "id": "anthropic/claude-haiku-5-5",
+        "match": "entry",
+        "basis": "recorded",
+        "input_per_mtok": 0.1,
+        "output_per_mtok": 0.5,
+        "cache_read_per_mtok": 0.01,
+        "cache_write_per_mtok": 0.125,
+        "cache_write_1h_per_mtok": 0.2,
+        "cache_write_30m_per_mtok": null,
+        "cache_write_12h_per_mtok": null
+      },
+      "unpriced_reasons": [],
+      "row_id": "9459ae8828d9cdb5d044179a0fdf6aca049012d1f0a95fb3ccdcad08e9a522d1"
+    }
+  ],
+  "models_truncated": false,
+  "reported_cost_hosts": [
+    "openrouter.ai"
+  ]
+}
