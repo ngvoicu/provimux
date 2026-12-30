@@ -8,6 +8,10 @@ type HomeConfig struct {
 	Port                    int           `yaml:"port" json:"-"`
 	DisableClusterDiscovery bool          `yaml:"disable-cluster-discovery" json:"-"`
 	TLS                     HomeTLSConfig `yaml:"tls" json:"-"`
+
+	// Provimux: a Home node answers requests without a client key, so it starts on a listener other machines
+	// can reach only with home.allow-lan: true (or -home-allow-lan with -home-jwt).
+	AllowLAN bool `yaml:"allow-lan,omitempty" json:"-"`
 }
 
 // HomeTLSConfig configures client-side TLS for the home Redis connection.

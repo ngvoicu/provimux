@@ -19,6 +19,45 @@ models:
   catalog: ""
   codex-catalog: ""
   devin-catalog: ""
+  # On unless set to false. Ask each Claude, Codex, Meta and Devin login, and each Gemini API key on
+  # Google's own host, for its own model list (at startup, every 3 hours and on
+  # POST /v8/management/models/refresh). The login offers exactly the models its list names; a model the
+  # catalog has keeps the catalog's values (the provider fills only empty ones); models it lacks are added.
+  # Copilot and Antigravity logins also offer listed models the catalog lacks. A failed or partial fetch
+  # changes nothing (Kimi and xAI logins are not asked yet); lists are kept on disk (model-lists/ beside the console's static folder) for the next
+  # start, and a list not refreshed for 7 days gives way to the catalog.
+  # API keys with their own models list (every openai-compatibility entry, and Claude, Codex, xAI, Meta and
+  # Gemini keys with models rows) refresh too: such a key offers its rows exactly as written, plus every model
+  # its service lists that no row names, minus its excluded-models. Nothing is written to this file; a row is
+  # never dropped. fixed-models: true on a key (or its group) turns this off for it. Other API keys keep the
+  # catalog. false here turns it off for every login and key.
+  # live-lists: false
+  # On unless set to false. Ask providers.dev for its v3 readings catalog (/api/v3/meta and
+  # /api/v3/readings/{provider}, the same for every user) at startup, every 6 hours and on
+  # POST /v8/management/models/refresh (a 304 changes nothing). It fills gaps only, never overrides: a field
+  # both the catalog and the vendor's list leave empty, and a learned model's fields its vendor's list leaves
+  # out; only name, window, output limit and modalities, never thinking or web search. It never decides which
+  # models a login offers. providers.dev unreachable never blocks a start or empties a list; the last accepted
+  # snapshot is kept on disk (readings/current.json) and also supplies the prices and cache lifetimes of its
+  # entries for Savings and model routes; false turns it off too.
+  # published-lists: false
+  # On unless set to false. Each answer names the account that gave it by an opaque marker (the
+  # X-Provimux-Account response header; on the Responses WebSocket the provimux_account field of
+  # response.created), and the account lists carry the marker (account). The marker is a keyed hash: the
+  # same for every answer of one account, another for every other account, and nothing can be read from it.
+  # Its key is kept in server.kv-store; markers change if that store file is lost. Not written in Home mode.
+  # false: none of it. The three X-CPA-AUTH-* headers are not affected.
+  # answered-by: false
+  # Serve only virtual models (Provimux). A virtual model is a model name this file sets: the alias of a key's
+  # models row or of an oauth-model-alias row, or a name under keep (a provider model served under its own name,
+  # or a login file's alias; exact names, compared exactly; an entry with * or auto is ignored). Every other
+  # model name is treated as excluded: not listed, and refused with a message that names this setting. By name:
+  # every account that answers a virtual model serves it. Off unless enabled is true. In force from the reload
+  # that loads it; the accounts keep registering what they offer. Nothing else in this file changes.
+  # GET /v8/management/provimux/virtual-models shows what would stop being served before it goes on.
+  # only-virtual-models:
+  #   enabled: false
+  #   keep: []
 
 # Listener, TLS, network discovery, and server operation.
 server:
@@ -69,6 +108,12 @@ server:
   # Note: hijacked connections (WebSocket sessions) are not drained; they are
   # released by their own connection managers after the drain window.
   shutdown-timeout: 0
+  # Provimux: a stop or restart lets the HTTP answers in flight finish for up to restart-drain-seconds,
+  # a whole number from 0 to 30 (above 30 is taken as 30, below 0 as 0). When it is set, it alone
+  # decides: 0 closes at once, as shutdown-timeout: 0 does in CLIProxyAPI. When it is not set, the wait
+  # is 25 seconds, or shutdown-timeout when that is larger, so the 0 above still lets answers finish.
+  # What the wait covers: "Restarts and upgrades" in Provimux's README.
+  # restart-drain-seconds: 25
 
   # TLS settings for HTTPS. When enabled, the server listens with the provided certificate and key.
   tls:
@@ -151,15 +196,22 @@ management:
   # base-url: "https://proxy.example.com"
 
   # GitHub repository for the management control panel. Accepts a repository URL or releases API URL.
-  panel-github-repository: "https://github.com/router-for-me/Cli-Proxy-API-Management-Center"
+  panel-github-repository: "https://github.com/ngvoicu/provimux-ui"
 
 # Client authentication for the proxy API. These are not upstream provider keys.
 access:
-  # API keys for authentication
-  api-keys:
-    - "your-api-key-1"
-    - "your-api-key-2"
-    - "your-api-key-3"
+  # Provimux: answer requests without a client key. Allowed only when server.host is a
+  # loopback address (127.0.0.1, ::1, localhost); with any other host the gateway refuses
+  # to start. Default: false.
+  # allow-unauthenticated: false
+
+  # Client keys, one per person: their tools send it as "Authorization: Bearer <key>".
+  # While this list is empty, every request to the API is refused (401). Add at least one
+  # key of your own before the first request (openssl rand -hex 24 makes one), in this form:
+  #   api-keys:
+  #     - "a-long-random-key-of-your-own"
+  # Removing a key shuts out only that person; removing the last one shuts out everyone.
+  api-keys: []
 
 # Optional credential concurrency and observation contracts.
 
@@ -229,6 +281,10 @@ routing:
   # still decides cold bindings, requests without a session, and post-failover rebinding.
   session-affinity: false # default: false
   # How long session-to-auth bindings are retained. Default: 1h
+  # Provimux: a keeper pin (POST /v1/provimux/keeper/messages and /responses) follows
+  # a conversation's record for this long after its last answer, whether or not
+  # session-affinity is on, or for the cache lifetime that answer's request stated
+  # where that is longer (a Responses `12h`, a Claude `5m` or `1h`).
   session-affinity-ttl: "1h"
   # When true (default), subagents (child sessions with parent references) inherit and bind
   # to the parent's upstream credential across all providers (Claude, Codex, Antigravity, Gemini),
@@ -241,6 +297,15 @@ routing:
   # for maximum parallel concurrency.
   # Ignored when routing.session-affinity is false.
   session-affinity-subagents: true
+  # Provimux: at a conversation's next request, if it is bound to an account below the highest-priority
+  # account that request could use, and no message of it was routed to an account for cold-after, the
+  # binding is dropped and the request is routed as a new conversation's. Off unless cold-after is set
+  # (null is off). Set it to the longest cache lifetime among the accounts your conversations can fall
+  # to, plus a margin: the gateway knows no cache's lifetime; a conversation is never moved within it.
+  # At least 1m; at or above session-affinity-ttl it does nothing (not-below-ttl). Needs session-affinity;
+  # nothing in Home mode, with a plugin scheduler, or with rebind-on "never".
+  # session-affinity-return:
+  #   cold-after: "6m"
   # Controls which credential failures rebind an established session to the failover credential:
   #   - "any" (default): any credential-attributed failure unbinds and rebinds on failover.
   #   - "quota": transient errors (408, 5xx, empty stream, buffer limit) fail over for that
@@ -256,6 +321,10 @@ routing:
   # Empty by default. Ignored when routing.session-affinity is false.
   # session-affinity-rebind-on-models:
   #   - "claude-fable-5-2"
+  # Provimux: keep the bindings across a restart (written beside the KV store, as <kv path>.affinity, when the
+  # process stops and every 5 minutes; put back once at the next start, only to the same account). On whenever
+  # session-affinity is true; false turns it off and removes its files. Not in Home mode or with server.kv-store.disabled.
+  # session-affinity-persist: false
 
   # When true, unprefixed model requests only use credentials without a prefix (except when prefix == model name).
   force-model-prefix: false
@@ -283,6 +352,12 @@ routing:
     # Set to 0 or below to never wait for credential cooldown.
     # Retry rounds that need no wait remain controlled by request-retry.
     max-retry-interval: 30
+
+    # Provimux: when Anthropic's or OpenAI's own API refuses a request as overloaded in its documented
+    # error field (overloaded_error, server_is_overloaded), wait 0.5-1 s (or its Retry-After of 1-2 s)
+    # and send it once more to the same account; at most one second try per client request. Nothing
+    # else is sent twice by this. On unless set to false; false is CLIProxyAPI's behaviour.
+    # same-account-retry: true
 
   cooldown:
     # When true, disable auth/model cooldown scheduling globally (prevents blackout windows after failure states).
@@ -486,6 +561,11 @@ upstream:
     # targeting https://chatgpt.com/backend-api/codex (API-key credentials,
     # custom base URLs, and SIWC requests are never compressed). A 400/415
     # rejection is retried once with an uncompressed body. Default: false.
+    # Provimux: a Responses turn this setting compresses (/v1/responses,
+    # /backend-api/codex/responses, over HTTP or a websocket) is not recorded
+    # for pi-cache-keeper, so a keeper pin (POST /v1/provimux/keeper/responses)
+    # cannot follow that turn. A turn it leaves uncompressed is recorded as
+    # before, and a pinned keeper request is always sent uncompressed.
     upstream-request-compression: false
     # Request bodies smaller than this many bytes are sent uncompressed.
     upstream-request-compression-min-bytes: 1024
@@ -493,6 +573,7 @@ upstream:
     # (upstream and downstream) after negotiation. Default: true.
     websocket-compression: true
     # Disable forcing the official Codex User-Agent and Originator headers on HTTP/SSE and WebSocket requests.
+    # Applies to Codex logins only: an API key is cloaked only when its own entry sets disable-codex-cloaking: false.
     disable-codex-cloaking: false
     # Hold back the frames that carry nothing the client has seen - the handshake (response.created,
     # response.in_progress, the websocket metadata frames), keepalive heartbeats, and the *.added
@@ -602,6 +683,12 @@ upstream:
     # gateways) are never compressed, and payloads that do not shrink stay plaintext.
     # A 415, or a 400 whose error names the encoding, is retried once uncompressed.
     # Default: false.
+    # Provimux: a turn this setting compresses still names its entry and model
+    # (X-Provimux-Entry, X-Provimux-Model) and still counts in Savings. A
+    # /v1/messages turn it compresses is not recorded for pi-cache-keeper, though,
+    # so a keeper pin (POST /v1/provimux/keeper/messages) cannot follow that turn.
+    # A turn it leaves uncompressed is recorded as before, and a pinned keeper
+    # request is always sent uncompressed.
     upstream-request-compression: false
 
     # Days to retain the cloaked currentDate pin per session in in-memory mode
@@ -849,6 +936,7 @@ upstream:
 #         - name: "gemini-2.5-pro"
 #           alias: "vertex-pro"
 #           max-context-length: 400000 # optional: override Codex client context window metadata
+#       fixed-models: true                          # optional (Provimux): accepted and has no effect; Vertex keys are never asked for a model list
 #       excluded-models:                            # optional: models to exclude from listing
 #         - "imagen-3.0-generate-002"
 #         - "imagen-*"
@@ -913,7 +1001,7 @@ upstream:
 #           weight: 5 # optional: weighted-round-robin share; omitted defaults to 1; maximum 1,000,000
 #           # connection-pool:                # optional: per-key override of the group pool setting
 #           #   enabled: false                # opt this key out while the group stays pooled
-#           disable-codex-cloaking: false # optional: true disables cloaking; OAuth provider settings do not apply here
+#           disable-codex-cloaking: false # optional: false opts this key in to Codex cloaking (e.g. a Codex relay); omitted or true: not cloaked
 #           alpha-search: false # optional: allow this key to serve /v1/alpha/search via base-url + /alpha/search
 #           websockets: false # optional: use the Codex upstream WebSocket transport for downstream WebSocket requests
 #           http-to-websockets: false # optional: convert downstream HTTP requests to the Codex upstream WebSocket transport
@@ -926,6 +1014,7 @@ upstream:
 #         - api-key: "sk-atSM..." # use the official claude API key, no need to set the base url
 #     - name: claude-2
 #       prefix: "test" # optional: require calls like "test/claude-sonnet-latest" to target this credential
+#       fixed-models: true # optional (Provimux): offer exactly the models below and never ask the service for its list; unset, a key with models rows also offers every model its service lists (models.live-lists)
 #       disable-cooling: false # optional override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-auth override; 0 disables additional rounds; omit or set < 0 to inherit global
 #       request-scoped-errors: # optional: custom rules to classify upstream errors by status and body patterns
@@ -1111,6 +1200,11 @@ upstream:
 #       disabled: false # optional: set to true to disable this provider without removing it
 #       prefix: "test" # optional: require calls like "test/kimi-k2" to target this provider's credentials
 #       base-url: "https://openrouter.ai/api/v1" # The base URL of the provider.
+#       # Provimux: the models below refresh themselves: the rows as written, plus every model <base-url>/models
+#       # lists that no row names (all of them when there are no rows), minus excluded-models; nothing is
+#       # written to this file. fixed-models: true offers exactly the rows and never asks.
+#       fixed-models: false # optional
+#       excluded-models: ["text-embedding-*", "x-ai/*"] # optional: hide models this entry would offer, rows and listed alike; wildcards as for other keys
 #       support-prompt-cache-key: false # optional: derive prompt_cache_key for requests from all input protocols
 #       disable-cooling: false # optional provider override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-provider override; 0 disables additional rounds; omit or set < 0 to inherit global

@@ -122,11 +122,14 @@ func buildV8Paths() []configPath {
 		{"host", "server.host"}, {"port", "server.port"}, {"max-request-body-bytes", "server.max-request-body-bytes"}, {"trusted-proxies", "server.trusted-proxies"},
 		{"github-token", "server.github-token"},
 		{"tls", "server.tls"}, {"shutdown-timeout", "server.shutdown-timeout"}, {"commercial-mode", "server.commercial-mode"}, {"discovery", "server.discovery"}, {"kv-store", "server.kv-store"},
+		{"restart-drain-seconds", "server.restart-drain-seconds"}, // Provimux: the stop's drain budget
 		{"remote-management", "management"}, {"api-keys", "access.api-keys"},
+		{"allow-unauthenticated", "access.allow-unauthenticated"}, // Provimux: no client keys, only on a loopback listener
 		{"credential-concurrency", "credentials.concurrency"}, {"credential-in-flight", "credentials.in-flight"},
 		{"force-model-prefix", "routing.force-model-prefix"},
 		{"request-retry", "routing.retry.request-retry"}, {"max-retry-credentials", "routing.retry.max-retry-credentials"},
 		{"max-retry-interval", "routing.retry.max-retry-interval"},
+		{"same-account-retry", "routing.retry.same-account-retry"}, // Provimux: once more on the same account after a passing fault
 		{"disable-cooling", "routing.cooldown.disable-cooling"}, {"save-cooldown-status", "routing.cooldown.save-cooldown-status"},
 		{"transient-error-cooldown-seconds", "routing.cooldown.transient-error-cooldown-seconds"},
 		{"cooldown-status-code", "routing.cooldown.status-code"},
@@ -424,6 +427,7 @@ var sharedKeyFields = map[string]bool{
 	// connection-pool follows proxy-url: a group-level default that each key may
 	// override, so an operator can pool one provider without touching the others.
 	"connection-pool": true,
+	"fixed-models":    true, // Provimux: a key's model list never refreshes (key-model-lists.md 6)
 }
 
 // IsAllowedV8GroupField identifies inheritable provider defaults.
