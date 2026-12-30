@@ -93,18 +93,19 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 	if ctx.Err() != nil {
 		return true
 	}
+	s.provimuxPrepareModelLists(cfg) // Provimux: providers.dev's document on disk, before the catalog is read
 	published := true
 	var models []*ModelInfo
 	switch provider {
 	case constant.Gemini:
-		models = registry.GetGeminiModels()
-		if entry := resolveConfigGeminiKeyForConfig(cfg, a); entry != nil {
-			if len(entry.Models) > 0 {
-				models = buildGeminiConfigModels(entry)
-			}
-			if authKind == "apikey" {
-				excluded = entry.ExcludedModels
-			}
+		entry := resolveConfigGeminiKeyForConfig(cfg, a)
+		if entry != nil && len(entry.Models) > 0 {
+			models = buildGeminiConfigModels(entry)
+		} else {
+			models = s.liveFirstModels(cfg, a, registry.GetGeminiModels)
+		}
+		if entry != nil && authKind == "apikey" {
+			excluded = entry.ExcludedModels
 		}
 	case constant.GeminiInteractions:
 		models = registry.GetGeminiModels()
@@ -151,6 +152,10 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 			models = registry.GetAntigravityModels()
 		}
 	case "claude":
+		if authKind == coreauth.AuthKindOAuth {
+			models = s.liveFirstModels(cfg, a, registry.GetClaudeModels)
+			break
+		}
 		models = registry.GetClaudeModels()
 		if entry := resolveConfigClaudeKeyForConfig(cfg, a); entry != nil {
 			if len(entry.Models) > 0 {
@@ -160,6 +165,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				excluded = entry.ExcludedModels
 			}
 		}
+		models = s.applyLiveModelList(cfg, a, models)
 	case "codex":
 		if authKind == "apikey" {
 			if !isNonConfigCatalogAuth(a) {
@@ -175,8 +181,10 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 
 		models = coreauth.CodexModelsForPlan(a.Attributes["plan_type"],
 			registry.GetCodexProModels, registry.GetCodexPlusModels, registry.GetCodexTeamModels, registry.GetCodexFreeModels)
+		models = s.applyLiveModelList(cfg, a, models)
 	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
 		models = registry.GetKimiModels()
+		models = s.applyLiveModelList(cfg, a, models)
 	case "xai":
 		models = registry.GetXAIModels()
 		if entry := resolveConfigXAIKeyForConfig(cfg, a); entry != nil {
@@ -187,10 +195,11 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				excluded = entry.ExcludedModels
 			}
 		}
+		models = s.applyLiveModelList(cfg, a, models)
 	case "copilot", "devin":
 		if provider == "copilot" {
 			catalog := a.ActiveCopilotCatalog(time.Now())
-			for _, route := range catalog.Routes() {
+			for _, route := range provimuxCopilotRoutes(cfg, catalog) {
 				setCopilotModelDisplayName(route.Info, route.Info.ID)
 				models = append(models, route.Info)
 			}
@@ -201,7 +210,9 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				}
 			}
 		} else {
+			// The live list is matched on the catalog's bare ids, before the devin/ namespace.
 			models = registry.GetDevinModels()
+			models = s.applyLiveModelList(cfg, a, models)
 		}
 		for _, model := range models {
 			if model != nil {
@@ -209,7 +220,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 			}
 		}
 	case constant.GoogleUltra:
-		models = sdkAuth.DefaultOAuthModels(provider)
+		models = s.provimuxGoogleUltraModels(cfg, a)
 	case "meta":
 		models = registry.GetMetaModels()
 		if entry := resolveConfigMetaKeyForConfig(cfg, a); entry != nil {
@@ -220,6 +231,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				excluded = entry.ExcludedModels
 			}
 		}
+		models = s.applyLiveModelList(cfg, a, models)
 	default:
 		// Handle OpenAI-compatibility providers by name using config
 		if cfg != nil {
@@ -265,6 +277,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				}
 				isCompatAuth = true
 				ms := buildOpenAICompatibilityConfigModels(compat)
+				ms = s.applyKeyModelList(cfg, a, ms) // Provimux: the key's learned models and excluded-models
 				if providerKey == "" {
 					providerKey = "openai-compatibility"
 				}
@@ -297,6 +310,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 						providerKey = "openai-compatibility"
 					}
 					ms := cached.models
+					ms = s.applyKeyModelList(cfg, a, ms) // Provimux: the key's learned models and excluded-models
 					if len(ms) > 0 {
 						ms = s.appendPluginModels(providerKey, ms, nil)
 						published = s.registerResolvedModelsForAuthFenced(a, fence, providerKey, publication.ApplyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
@@ -341,6 +355,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 		models = appendDistinctModels(models, s.copilotPublicPluginModels(a, staticModels))
 		staticModels = nil
 	}
+	models = s.applyKeyModelList(cfg, a, models) // Provimux: a key's learned models (key-model-lists.md)
 	models = publication.ApplyExcludedModels(models, excluded)
 	models = applyOAuthModelAliasForAuth(cfg, provider, authKind, a.Attributes, models)
 	if ctx.Err() != nil {
@@ -675,6 +690,7 @@ func buildOpenAICompatibilityConfigModels(compat *config.OpenAICompatibility) []
 		info.Thinking = modelmetadata.NormalizeThinkingSupport(thinkingSupport)
 		info.SupportedInputModalities = normalizeCompatConfigModalities(model.InputModalities)
 		info.SupportedOutputModalities = normalizeCompatConfigModalities(model.OutputModalities)
+		applyOpenRouterCatalog(info, compat, &model) // Provimux: OpenRouter's published limits, efforts and vendor
 		models = append(models, info)
 	}
 	return models
@@ -729,7 +745,7 @@ func buildConfigModels[T modelEntry](models []T, ownedBy, modelType, metadataCha
 		if resolved := modelconfig.ResolveModelInfo(name, modelType, model.GetThinking()); resolved.Thinking != nil {
 			info.Thinking = resolved.Thinking
 		}
-		modelmetadata.ApplyConfiguredCapabilities(info, name, metadataChannel, registry.LookupStaticModelInfoByChannel)
+		modelmetadata.ApplyConfiguredCapabilities(info, name, metadataChannel, inheritingStaticLookup(info)) // Provimux: the catalog's limits too
 		out = append(out, info)
 	}
 	return out

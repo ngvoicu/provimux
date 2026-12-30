@@ -2909,7 +2909,7 @@ func (s *Service) antigravityModelsAndCandidatesForHintsWithConfig(auth *coreaut
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	staticModels := registry.GetAntigravityModels()
+	staticModels := provimuxAntigravityModels(cfg, auth, registry.GetAntigravityModels(), hints)
 	mode := helps.AntigravityAuthMode(auth)
 	var aliases []config.OAuthModelAlias
 	if channel := coreauth.OAuthModelAliasChannel("antigravity", auth.AuthKind()); channel != "" {

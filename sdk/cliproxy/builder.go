@@ -288,7 +288,7 @@ func (b *Builder) Build() (*Service, error) {
 		accessManager = sdkaccess.NewManager()
 	}
 
-	configaccess.Register(&b.cfg.SDKConfig)
+	configaccess.RegisterFor(b.cfg)
 	pluginHost := b.pluginHost
 	if pluginHost == nil {
 		pluginHost = pluginhost.New()
@@ -321,6 +321,9 @@ func (b *Builder) Build() (*Service, error) {
 	coreManager.SetRoundTripperProvider(newDefaultRoundTripperProvider())
 	coreManager.SetConfig(b.cfg)
 	coreManager.SetOAuthModelAlias(b.cfg.OAuthModelAlias)
+	provimuxSetVirtualModelsRule(b.cfg) // Provimux: only-virtual-models (the first config of a start is not committed)
+	provimuxSetAnsweredBy(b.cfg)
+	provimuxFollowSessionRoute(coreManager, b.cfg) // Provimux: session-route
 	if pluginHost != nil {
 		coreManager.SetPluginScheduler(pluginHost)
 		coreManager.SetPluginAuthRefresher(pluginHost)
