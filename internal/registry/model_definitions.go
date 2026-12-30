@@ -52,7 +52,7 @@ func GetClaudeModels() []*ModelInfo {
 
 // GetCopilotModels returns the Copilot presets from the active model catalog.
 func GetCopilotModels() []*ModelInfo {
-	return cloneModelInfos(getModels().Copilot)
+	return withProvimuxLearned(cloneModelInfos(getModels().Copilot), "copilot")
 }
 
 // GetGeminiModels returns the standard Gemini model definitions.
@@ -571,7 +571,11 @@ func cloneModelInfos(models []*ModelInfo) []*ModelInfo {
 //   - copilot
 //   - meta
 func GetStaticModelDefinitionsByChannel(channel string) []*ModelInfo {
-	return cloneModelInfos(staticModelDefinitionsByChannel(strings.ToLower(strings.TrimSpace(channel))))
+	channel = strings.ToLower(strings.TrimSpace(channel))
+	if channel == "copilot" {
+		return GetCopilotModels() // Provimux: with the learned Copilot models, as before 8.1.1
+	}
+	return cloneModelInfos(staticModelDefinitionsByChannel(channel))
 }
 
 // staticModelDefinitionsByChannel returns read-only catalog entries for a normalized channel.
@@ -641,7 +645,7 @@ func LookupStaticModelInfoByChannel(modelID, channel string) *ModelInfo {
 			}
 		}
 	}
-	return nil
+	return provimuxLookupLearnedByChannel(modelID, channel)
 }
 
 // GetMetaModels returns the standard Meta Muse model definitions.
