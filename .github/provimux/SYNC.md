@@ -15,6 +15,7 @@ gh api -X DELETE repos/ngvoicu/provimux/environments/provimux-token
 | Piece | Where it runs | What it does |
 |---|---|---|
 | `guard.sh` | GitHub Actions (`provimux-guard.yml`, on every push to `main` and every pull request), and by hand before a push | Checks the stack: the base, the order of patches and layer, the protected paths, the README commit, the dates in the layer's tests. Its header lists the rules. |
+| `provimux-ci.yml` | GitHub Actions, on every push to `main`, every pull request to `main`, and manual runs | Runs Linux `go build ./...`, the full Go test suite (skipping only upstream's flaky `TestAIStudioExecutorClaudeMalformedFunctionCallCancelAfterErrorRecordsConductorFailure`, with `./test/provimux/...` in its own step), and `selftest.sh`. Read-only (`contents: read`). |
 | `provimux-release.yml` | GitHub Actions, on the push of a `v<base>-pmx.<n>` tag | Builds, publishes the GitHub release and the image, checks the formula against the tap (`tap-check`). `GITHUB_TOKEN` only. Publishes nothing without the owner's authorization (`provenance`). |
 | `publish.sh --authorize` | the owner's Mac | Authorizes the release of one tag at one commit. |
 | `publish.sh --tap` | the owner's Mac | Moves the Homebrew tap to the newest release. |
@@ -335,4 +336,4 @@ The owner's Forgejo server keeps a copy at `<nas-ssh-url>` (the remote `origin` 
 
 ## Testing the scripts
 
-`bash .github/provimux/selftest.sh` runs the fixture tests offline (local repositories, stub `gh`, `curl` and `sleep`), with macOS bash 3.2 too. Its header lists the cases: the guard, `release-meta.sh`, `run_artifact`, `tap.sh`, `publish.sh`, the inline checks of `provimux-release.yml` (run from the workflow file) and `archive-readmes.sh`. Run it after changing any of these scripts or that workflow. It takes about a minute.
+`bash .github/provimux/selftest.sh` runs the fixture tests offline (local repositories, stub `gh`, `curl` and `sleep`), with macOS bash 3.2 too. Its header lists the cases: the guard, `release-meta.sh`, `run_artifact`, `tap.sh`, `publish.sh`, the inline checks of `provimux-release.yml` (run from the workflow file) and `archive-readmes.sh`. `provimux-ci.yml` runs it on every push and pull request to `main`; also run it by hand after changing any of these scripts or that workflow. It takes about a minute.
