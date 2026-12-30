@@ -5,6 +5,20 @@ Provimux's own changes, newest first. Each release's notes on
 To upgrade a Homebrew install: `brew update && brew upgrade ngvoicu/tap/provimux`, then
 `brew services restart provimux`.
 
+## v8.1.41-pmx.1 (2026-12-30)
+
+- **CLIProxyAPI v8.1.41.** The base moves from v8.1.40. Claude requests keep a user prompt that shares a text
+  block with the current-date reminder. The billing header of a Claude login matches Claude Code 2.1.354:
+  each user prompt has its own `cc_prompt_id`, no longer one for the whole conversation, and a Keeper refresh
+  repeats the id of its turn. A Claude thread that names an unknown earlier message now gets
+  `thread_not_found` instead of a conflict. When a Codex answer completes but its local compaction summary
+  fails, the error is returned and the request is no longer repeated on another account. Gemini requests
+  translated to Interactions pair every tool call with its result, also when the client sends no ids. An error
+  at the end of a stream is still recorded when the client disconnects right after it.
+- **Model lists after a new token.** When a login's model list fails, for example with a 401, Provimux waits
+  10 minutes before it asks again. It now asks at once when the login gets a new token, from a refresh or from
+  signing in again to the same account, and the old error leaves the console when the list arrives.
+
 ## v8.1.40-pmx.2 (2026-12-30)
 
 - **Keeper refreshes.** A Keeper refresh may use only the account that answered. When its stream fails with a
