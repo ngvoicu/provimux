@@ -1,0 +1,330 @@
+openapi: 3.1.0
+info:
+  title: Provimux gateway protocol 3
+  version: "3"
+  description: |
+    Negotiated gateway protocol 3 for Provimux (github.com/ngvoicu/provimux): per-model account
+    forecasts on `GET /v1/models` and terminal `provimux.answered_attempt` receipts across JSON,
+    SSE, and WebSocket inference transports. Design: ../provimux-clean.md.
+
+    ## Protocol negotiation
+
+    Coordinated clients send `X-Provimux-Protocol: 3` on `GET /v1/models` and on each inference
+    request (or on the WebSocket upgrade handshake for `/v1/responses`). The gateway consumes
+    `X-Provimux-Protocol` at ingress before any routing, forwarding, or request-header
+    configuration so it never leaks upstream.
+
+    - Absent `X-Provimux-Protocol`: stock native model-list dispatch (OpenAI, Claude, Grok, Home,
+      and Codex `client_version` serializers) with zero Provimux extension fields; legacy
+      `?include=accounts` and `?include=entries` query values have only stock unknown-query
+      behavior. Ordinary inference retains its released wire baseline.
+    - Unsupported `X-Provimux-Protocol` value (anything other than a single `"3"`): HTTP `406 Not
+      Acceptable` after authentication.
+    - Negotiated `GET /v1/models` where no local account view exists (e.g. Home mode): HTTP `406`.
+    - Negotiated `GET /v1/models` returns `Cache-Control: private, no-store`, `gateway_protocol: 3`,
+      `object: "list"`, and `data[]` where each model carries its usual model identity plus
+      `accounts[]` in routing priority order with stable tie order.
+    - Each `accounts[]` item carries sanitized route descriptors (`provider`, `kind`, `priority`,
+      `host`) and `forecast` holding the closed `AccountForecast` DTO (or `null` when installation
+      marker disclosure is not permitted; the candidate row is never dropped).
+
+    ## Terminal receipts (`provimux.answered_attempt`)
+
+    On negotiated inference requests:
+    - The gateway strips any upstream-supplied `X-Provimux-Request-Id`, `X-Provimux-*` credential
+      headers, `provimux_answered_attempt` JSON members, `provimux.answered_attempt` SSE/WS frames,
+      and `provimux_request_id` WS fields so an upstream can never spoof a receipt.
+    - The gateway replaces superseded `X-Provimux-*` credential headers and WS `provimux_*`
+      credential fields with the server-generated logical turn UUID (`X-Provimux-Request-Id` on
+      HTTP; `provimux_request_id` on the first negotiated turn-specific WS event) and a terminal
+      `provimux.answered_attempt` receipt carrying the closed `AnsweredAttempt` DTO:
+      - **Non-stream JSON**: `provimux_answered_attempt` member on the final JSON object.
+      - **SSE**: named event `event: provimux.answered_attempt` with JSON `data:` immediately
+        before the successful terminal delimiter (`message_stop`, `[DONE]`, or
+        `response.completed` / `response.done`).
+      - **WebSocket**: sideband frame `{"type":"provimux.answered_attempt","data":<AnsweredAttempt>}`
+        immediately before that turn's completion event (`response.completed` / `response.done`).
+    - Errors, cancellation, truncated streams, synthetic/intercepted answers, uncorrelatable
+      transports, and absent account markers emit no receipt.
+servers:
+  - url: http://127.0.0.1:8317
+paths:
+  /v1/models:
+    get:
+      operationId: listModelsProtocol3
+      summary: Negotiated model list with per-account protocol-3 forecasts
+      security:
+        - clientKey: []
+      parameters:
+        - name: X-Provimux-Protocol
+          in: header
+          required: true
+          description: |
+            Must be `"3"` to request the negotiated protocol-3 account/forecast list. Consumed at
+            ingress and never forwarded upstream. Absent header selects stock native model-list
+            dispatch; any other value receives HTTP 406 after authentication.
+          schema:
+            type: string
+            const: "3"
+      responses:
+        "200":
+          description: The models this client key can use, with per-account forecasts.
+          headers:
+            Cache-Control:
+              description: Always `private, no-store` on caller-scoped protocol-3 lists.
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelList"
+              examples:
+                protocol3:
+                  externalValue: examples/models-entries.json
+        "401":
+          description: The client key is missing or wrong.
+        "406":
+          description: Unsupported `X-Provimux-Protocol` revision or Home mode without a local account view.
+components:
+  headers:
+    X-Provimux-Protocol:
+      description: Request opt-in header (`"3"`), consumed at ingress before forwarding.
+      schema:
+        type: string
+        const: "3"
+    X-Provimux-Request-Id:
+      description: Server-generated logical request UUID emitted on negotiated HTTP inference responses.
+      schema:
+        type: string
+        format: uuid
+  securitySchemes:
+    clientKey:
+      type: http
+      scheme: bearer
+      description: A client API key of the gateway, as for every /v1 route.
+    managementKey:
+      type: http
+      scheme: bearer
+      description: The management key, as for every /v8/management route.
+    managementKeyHeader:
+      type: apiKey
+      in: header
+      name: X-Management-Key
+  schemas:
+    EntryRef:
+      type: string
+      pattern: "^[^/]+/.+$"
+      description: |
+        A providers.dev entry reference: `<provider>/<model>`. The first slash separates the
+        provider from the model id; the model id may contain additional slashes.
+    AccountMarker:
+      type: string
+      pattern: "^[as]\\.[a-z2-7]{20}$"
+      description: |
+        Installation-scoped opaque account marker:
+        - `a.<id>`: vendor-identified account marker.
+        - `s.<id>`: credential-scoped marker where no vendor account id is held.
+    TTL:
+      type: string
+      enum: ["5m", "1h"]
+      description: Explicit prompt-cache retention lifetime.
+    BillingMode:
+      type: string
+      enum: [included, usage_credits]
+      description: Affirmative observed billing mode for the account/model.
+    Additions:
+      type: object
+      description: |
+        Gateway-added default controls for an ordinary turn on this account.
+        `{}` means no gateway default; `null` on `AccountForecast.adds` means an unknown rewrite or
+        payload rule can affect prediction.
+      properties:
+        cache.retention:
+          $ref: "#/components/schemas/TTL"
+    WriteTokens:
+      type: object
+      required: ["5m", "1h"]
+      description: Observed or single-TTL-attributed cache creation token split.
+      properties:
+        "5m":
+          type: [integer, "null"]
+          minimum: 0
+        "1h":
+          type: [integer, "null"]
+          minimum: 0
+    ModelList:
+      type: object
+      required: [object, gateway_protocol, data]
+      properties:
+        object:
+          type: string
+          const: list
+        gateway_protocol:
+          type: integer
+          const: 3
+        keeper_pin:
+          type: array
+          description: |
+            The protocols this gateway pins, each on its keeper path: `messages` on
+            POST /v1/provimux/keeper/messages and `responses` on POST /v1/provimux/keeper/responses
+            (keeper-pin.md).
+          items:
+            type: string
+            enum: [messages, responses]
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Model"
+    Model:
+      type: object
+      required: [id, object, accounts]
+      properties:
+        id:
+          type: string
+          description: The model name a request uses.
+        object:
+          type: string
+        created:
+          type: integer
+        owned_by:
+          type: string
+        accounts:
+          type: array
+          description: |
+            All eligible enabled credential rows serving this model, in routing priority order with
+            stable tie order. Two accounts resolving the same ref remain two candidates.
+          items:
+            $ref: "#/components/schemas/Account"
+    Account:
+      type: object
+      required: [provider, kind, priority, host, forecast]
+      properties:
+        provider:
+          type: string
+          description: Gateway provider name (e.g. `claude`, `codex`, `openai-compatibility`).
+        kind:
+          type: string
+          enum: [oauth, apikey, unknown]
+        priority:
+          type: integer
+        host:
+          type: [string, "null"]
+          description: Lower-case hostname of an API key's configured base URL, or `null`.
+        keeper_pin:
+          type: array
+          description: |
+            The keeper protocols this account can be pinned on (keeper-pin.md): `messages` for a
+            Claude account, `responses` for a Codex API key or login whose sends take plain HTTP
+            to its own endpoint. `[]` for an account no keeper can pin, so a keeper refuses it
+            before any send.
+          items:
+            type: string
+            enum: [messages, responses]
+        forecast:
+          oneOf:
+            - $ref: "#/components/schemas/AccountForecast"
+            - type: "null"
+          description: |
+            Closed protocol-3 forecast object for this candidate credential, or `null` when
+            installation marker disclosure is not permitted.
+    AccountForecast:
+      type: object
+      required: [gateway_protocol, account, model, answered, expected, adds, billing_mode]
+      description: |
+        Closed site `AccountForecast` DTO. Every required property is emitted even when `null`.
+      properties:
+        gateway_protocol:
+          type: integer
+          const: 3
+        account:
+          $ref: "#/components/schemas/AccountMarker"
+        model:
+          type: string
+          description: Requested model id.
+        answered:
+          type: array
+          maxItems: 4
+          description: |
+            Deduplicated non-null entry refs newest first, strictly scoped to `(caller key,
+            credential/marker, requested model)`.
+          items:
+            $ref: "#/components/schemas/EntryRef"
+        expected:
+          oneOf:
+            - $ref: "#/components/schemas/EntryRef"
+            - type: "null"
+          description: Unambiguous routing ref or `null` (no best-effort slug guessing).
+        adds:
+          oneOf:
+            - $ref: "#/components/schemas/Additions"
+            - type: "null"
+          description: |
+            Gateway default additions (`{"cache.retention":"5m"|"1h"}`), `{}` when no gateway
+            default applies, or `null` when an unknown rewrite/policy can affect prediction.
+        billing_mode:
+          oneOf:
+            - $ref: "#/components/schemas/BillingMode"
+            - type: "null"
+          description: |
+            Latest affirmative billing mode observed for this credential generation and model,
+            invalidated on removal, bearer change, replacement, or attribution loss.
+    AnsweredAttempt:
+      type: object
+      required:
+        - gateway_protocol
+        - request_id
+        - attempt_id
+        - account
+        - entry
+        - api
+        - billing_mode
+        - block_ttls
+        - write_tokens
+      description: |
+        Closed protocol-3 terminal receipt emitted on `provimux_answered_attempt` (JSON),
+        `event: provimux.answered_attempt` (SSE), and `{"type":"provimux.answered_attempt","data":...}`
+        (WebSocket). Every required property is emitted even when `null`.
+      properties:
+        gateway_protocol:
+          type: integer
+          const: 3
+        request_id:
+          type: string
+          description: Server-generated logical request UUID (matches `X-Provimux-Request-Id` or WS `provimux_request_id`).
+        attempt_id:
+          type: string
+          description: Primary execution usage UUID of the winning upstream attempt.
+        account:
+          $ref: "#/components/schemas/AccountMarker"
+        entry:
+          oneOf:
+            - $ref: "#/components/schemas/EntryRef"
+            - type: "null"
+        api:
+          type: [string, "null"]
+        billing_mode:
+          oneOf:
+            - $ref: "#/components/schemas/BillingMode"
+            - type: "null"
+        block_ttls:
+          oneOf:
+            - type: array
+              items:
+                oneOf:
+                  - $ref: "#/components/schemas/TTL"
+                  - type: "null"
+            - type: "null"
+        write_tokens:
+          oneOf:
+            - $ref: "#/components/schemas/WriteTokens"
+            - type: "null"
+    AnsweredAttemptWebSocketFrame:
+      type: object
+      required: [type, data]
+      properties:
+        type:
+          type: string
+          const: provimux.answered_attempt
+        data:
+          $ref: "#/components/schemas/AnsweredAttempt"
