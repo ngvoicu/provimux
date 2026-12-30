@@ -116,9 +116,11 @@ type Detail struct {
 	CachedTokens        int64
 	CacheReadTokens     int64
 	CacheCreationTokens int64
-	TotalTokens         int64
-	TokenBreakdown      TokenBreakdown
-	ResponseServiceTier string
+	// ReportedCacheCreationTokens preserves presence of the upstream creation total, including zero.
+	ReportedCacheCreationTokens *int64 `json:"-"`
+	TotalTokens                 int64
+	TokenBreakdown              TokenBreakdown
+	ResponseServiceTier         string
 
 	CacheCreation5mTokens    *int64
 	CacheCreation30mTokens   *int64
@@ -841,6 +843,11 @@ func (m *Manager) Publish(ctx context.Context, record Record) {
 	ctx = WithCapturedIdentity(ctx, record.APIKey, record.AccessProvider, record.IsNativeKey)
 	if record.Detail.Measurements != nil {
 		record.Detail.Measurements = MeasurementsPtr(record.Detail.MeasurementSlice())
+	}
+	if observe := executionObserver(ctx); observe != nil {
+		observed := record
+		observed.Detail = EnsureTokenBreakdownForProvider(record.Detail, record.Provider, record.ExecutorType)
+		observe(ctx, observed)
 	}
 	// ensure worker is running even if Start was not called explicitly
 	m.mu.Lock()
