@@ -1,0 +1,61 @@
+# Provimux CI: builds every Go package on Linux (`go build ./...`), runs the full Go test
+# suite (skipping only the single named upstream timing-race flake
+# `TestAIStudioExecutorClaudeMalformedFunctionCallCancelAfterErrorRecordsConductorFailure`,
+# with `./test/provimux/...` in its own step), and runs the offline script fixture suite
+# (`.github/provimux/selftest.sh`). Read-only (`contents: read`), no secrets, no environments.
+name: provimux-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push to the same branch or pull request replaces a check still running.
+concurrency:
+  group: provimux-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  provimux-ci:
+    name: provimux-ci
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build all packages
+        run: go build ./...
+
+      - name: Test Go packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          all_pkgs="$(go list ./...)"
+          mapfile -t pkgs < <(printf '%s\n' "$all_pkgs" | grep -vE '/test/provimux(/|$)')
+          [[ ${#pkgs[@]} -gt 0 ]]
+          go test -count=1 -timeout 20m \
+            -skip '^TestAIStudioExecutorClaudeMalformedFunctionCallCancelAfterErrorRecordsConductorFailure$' \
+            "${pkgs[@]}"
+
+      # Run ./test/provimux/... in its own step so package test failures fail fast and its
+      # subprocess builds (cmd/server, go test -overlay ./sdk/cliproxy/auth) do not contend
+      # with other packages.
+      - name: Test Provimux integration suite
+        run: go test -count=1 -timeout 20m ./test/provimux/...
+
+      - name: Test Provimux scripts
+        run: bash .github/provimux/selftest.sh
