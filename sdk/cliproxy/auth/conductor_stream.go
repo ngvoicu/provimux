@@ -492,8 +492,12 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 				if strings.TrimSpace(poolModel) == "" {
 					poolModel = resultModel
 				}
-				chunk.Err = m.AnnotateMidStreamOverloadRetryAfter(ctx, poolProviders, poolModel, opts, active.ID, chunk.Err)
-				if !shouldSkipCredentialCooldown(result.Error) && !keeperpin.Guarded(ctx) { // Provimux: a guarded refresh has one account, never the pool's reset
+				if keeperpin.Guarded(ctx) { // Provimux: a guarded refresh has one account, so its own wait stands, never the pool's
+					chunk.Err = annotateTrustedRetryAfterByHint(chunk.Err)
+				} else {
+					chunk.Err = m.AnnotateMidStreamOverloadRetryAfter(ctx, poolProviders, poolModel, opts, active.ID, chunk.Err)
+				}
+				if !shouldSkipCredentialCooldown(result.Error) && !keeperpin.Guarded(ctx) { // Provimux: nor the pool's reset
 					chunk.Err = m.ReconcilePoolCooldownTerminalError(ctx, poolProviders, poolModel, opts, active.ID, chunk.Err)
 				}
 				if okAction && !isRequestTerminatedError(chunk.Err) {
