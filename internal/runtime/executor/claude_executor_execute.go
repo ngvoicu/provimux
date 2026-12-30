@@ -225,7 +225,8 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	// probes omit both 1h cache and extended-cache-ttl.
 	isSubagent := isClaudeSubagentRequestDoc(incomingHeaders, doc)
 	subagent1h := isSubagent && claudeSubagentRequests1hDoc(incomingHeaders, doc)
-	applyClaudeCacheControlTTLPolicyDoc(doc, cpaOwnsCacheControl, cloaked, fp, wireSettings, isSubagent, subagent1h, isProbeOrHelper, explicitCacheMode, preEvictHas5m, preEvictHas1h)
+	default1h := claudeAdds1hCacheTTL(fp, cloaked, auth, wireSettings.cacheTTL)
+	applyClaudeCacheControlTTLPolicyDoc(doc, cpaOwnsCacheControl, default1h, isSubagent, subagent1h, isProbeOrHelper, explicitCacheMode, preEvictHas5m, preEvictHas1h)
 
 	// Normalize TTL values to prevent ordering violations under prompt-caching-scope-2026-01-05.
 	// A 1h-TTL block must not appear after a 5m-TTL block in evaluation order (tools→system→messages).
@@ -368,12 +369,16 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 
 	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
-	httpResp, err := doClaudeUpstreamRequest(httpClient, httpReq, bodyForUpstream, e.cfg)
+	httpResp, err := doClaudeUpstreamRequest(httpClient, httpReq, bodyForUpstream, e.cfg, helps.KeeperClaudeRequest{
+		Auth: auth, Config: e.cfg, Secret: apiKey, Bearer: claudeCredentialUsesOAuth(auth, apiKey),
+		Fast: fastRequest, Body: bodyForUpstream, Track: reporter.TrackHTTPClient,
+	})
 	if err != nil {
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return resp, wrapClaudeFastRequestError(fastRequest, 0, err)
 	}
 	helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
+	recordClaudeAccountCredits(auth, httpResp.Header)
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
 		// Decompress error responses — pass the Content-Encoding value (may be empty)
 		// and let decodeResponseBody handle both header-declared and magic-byte-detected
@@ -427,6 +432,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		helps.RecordAPIResponseError(ctx, e.cfg, err)
 		return resp, wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, err)
 	}
+	helps.KeeperClaudeJSON(httpReq, data)
 	var streamUsage helps.StreamUsageBuffer
 	threadMessageID := ""
 	if upstreamStream {
