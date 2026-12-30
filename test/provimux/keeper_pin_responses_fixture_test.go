@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -620,6 +621,42 @@ func TestKeeperPinResponsesHeartbeatsAfterRelease(t *testing.T) {
 			awaitKeeperSignal(t, done)
 			if !strings.HasPrefix(result.Body.String(), heartbeat) || !responsesReceipt(result.ResponseRecorder).Exists() {
 				t.Fatalf("released answer %d %q", result.Code, result.Body)
+			}
+		})
+	}
+}
+
+// An account whose limit ends a refresh inside the stream states its wait in
+// that event. Before the first byte the client gets it as Retry-After: the wait
+// of the pinned account, although another account recovers sooner or can answer.
+func TestKeeperPinResponsesStreamLimitStatesItsOwnWait(t *testing.T) {
+	limited := "event: response.failed\r\ndata: {\"type\":\"response.failed\",\"sequence_number\":0,\"response\":" +
+		responsesKeeperObject("failed", `,"error":{"type":"usage_limit_reached","code":"usage_limit_reached","message":"fixture limit","resets_in_seconds":3600}`) + "}\r\n\r\n"
+	for _, otherCools := range []bool{false, true} {
+		t.Run(fmt.Sprint("other account cools=", otherCools), func(t *testing.T) {
+			f := newResponsesKeeperFixture(t, nil, nil)
+			headers, body := responsesKeeperHeaders(), responsesKeeperBody(`,"stream":true`)
+			_, quote := f.baseline(headers, body)
+			token := f.peer.calls()[len(f.peer.calls())-1].token
+			if otherCools {
+				for _, name := range []string{"ra", "rb"} {
+					if token != "token-"+name {
+						f.cool("keeper-" + name)
+					}
+				}
+			}
+			f.peer.respond(func(req *http.Request, _ keeperArrival) *http.Response {
+				return keeperPeerReply(req, 200, "text/event-stream", &keeperSplitReader{data: limited})
+			})
+			before := len(f.peer.calls())
+			out := f.guarded(headers, quote, body)
+			if calls := f.peer.calls()[before:]; len(calls) != 1 || !calls[0].guarded || calls[0].token != token {
+				t.Fatalf("guarded arrivals %v", calls)
+			}
+			// The wait counts down from 3600 while the test runs; the other account's is 120.
+			wait, err := strconv.Atoi(out.Header().Get("Retry-After"))
+			if out.Code != http.StatusTooManyRequests || err != nil || wait > 3600 || wait < 3590 {
+				t.Fatalf("limited refresh: status=%d Retry-After=%q body=%s, want 429 and the pinned account's 3600", out.Code, out.Header().Get("Retry-After"), out.Body)
 			}
 		})
 	}
