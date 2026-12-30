@@ -97,11 +97,16 @@ type relayAttemptResponse struct {
 	statusCode int
 	headers    http.Header
 	body       []byte
+	// served is the credential whose upstream produced this response; it may be written after later attempts.
+	served *auth.Auth
 }
 
 func writeRelayAttemptResponse(c *gin.Context, resp *relayAttemptResponse) {
 	if c == nil || resp == nil {
 		return
+	}
+	if resp.served != nil {
+		logging.ConfirmGinCPAAuthStatement(c, resp.served.AuthStatement())
 	}
 	writeRelayResponseHeaders(c.Writer.Header(), resp.headers)
 	c.Status(resp.statusCode)
@@ -354,6 +359,7 @@ func (h *Handler) forwardWithCredential(
 			statusCode: resp.StatusCode,
 			headers:    resp.Header.Clone(),
 			body:       respBody,
+			served:     selected,
 		}, action, okAction, nil
 	}
 }
