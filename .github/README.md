@@ -424,8 +424,36 @@ Provimux creates the new folder readable by you alone. The old folder keeps what
 Add API keys under `api-keys` in your config: `claude` (Anthropic), `codex` (OpenAI), `gemini`, `vertex`, `xai`,
 `meta`, and `openai-compatibility` for OpenRouter and other OpenAI-compatible services. For a company, use API keys and
 cloud accounts (for example Vertex), billed to the company under its own agreement with the provider. Give a key a
-`priority` to set the order in which keys of one model are tried, and `models` rows with an `alias` to make virtual
-models.
+`priority` to set the order in which keys of one model are tried, and `models` rows with an `alias` to make
+[virtual models](#virtual-models).
+
+This example puts two keys behind `opus`, trying your Anthropic key (`priority: 10`) before
+[OpenRouter](#openrouter-built-in) (`priority: 0`). When the Anthropic key is rate-limited, cooling down, or fails to
+answer (after [one quick retry on overload](#an-overloaded-provider-does-not-cost-you-your-first-account)), OpenRouter
+takes over and receives your chat — see
+[which account serves each model](#which-account-serves-each-model-and-which-one-answered) and
+[going back to your first account](#a-conversation-that-fell-back-goes-back-by-itself).
+
+```yaml
+api-keys:
+  claude:
+    - name: anthropic
+      priority: 10
+      keys:
+        - api-key: "sk-ant-..."
+      models:
+        - name: claude-opus-5-5
+          alias: opus
+  openai-compatibility:
+    - name: openrouter
+      priority: 0
+      base-url: https://openrouter.ai/api/v1
+      keys:
+        - api-key: "sk-or-v1-..."
+      models:
+        - name: anthropic/claude-opus-5.5
+          alias: opus
+```
 
 Logins: see [Subscription logins](#subscription-logins).
 
