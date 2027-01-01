@@ -27,7 +27,7 @@ open-source (MIT) distribution of [CLIProxyAPI](https://github.com/router-for-me
 tested against each CLIProxyAPI release.
 
 **Provimux** · the endpoint (this repository) &nbsp;·&nbsp; **[provimux-ui](https://github.com/ngvoicu/provimux-ui)** · its
-web console &nbsp;·&nbsp; **[providers.dev](https://providers.dev)**
+web console &nbsp;·&nbsp; **[providers.dev](https://providers.dev)** &nbsp;·&nbsp; **[Working-day benchmark](https://providers.dev/benchmarks/working-day/)**
 
 ```bash
 brew install ngvoicu/tap/provimux
