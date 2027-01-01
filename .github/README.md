@@ -427,12 +427,10 @@ cloud accounts (for example Vertex), billed to the company under its own agreeme
 `priority` to set the order in which keys of one model are tried, and `models` rows with an `alias` to make
 [virtual models](#virtual-models).
 
-This example puts two keys behind `opus`, trying your Anthropic key (`priority: 10`) before
-[OpenRouter](#openrouter-built-in) (`priority: 0`). When the Anthropic key is rate-limited, cooling down, or fails to
-answer (after [one quick retry on overload](#an-overloaded-provider-does-not-cost-you-your-first-account)), OpenRouter
-takes over and receives your chat — see
-[which account serves each model](#which-account-serves-each-model-and-which-one-answered) and
-[going back to your first account](#a-conversation-that-fell-back-goes-back-by-itself).
+This example puts two keys behind `opus`. Provimux tries your Anthropic key first, because its `priority` is higher. If
+that key hits a rate limit or [still fails after a quick retry](#an-overloaded-provider-does-not-cost-you-your-first-account),
+OpenRouter takes over and receives your chat. See [which account answered](#which-account-serves-each-model-and-which-one-answered)
+and [how a conversation goes back to your first account](#a-conversation-that-fell-back-goes-back-by-itself).
 
 ```yaml
 api-keys:
